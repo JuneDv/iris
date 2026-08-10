@@ -1,0 +1,18 @@
+{
+  "name": "iris-adversarial-review",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Adversarial multi-model code review for Claude Code vibe coding sessions",
+  "type": "module",
+  "bin": {
+    "iris": "./bin/iris"
+  },
+  "engines": {
+    "node": ">=20.6.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "iris": "node ./bin/iris"
+  },
+  "license": "MIT"
+}

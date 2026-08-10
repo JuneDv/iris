@@ -1,0 +1,7 @@
+node_modules/
+.iris/state.json
+.iris/cache/
+.iris/last-review.*
+iris.config.local.json
+*.log
+.DS_Store

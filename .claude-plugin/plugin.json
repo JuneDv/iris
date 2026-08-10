@@ -1,0 +1,9 @@
+{
+  "name": "iris",
+  "displayName": "iris — adversarial multi-model review",
+  "version": "0.1.0",
+  "description": "Every change Claude writes is attacked by independent models from other providers, and every finding is cross-examined before it reaches you.",
+  "keywords": ["code-review", "adversarial", "multi-model", "gemini", "quality-gate"],
+  "license": "MIT",
+  "hooks": "./hooks/hooks.json"
+}

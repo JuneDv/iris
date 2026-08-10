@@ -1,0 +1,18 @@
+{
+  "name": "iris-marketplace",
+  "owner": {
+    "name": "junedv",
+    "url": "https://github.com/junedv"
+  },
+  "description": "Adversarial multi-model review tooling for AI-written code",
+  "plugins": [
+    {
+      "name": "iris",
+      "source": "./",
+      "description": "Independent models from other providers attack every change Claude writes, then cross-examine each other's findings before anything reaches you.",
+      "category": "code-quality",
+      "tags": ["code-review", "adversarial", "multi-model", "quality-gate"],
+      "license": "MIT"
+    }
+  ]
+}
