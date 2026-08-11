@@ -12,8 +12,13 @@ import { readState, recordReview, shouldSkipReview, writeLastReport, writeState 
  * to "say nothing" or "warn the user", never to a non-zero exit.
  */
 export async function runStopHook({ env = process.env, cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, stdin = process.stdin } = {}) {
-  const payload = await readHookPayload(stdin);
   const debug = env.IRIS_DEBUG ? (message) => stderr.write(`iris[hook]: ${message}\n`) : () => {};
+
+  // Recursion guard: the claude-cli provider spawns a child `claude` process,
+  // and that child fires this same Stop hook. Reviewing the review would loop.
+  if (env.IRIS_SUBREVIEW) return emit(stdout, {}, debug, 'nested iris review; skipping');
+
+  const payload = await readHookPayload(stdin);
   const workdir = payload.cwd || cwd;
 
   try {

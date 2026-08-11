@@ -122,7 +122,8 @@ async function commandDoctor(flags, { env, cwd, stdout }) {
   lines.push('## Providers', '');
   for (const [name, provider] of Object.entries(PROVIDERS)) {
     const configured = provider.isConfigured(env);
-    lines.push(`- ${name}: ${configured ? 'credentials found' : `NOT configured — set one of ${provider.envKeys.join(', ')}`}`);
+    const how = provider.hint || `set one of ${provider.envKeys.join(', ')}`;
+    lines.push(`- ${name}: ${configured ? 'available' : `NOT available — ${how}`}`);
   }
 
   const { usable, unusable } = partitionReviewers(config.reviewers, env);

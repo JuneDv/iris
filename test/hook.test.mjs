@@ -84,6 +84,18 @@ test('hook skips plan mode', async () => {
   }
 });
 
+test('hook exits silently inside a subreview (recursion guard)', async () => {
+  const dir = makeRepo();
+  try {
+    writeFileSync(join(dir, 'a.js'), 'line1\nline2\nline3\nline4\n');
+    const { stdout, code } = await runHook(dir, { session_id: 's', prompt_id: 'p', cwd: dir }, { IRIS_SUBREVIEW: '1', GEMINI_API_KEY: 'fake' });
+    assert.equal(code, 0);
+    assert.equal(stdout.trim(), '', 'a nested claude session must never trigger a review');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('hook tolerates garbage on stdin', async () => {
   const dir = makeRepo();
   try {

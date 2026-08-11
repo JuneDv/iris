@@ -20,10 +20,17 @@ the user rather than guessing.
 
 iris reads keys from the environment. It never writes them anywhere.
 
-| Provider | Variables (first match wins) |
+| Provider | Requirement |
 | --- | --- |
-| Gemini | `IRIS_GEMINI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
-| Anthropic | `IRIS_ANTHROPIC_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` |
+| `gemini` | `IRIS_GEMINI_API_KEY`, `GEMINI_API_KEY`, or `GOOGLE_API_KEY` (free tier exists) |
+| `anthropic` | `IRIS_ANTHROPIC_API_KEY`, `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` (metered API) |
+| `claude-cli` | The `claude` CLI installed and logged in. Runs on the user's Claude subscription — no API key, no extra cost. Disable with `IRIS_CLAUDE_CLI=0`; point at a specific binary with `IRIS_CLAUDE_CLI_BIN`. |
+
+**Subscriber on a budget?** The `max` profile is the zero-extra-cost setup: Gemini free tier
+attacks, `claude-cli` cross-examines. Enable it per project with `{ "auto": { "profile": "max" } }`
+in `iris.config.json`, or per run with `--profile max`. Note the `claude-cli` provider is slower
+than the API and consumes subscription usage; its child sessions carry `IRIS_SUBREVIEW=1` so the
+Stop hook never reviews a review.
 
 Put them in the user's shell profile, or in a `.env` the shell sources — never in
 `iris.config.json`, which is committed.

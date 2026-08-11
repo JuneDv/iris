@@ -39,8 +39,22 @@ API 키를 환경변수로 설정합니다 (iris는 키를 어디에도 저장�
 
 ```bash
 export GEMINI_API_KEY=...       # 또는 GOOGLE_API_KEY
-export ANTHROPIC_API_KEY=...    # 게이트웨이 환경이면 IRIS_ANTHROPIC_BASE_URL로 실제 API를 지정
+export ANTHROPIC_API_KEY=...    # 선택. Claude 구독자는 아래 "추가 비용 0원 구성" 참고
 ```
+
+### 추가 비용 0원 구성 (Claude Pro/Max 구독자)
+
+Anthropic API 키 없이도 됩니다. `claude-cli` 프로바이더는 로컬 `claude` CLI를 헤드리스로
+호출하므로 **구독 요금제 안에서** 실행되고, Gemini는 무료 티어로 충분합니다.
+프로젝트의 `iris.config.json`에 한 줄:
+
+```json
+{ "auto": { "profile": "max" } }
+```
+
+수동 실행도 `iris review --profile max`. `max` 프로파일 = Gemini flash 2개(공격) +
+claude CLI sonnet(의도 검토·교차심문) — 2개 회사 교차심문이 그대로 유지됩니다.
+iris가 띄운 자식 claude 세션은 `IRIS_SUBREVIEW` 가드로 다시 리뷰를 트리거하지 않습니다.
 
 확인:
 
@@ -103,7 +117,7 @@ iris review --format json                       # 기계가 읽을 전체 리포
 ```
 
 - 렌즈: `correctness` `security` `intent` `tests` `operations` `performance` 또는 자유 문자열
-- 프로파일: `fast`(훅 기본, 2 리뷰어) / `deep`(5 리뷰어, 지적당 2 챌린저) / 직접 정의
+- 프로파일: `fast`(훅 기본, 2 리뷰어) / `max`(구독+무료 티어, 추가 비용 0) / `deep`(5 리뷰어, 지적당 2 챌린저) / 직접 정의
 - 환경변수 오버라이드: `IRIS_AUTO_REVIEW=0` `IRIS_PROFILE=deep` `IRIS_BLOCK_ON=critical`
   `IRIS_CROSS_EXAMINE=0` `IRIS_TIMEOUT_MS` `IRIS_CONCURRENCY`
 - 모델 id 확인: `iris models --provider gemini`

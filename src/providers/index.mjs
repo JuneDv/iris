@@ -1,7 +1,8 @@
 import { anthropic } from './anthropic.mjs';
+import { claudeCli } from './claude-cli.mjs';
 import { gemini } from './gemini.mjs';
 
-export const PROVIDERS = { gemini, anthropic };
+export const PROVIDERS = { gemini, anthropic, 'claude-cli': claudeCli };
 
 export function getProvider(name) {
   const provider = PROVIDERS[name];
@@ -20,7 +21,8 @@ export function partitionReviewers(reviewers, env = process.env, registry = PROV
     if (!provider) {
       unusable.push({ reviewer, reason: `unknown provider "${reviewer.provider}"` });
     } else if (!provider.isConfigured(env)) {
-      unusable.push({ reviewer, reason: `no credentials (set one of: ${provider.envKeys.join(', ')})` });
+      const how = provider.hint || `set one of: ${provider.envKeys.join(', ')}`;
+      unusable.push({ reviewer, reason: `not available (${how})` });
     } else {
       usable.push(reviewer);
     }

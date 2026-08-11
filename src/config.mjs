@@ -79,6 +79,18 @@ export const DEFAULT_CONFIG = {
       crossExamine: { enabled: true, challengersPerFinding: 1 },
       context: { maxDiffBytes: 80000, maxFileBytes: 20000 },
     },
+    // Zero-extra-cost setup for Claude Pro/Max subscribers: Gemini free tier
+    // attacks, the local `claude` CLI (billed to the subscription, not an API
+    // key) provides the independent cross-examination.
+    max: {
+      reviewers: [
+        { id: 'gemini-correctness', provider: 'gemini', model: 'gemini-2.5-flash', lens: 'correctness', temperature: 0.2 },
+        { id: 'gemini-security', provider: 'gemini', model: 'gemini-2.5-flash', lens: 'security', temperature: 0.2 },
+        { id: 'claude-intent', provider: 'claude-cli', model: 'sonnet', lens: 'intent' },
+      ],
+      crossExamine: { enabled: true, challengersPerFinding: 1 },
+      runtime: { timeoutMs: 240000 },
+    },
     deep: {
       reviewers: [
         { id: 'gemini-correctness', provider: 'gemini', model: 'gemini-2.5-pro', lens: 'correctness', temperature: 0.2 },
