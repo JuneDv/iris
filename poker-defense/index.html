@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>포커 디펜스</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* Layout: map on the left, hand + betting table on the right; stacks on phones. Single dark casino-felt look. */
+:root {
+  --bg: #0b1a13;
+  --felt: #163826;
+  --felt-light: #1e4a33;
+  --panel: #10261b;
+  --panel-2: #0d1f16;
+  --line: #2a5a40;
+  --fg: #efe8d3;
+  --muted: #9bb3a0;
+  --gold: #e6bb55;
+  --gold-dim: #a8842f;
+  --red: #d9534f;
+  --card: #f8f2e4;
+  --card-ink: #1b1915;
+  --card-red: #c0392b;
+  --good: #6fcf97;
+  --danger: #ff6b61;
+  --font-display: "Cinzel", "Noto Sans KR", serif;
+  --font-body: "Noto Sans KR", system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.app { max-width: 1200px; margin: 0 auto; padding-block: 14px 28px; padding-inline: 16px; display: grid; gap: 14px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+h1 { font-family: var(--font-display); font-size: 26px; margin: 0; letter-spacing: 0.04em; color: var(--gold); font-weight: 800; }
+h1 small { font-family: var(--font-body); font-size: 12px; color: var(--muted); letter-spacing: 0; font-weight: 400; margin-left: 8px; }
+.stats { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-width: 86px; }
+.stat .k { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+.stat .v { font-family: var(--font-display); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat.hp .v { color: var(--good); }
+.stat.hp.low .v { color: var(--danger); }
+.stat.chips .v { color: var(--gold); }
+
+.main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 14px; align-items: start; }
+@media (max-width: 900px) { .main { grid-template-columns: 1fr; } }
+
+.map { position: relative; border: 2px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--felt); }
+canvas { display: block; width: 100%; height: auto; aspect-ratio: 5 / 3; max-width: 100%; touch-action: manipulation; }
+.map .hint { position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: var(--muted); background: rgba(11,26,19,.75); padding: 3px 8px; border-radius: 4px; pointer-events: none; }
+.speed { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+.speed button { padding: 2px 8px; font-size: 12px; }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 12px; min-width: 0; }
+.panel h2 { font-size: 12px; margin: 0; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; font-weight: 500; }
+.section { display: grid; gap: 8px; }
+
+.hand { display: flex; flex-wrap: wrap; gap: 6px; min-height: 100px; padding-top: 10px; }
+.card {
+  width: 58px; height: 84px; border-radius: 7px; background: var(--card); color: var(--card-ink);
+  border: 1px solid #d8cfb8; position: relative; cursor: pointer; user-select: none;
+  box-shadow: 0 2px 4px rgba(0,0,0,.35); transition: transform .12s, box-shadow .12s;
+  font-family: var(--font-display); font-weight: 600;
+}
+.card:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.card.red { color: var(--card-red); }
+.card .r { position: absolute; top: 4px; left: 6px; font-size: 16px; line-height: 1; }
+.card .s { position: absolute; bottom: 4px; right: 6px; font-size: 24px; line-height: 1; }
+.card .c { position: absolute; inset: 0; display: grid; place-items: center; font-size: 26px; opacity: .22; }
+.card.sel { transform: translateY(-10px); box-shadow: 0 0 0 2px var(--gold), 0 6px 10px rgba(0,0,0,.4); }
+.card.dim { opacity: .45; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+
+.result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 8px 10px; background: var(--panel-2); border-radius: 6px; border: 1px solid var(--line); }
+.result .name { font-size: 16px; font-weight: 700; }
+.result .mult { font-family: var(--font-display); color: var(--gold); font-size: 18px; }
+.result .eff { color: var(--muted); font-size: 12px; flex-basis: 100%; }
+
+.bet { display: grid; gap: 6px; }
+.bet-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+input[type=range] { flex: 1 1 120px; min-width: 0; accent-color: var(--gold); }
+.bet-val { font-family: var(--font-display); font-size: 20px; color: var(--gold); min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.quick { display: flex; gap: 4px; flex-wrap: wrap; }
+.dmg { font-size: 13px; color: var(--muted); }
+.dmg b { color: var(--fg); font-family: var(--font-display); font-size: 16px; }
+
+button {
+  font-family: var(--font-body); font-size: 13px; font-weight: 500; color: var(--fg);
+  background: var(--felt-light); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; cursor: pointer;
+}
+button:hover { filter: brightness(1.12); }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+button:disabled { opacity: .4; cursor: not-allowed; filter: none; }
+button.primary { background: var(--gold); color: #1b1915; border-color: var(--gold-dim); font-weight: 700; }
+button.danger { background: #4a1f1d; border-color: #7a3330; }
+button.on { box-shadow: inset 0 0 0 2px var(--gold); }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.actions button { flex: 1 1 110px; }
+
+.unit-info { display: none; gap: 6px; padding: 8px 10px; border: 1px solid var(--gold-dim); border-radius: 6px; background: var(--panel-2); font-size: 13px; }
+.unit-info.show { display: grid; }
+.unit-info .t { font-weight: 700; }
+.log { font-size: 12px; color: var(--muted); display: grid; gap: 2px; min-height: 60px; max-height: 110px; overflow: auto; }
+.log div:first-child { color: var(--fg); }
+
+details { font-size: 12px; color: var(--muted); }
+details summary { cursor: pointer; color: var(--fg); }
+table { border-collapse: collapse; width: 100%; margin-top: 6px; font-variant-numeric: tabular-nums; }
+td, th { padding: 2px 6px; text-align: left; border-bottom: 1px solid var(--line); }
+td:last-child, th:last-child { text-align: right; color: var(--gold); font-family: var(--font-display); }
+.suits { display: grid; gap: 2px; margin-top: 6px; }
+.suits span.h { color: var(--danger); }
+
+.overlay { position: absolute; inset: 0; display: none; place-items: center; background: rgba(5,14,9,.85); text-align: center; padding: 16px; }
+.overlay.show { display: grid; }
+.overlay h3 { font-family: var(--font-display); color: var(--gold); font-size: 30px; margin: 0 0 8px; }
+.overlay p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>포커 디펜스 <small>족보로 유닛을 뽑고, 베팅으로 화력을 정하세요</small></h1>
+    <div class="stats">
+      <div class="stat"><div class="k">웨이브</div><div class="v" id="st-wave">1</div></div>
+      <div class="stat chips"><div class="k">칩</div><div class="v" id="st-chips">150</div></div>
+      <div class="stat hp"><div class="k">기지 HP</div><div class="v" id="st-hp">20</div></div>
+      <div class="stat"><div class="k">최고 웨이브</div><div class="v" id="st-best">-</div></div>
+    </div>
+  </header>
+
+  <div class="main">
+    <div class="map">
+      <canvas id="cv" width="800" height="480" aria-label="디펜스 맵"></canvas>
+      <div class="speed">
+        <button id="sp1" class="on" type="button">1×</button>
+        <button id="sp2" type="button">2×</button>
+        <button id="sp3" type="button">3×</button>
+      </div>
+      <div class="hint" id="hint">빈 자리(점선 원)를 클릭해 배치 위치를 고르세요</div>
+      <div class="overlay" id="over">
+        <div>
+          <h3>GAME OVER</h3>
+          <p id="over-text"></p>
+          <p><button class="primary" id="restart" type="button">다시 시작</button></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="section">
+        <h2>이번 턴의 패 <span id="turn-note"></span></h2>
+        <div class="hand" id="hand"></div>
+        <div class="result" id="result">
+          <span class="name" id="res-name">카드를 골라 족보를 만드세요</span>
+          <span class="mult" id="res-mult"></span>
+          <span class="eff" id="res-eff"></span>
+        </div>
+      </div>
+
+      <div class="section bet">
+        <h2>베팅</h2>
+        <div class="bet-row">
+          <input type="range" id="bet" min="10" max="150" step="5" value="50" aria-label="베팅 칩">
+          <span class="bet-val" id="bet-val">50</span>
+        </div>
+        <div class="quick">
+          <button type="button" data-bet="10">10</button>
+          <button type="button" data-bet="25">25</button>
+          <button type="button" data-bet="50">50</button>
+          <button type="button" data-bet="100">100</button>
+          <button type="button" data-bet="200">200</button>
+          <button type="button" data-bet="all">올인</button>
+        </div>
+        <div class="dmg" id="dmg">데미지 = 베팅 × 배율</div>
+      </div>
+
+      <div class="actions">
+        <button id="discard" type="button">버리기 (2)</button>
+        <button id="deploy" class="primary" type="button" disabled>유닛 배치</button>
+        <button id="start" type="button">웨이브 시작</button>
+      </div>
+
+      <div class="unit-info" id="unit-info">
+        <div class="t" id="ui-title"></div>
+        <div id="ui-body"></div>
+        <div><button class="danger" id="sell" type="button">판매 (베팅의 50% 환급)</button></div>
+      </div>
+
+      <div class="log" id="log"></div>
+
+      <details>
+        <summary>족보 배율과 무늬 효과</summary>
+        <table id="mult-table"></table>
+        <div class="suits">
+          <span>♠ 스페이드 — 저격: 사거리 220, 느린 연사</span>
+          <span class="h">♥ 하트 — 둔화: 맞은 적 40% 감속</span>
+          <span class="h">♦ 다이아 — 수금: 처치 보상 +50%</span>
+          <span>♣ 클럽 — 폭격: 주변 적에게 60% 범위 피해</span>
+        </div>
+        <p>유닛의 무늬는 고른 카드 중 가장 많은 무늬로 정해집니다. 한 턴에 한 유닛만 배치할 수 있고, 버리기는 턴당 2번입니다. 웨이브마다 적의 체력이 약 20%씩 늘어납니다.</p>
+      </details>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  // ---------- 상수 ----------
+  const W = 800, H = 480;
+  const PATH = [[-30,70],[180,70],[180,230],[620,230],[620,100],[760,100],[760,390],[120,390]];
+  const SLOTS = [[100,150],[300,150],[470,150],[300,310],[540,310],[690,180],[690,310]];
+  const SUITS = ['♠','♥','♦','♣'];
+  const SUIT_NAME = { '♠':'스페이드', '♥':'하트', '♦':'다이아', '♣':'클럽' };
+  const SUIT_FX = {
+    '♠': { label: '저격', range: 220, rate: 0.5, desc: '사거리 220, 초당 0.5발' },
+    '♥': { label: '둔화', range: 130, rate: 1.0, desc: '사거리 130, 초당 1발, 적 40% 감속' },
+    '♦': { label: '수금', range: 130, rate: 1.0, desc: '사거리 130, 초당 1발, 처치 보상 +50%' },
+    '♣': { label: '폭격', range: 120, rate: 0.8, desc: '사거리 120, 초당 0.8발, 범위 피해 60%' },
+  };
+  const HANDS = [
+    ['하이 카드', 1], ['원 페어', 2], ['투 페어', 3], ['트리플', 4], ['스트레이트', 6],
+    ['플러시', 8], ['풀 하우스', 10], ['포 카드', 15], ['스트레이트 플러시', 25], ['로열 플러시', 50],
+  ];
+  const RANK_TXT = { 11:'J', 12:'Q', 13:'K', 14:'A' };
+  const ENEMY = {
+    grunt:  { name:'병사',  hp:1,   speed:60,  bounty:1,   leak:1, r:10, color:'#c96a3a' },
+    runner: { name:'척후',  hp:0.5, speed:115, bounty:1,   leak:1, r:8,  color:'#d9b64a' },
+    tank:   { name:'중장갑', hp:3,  speed:40,  bounty:2.5, leak:2, r:14, color:'#6b7f9c' },
+    boss:   { name:'보스',  hp:15,  speed:35,  bounty:10,  leak:5, r:19, color:'#b23a8f' },
+  };
+  const START_CHIPS = 150, BASE_HP = 20, MIN_BET = 10, DISCARDS = 2;
+
+  // 경로 누적 길이
+  const SEG = [];
+  let PATH_LEN = 0;
+  for (let i = 0; i < PATH.length - 1; i++) {
+    const [x1,y1] = PATH[i], [x2,y2] = PATH[i+1];
+    const len = Math.hypot(x2-x1, y2-y1);
+    SEG.push({ x1,y1,x2,y2,len, start: PATH_LEN });
+    PATH_LEN += len;
+  }
+  function posAt(d) {
+    if (d <= 0) return { x: PATH[0][0], y: PATH[0][1] };
+    for (const s of SEG) {
+      if (d <= s.start + s.len) {
+        const t = (d - s.start) / s.len;
+        return { x: s.x1 + (s.x2-s.x1)*t, y: s.y1 + (s.y2-s.y1)*t };
+      }
+    }
+    const e = PATH[PATH.length-1];
+    return { x: e[0], y: e[1] };
+  }
+
+  // ---------- 상태 ----------
+  const S = {};
+  function reset() {
+    S.wave = 1; S.chips = START_CHIPS; S.hp = BASE_HP;
+    S.phase = 'plan';            // plan | wave | over
+    S.units = []; S.enemies = []; S.tracers = []; S.floats = [];
+    S.spawnQueue = []; S.spawnTimer = 0;
+    S.selectedSlot = -1; S.inspectUnit = null;
+    S.kills = 0; S.totalDmg = 0;
+    S.speed = 1;
+    S.log = [];
+    newTurn();
+    logMsg('웨이브 1. 카드를 골라 첫 유닛을 배치하세요.');
+  }
+  function newTurn() {
+    S.deck = []; for (const s of SUITS) for (let r = 2; r <= 14; r++) S.deck.push({ s, r });
+    for (let i = S.deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i+1)); [S.deck[i], S.deck[j]] = [S.deck[j], S.deck[i]]; }
+    S.hand = S.deck.splice(0, 8);
+    S.selected = new Set();
+    S.discards = DISCARDS;
+    S.deployed = false;
+    S.selectedSlot = -1;
+    S.bet = Math.min(Math.max(MIN_BET, Math.round(S.chips / 3 / 5) * 5), S.chips);
+  }
+  function logMsg(m) { S.log.unshift(m); S.log.length = Math.min(S.log.length, 8); }
+
+  let best = 0;
+  try { best = parseInt(localStorage.getItem('pd-best') || '0', 10) || 0; } catch (e) { best = 0; }
+  function saveBest() { if (S.wave > best) { best = S.wave; try { localStorage.setItem('pd-best', String(best)); } catch (e) {} } }
+
+  // ---------- 족보 ----------
+  function evalHand(cards) {
+    const n = cards.length;
+    if (!n) return null;
+    const cnt = {}; cards.forEach(c => { cnt[c.r] = (cnt[c.r] || 0) + 1; });
+    const groups = Object.values(cnt).sort((a,b) => b-a);
+    const flush = n === 5 && cards.every(c => c.s === cards[0].s);
+    const rs = [...new Set(cards.map(c => c.r))].sort((a,b) => a-b);
+    let straight = false;
+    if (n === 5 && rs.length === 5) {
+      if (rs[4] - rs[0] === 4) straight = true;
+      if (rs.join(',') === '2,3,4,5,14') straight = true;
+    }
+    let idx = 0;
+    if (straight && flush && rs[0] === 10) idx = 9;
+    else if (straight && flush) idx = 8;
+    else if (groups[0] === 4) idx = 7;
+    else if (groups[0] === 3 && groups[1] === 2) idx = 6;
+    else if (flush) idx = 5;
+    else if (straight) idx = 4;
+    else if (groups[0] === 3) idx = 3;
+    else if (groups[0] === 2 && groups[1] === 2) idx = 2;
+    else if (groups[0] === 2) idx = 1;
+    return { idx, name: HANDS[idx][0], mult: HANDS[idx][1] };
+  }
+  function majoritySuit(cards) {
+    const cnt = {}; cards.forEach(c => { cnt[c.s] = (cnt[c.s] || 0) + 1; });
+    const max = Math.max(...Object.values(cnt));
+    const tied = SUITS.filter(s => cnt[s] === max);
+    if (tied.length === 1) return tied[0];
+    let bestC = null;
+    for (const c of cards) if (tied.includes(c.s) && (!bestC || c.r > bestC.r)) bestC = c;
+    return bestC.s;
+  }
+  function selectedCards() { return [...S.selected].map(i => S.hand[i]); }
+
+  // ---------- 웨이브 ----------
+  function enemyHp(w) { return Math.round(20 * Math.pow(1.2, w-1) * (1 + 0.1*w)); }
+  function buildWave(w) {
+    const q = [];
+    const count = 6 + w;
+    for (let i = 0; i < count; i++) {
+      let t = 'grunt';
+      if (w >= 3 && i % 3 === 2) t = 'runner';
+      if (w >= 5 && i % 4 === 3) t = 'tank';
+      q.push(t);
+    }
+    if (w % 5 === 0) q.push('boss');
+    return q;
+  }
+  function spawn(type) {
+    const def = ENEMY[type];
+    const hp = Math.round(enemyHp(S.wave) * def.hp);
+    S.enemies.push({ type, def, hp, maxHp: hp, d: 0, slow: 0, bounty: Math.round((2 + S.wave) * def.bounty) });
+  }
+  function startWave() {
+    if (S.phase !== 'plan') return;
+    S.phase = 'wave';
+    S.spawnQueue = buildWave(S.wave);
+    S.spawnTimer = 0.3;
+    S.selectedSlot = -1;
+    logMsg(`웨이브 ${S.wave} 시작: 적 ${S.spawnQueue.length}마리.`);
+    render();
+  }
+  function endWave() {
+    const bonus = 15 + 5 * S.wave;
+    S.chips += bonus;
+    logMsg(`웨이브 ${S.wave} 클리어. 보너스 +${bonus} 칩.`);
+    saveBest();
+    S.wave++;
+    S.phase = 'plan';
+    newTurn();
+    render();
+  }
+  function gameOver() {
+    S.phase = 'over';
+    saveBest();
+    document.getElementById('over-text').innerHTML =
+      `웨이브 <b>${S.wave}</b>에서 기지가 무너졌습니다.<br>처치 ${S.kills}마리 · 총 피해 ${fmt(S.totalDmg)} · 최고 기록 웨이브 ${best}`;
+    document.getElementById('over').classList.add('show');
+    render();
+  }
+
+  // ---------- 유닛 ----------
+  function deploy() {
+    if (S.phase !== 'plan' || S.deployed) return;
+    const cards = selectedCards();
+    if (!cards.length || S.selectedSlot < 0) return;
+    if (S.units.some(u => u.slot === S.selectedSlot)) return;
+    const bet = Math.min(S.bet, S.chips);
+    if (bet < MIN_BET) return;
+    const h = evalHand(cards);
+    const suit = majoritySuit(cards);
+    const fx = SUIT_FX[suit];
+    const [x, y] = SLOTS[S.selectedSlot];
+    S.units.push({ slot: S.selectedSlot, x, y, suit, fx, dmg: bet * h.mult, bet, mult: h.mult, hand: h.name, cd: 0, kills: 0, dealt: 0, wave: S.wave, cards: cards.map(cardTxt).join(' ') });
+    S.chips -= bet;
+    S.deployed = true;
+    S.selected = new Set();
+    S.selectedSlot = -1;
+    logMsg(`${h.name} ×${h.mult} · ${bet} 칩 → ${SUIT_NAME[suit]} ${fx.label} 유닛 (데미지 ${fmt(bet * h.mult)}).`);
+    render();
+  }
+  function sellUnit(u) {
+    const refund = Math.floor(u.bet / 2);
+    S.units = S.units.filter(x => x !== u);
+    S.chips += refund;
+    S.inspectUnit = null;
+    logMsg(`${u.hand} 유닛 판매, +${refund} 칩.`);
+    render();
+  }
+  function discard() {
+    if (S.phase !== 'plan' || S.deployed || S.discards <= 0 || !S.selected.size) return;
+    for (const i of S.selected) S.hand[i] = S.deck.splice(0, 1)[0];
+    S.selected = new Set();
+    S.discards--;
+    render();
+  }
+
+  // ---------- 시뮬레이션 ----------
+  function step(dt) {
+    if (S.phase === 'wave') {
+      S.spawnTimer -= dt;
+      if (S.spawnQueue.length && S.spawnTimer <= 0) { spawn(S.spawnQueue.shift()); S.spawnTimer = 0.75; }
+      for (const e of S.enemies) {
+        const sp = e.def.speed * (e.slow > 0 ? 0.6 : 1);
+        e.d += sp * dt;
+        if (e.slow > 0) e.slow -= dt;
+      }
+      // 기지 도달
+      const leaked = S.enemies.filter(e => e.d >= PATH_LEN);
+      if (leaked.length) {
+        S.enemies = S.enemies.filter(e => e.d < PATH_LEN);
+        for (const e of leaked) {
+          S.hp -= e.def.leak;
+          const p = PATH[PATH.length-1];
+          S.floats.push({ x: p[0], y: p[1]-20, t: 1, txt: `-${e.def.leak}`, color: '#ff6b61' });
+        }
+        if (S.hp <= 0) { S.hp = 0; gameOver(); return; }
+      }
+      // 유닛 사격
+      for (const u of S.units) {
+        u.cd -= dt;
+        if (u.cd > 0) continue;
+        let target = null;
+        for (const e of S.enemies) {
+          if (e.hp <= 0) continue;
+          const p = posAt(e.d);
+          if (Math.hypot(p.x - u.x, p.y - u.y) <= u.fx.range && (!target || e.d > target.d)) target = e;
+        }
+        if (!target) continue;
+        u.cd = 1 / u.fx.rate;
+        const tp = posAt(target.d);
+        S.tracers.push({ x1: u.x, y1: u.y, x2: tp.x, y2: tp.y, t: 0.12, suit: u.suit });
+        hit(u, target, u.dmg);
+        if (u.suit === '♣') {
+          for (const e of S.enemies) {
+            if (e === target || e.hp <= 0) continue;
+            const p = posAt(e.d);
+            if (Math.hypot(p.x - tp.x, p.y - tp.y) <= 50) hit(u, e, u.dmg * 0.6);
+          }
+        }
+        if (u.suit === '♥') target.slow = 1.2;
+      }
+      const dead = S.enemies.filter(e => e.hp <= 0);
+      if (dead.length) S.enemies = S.enemies.filter(e => e.hp > 0);
+      if (!S.spawnQueue.length && !S.enemies.length) { endWave(); return; }
+    }
+    for (const t of S.tracers) t.t -= dt;
+    S.tracers = S.tracers.filter(t => t.t > 0);
+    for (const f of S.floats) { f.t -= dt; f.y -= 22 * dt; }
+    S.floats = S.floats.filter(f => f.t > 0);
+  }
+  function hit(u, e, dmg) {
+    const real = Math.min(dmg, Math.max(e.hp, 0));
+    e.hp -= dmg;
+    u.dealt += real; S.totalDmg += real;
+    if (e.hp <= 0 && !e.dead) {
+      e.dead = true;
+      const gain = Math.round(e.bounty * (u.suit === '♦' ? 1.5 : 1));
+      S.chips += gain; S.kills++; u.kills++;
+      const p = posAt(e.d);
+      S.floats.push({ x: p.x, y: p.y - 14, t: 0.9, txt: `+${gain}`, color: '#e6bb55' });
+    }
+  }
+
+  // ---------- 그리기 ----------
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    // 펠트 패턴
+    ctx.fillStyle = '#163826'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,.035)'; ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    // 길
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = '#0d1f16'; ctx.lineWidth = 34; pathStroke();
+    ctx.strokeStyle = '#2b4a3a'; ctx.lineWidth = 28; pathStroke();
+    ctx.setLineDash([6, 10]); ctx.strokeStyle = 'rgba(230,187,85,.35)'; ctx.lineWidth = 2; pathStroke(); ctx.setLineDash([]);
+    // 기지
+    const b = PATH[PATH.length-1];
+    ctx.fillStyle = '#e6bb55'; ctx.strokeStyle = '#1b1915'; ctx.lineWidth = 2;
+    roundRect(b[0]-24, b[1]-22, 48, 44, 6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#1b1915'; ctx.font = '700 12px "Noto Sans KR", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('기지', b[0], b[1]-6);
+    ctx.fillText(S.hp + ' HP', b[0], b[1]+9);
+    // 입구 표시
+    ctx.fillStyle = 'rgba(255,107,97,.9)'; ctx.font = '700 12px "Noto Sans KR", sans-serif';
+    ctx.fillText('▶ 적 출현', 50, 42);
+
+    // 슬롯
+    SLOTS.forEach(([x, y], i) => {
+      const u = S.units.find(u => u.slot === i);
+      if (u) return;
+      const sel = S.selectedSlot === i;
+      ctx.beginPath(); ctx.arc(x, y, 24, 0, Math.PI*2);
+      ctx.fillStyle = sel ? 'rgba(230,187,85,.25)' : 'rgba(0,0,0,.18)'; ctx.fill();
+      ctx.setLineDash(sel ? [] : [5, 5]); ctx.strokeStyle = sel ? '#e6bb55' : 'rgba(230,187,85,.55)'; ctx.lineWidth = sel ? 3 : 1.5; ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(239,232,211,.55)'; ctx.font = '600 18px Cinzel, serif'; ctx.fillText('+', x, y+1);
+    });
+    // 사거리(선택/검사 중)
+    const showRange = S.inspectUnit || (S.phase === 'plan' && S.selectedSlot >= 0 && S.selected.size ? { x: SLOTS[S.selectedSlot][0], y: SLOTS[S.selectedSlot][1], fx: SUIT_FX[majoritySuit(selectedCards())] } : null);
+    if (showRange) {
+      ctx.beginPath(); ctx.arc(showRange.x, showRange.y, showRange.fx.range, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(230,187,85,.08)'; ctx.fill(); ctx.strokeStyle = 'rgba(230,187,85,.5)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    // 유닛(카드 모양)
+    for (const u of S.units) {
+      const red = u.suit === '♥' || u.suit === '♦';
+      ctx.save(); ctx.translate(u.x, u.y);
+      ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+      ctx.fillStyle = '#f8f2e4'; roundRect(-19, -26, 38, 52, 5); ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = S.inspectUnit === u ? '#e6bb55' : '#d8cfb8'; ctx.lineWidth = S.inspectUnit === u ? 3 : 1; ctx.stroke();
+      ctx.fillStyle = red ? '#c0392b' : '#1b1915';
+      ctx.font = '600 22px Cinzel, serif'; ctx.fillText(u.suit, 0, -4);
+      ctx.font = '600 10px Cinzel, serif'; ctx.fillText('x' + u.mult, 0, 14);
+      ctx.restore();
+      ctx.fillStyle = '#e6bb55'; ctx.font = '600 11px Cinzel, serif'; ctx.fillText(fmt(u.dmg), u.x, u.y + 36);
+    }
+    // 궤적
+    for (const t of S.tracers) {
+      ctx.strokeStyle = (t.suit === '♥' || t.suit === '♦') ? 'rgba(255,120,110,.9)' : 'rgba(255,240,200,.9)';
+      ctx.lineWidth = t.suit === '♣' ? 4 : 2;
+      ctx.beginPath(); ctx.moveTo(t.x1, t.y1); ctx.lineTo(t.x2, t.y2); ctx.stroke();
+      if (t.suit === '♣') { ctx.beginPath(); ctx.arc(t.x2, t.y2, 50 * (1 - t.t / 0.12), 0, Math.PI*2); ctx.strokeStyle = 'rgba(255,200,120,.5)'; ctx.lineWidth = 2; ctx.stroke(); }
+    }
+    // 적
+    for (const e of S.enemies) {
+      const p = posAt(e.d);
+      ctx.beginPath(); ctx.arc(p.x, p.y, e.def.r, 0, Math.PI*2);
+      ctx.fillStyle = e.def.color; ctx.fill();
+      ctx.strokeStyle = e.slow > 0 ? '#7fd3ff' : '#0d1f16'; ctx.lineWidth = 2; ctx.stroke();
+      if (e.type === 'boss') { ctx.fillStyle = '#fff'; ctx.font = '700 11px "Noto Sans KR", sans-serif'; ctx.fillText('BOSS', p.x, p.y); }
+      const w = e.def.r * 2 + 6, hpw = w * Math.max(0, e.hp) / e.maxHp;
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(p.x - w/2, p.y - e.def.r - 9, w, 4);
+      ctx.fillStyle = e.hp / e.maxHp > 0.4 ? '#6fcf97' : '#ff6b61'; ctx.fillRect(p.x - w/2, p.y - e.def.r - 9, hpw, 4);
+    }
+    // 떠오르는 텍스트
+    for (const f of S.floats) {
+      ctx.globalAlpha = Math.min(1, f.t * 2); ctx.fillStyle = f.color; ctx.font = '700 13px Cinzel, serif';
+      ctx.fillText(f.txt, f.x, f.y); ctx.globalAlpha = 1;
+    }
+    // 웨이브 중 남은 적 표시
+    if (S.phase === 'wave') {
+      ctx.fillStyle = 'rgba(239,232,211,.8)'; ctx.font = '500 12px "Noto Sans KR", sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText(`남은 적 ${S.enemies.length + S.spawnQueue.length}`, 12, 16);
+    }
+  }
+  function pathStroke() { ctx.beginPath(); ctx.moveTo(PATH[0][0], PATH[0][1]); for (let i = 1; i < PATH.length; i++) ctx.lineTo(PATH[i][0], PATH[i][1]); ctx.stroke(); }
+  function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x+r, y); ctx.arcTo(x+w, y, x+w, y+h, r); ctx.arcTo(x+w, y+h, x, y+h, r); ctx.arcTo(x, y+h, x, y, r); ctx.arcTo(x, y, x+w, y, r); ctx.closePath(); }
+  function fmt(n) { return Math.round(n).toLocaleString('ko-KR'); }
+  function cardTxt(c) { return (RANK_TXT[c.r] || c.r) + c.s; }
+
+  // ---------- UI ----------
+  const $ = id => document.getElementById(id);
+  function render() {
+    $('st-wave').textContent = S.wave;
+    $('st-chips').textContent = fmt(S.chips);
+    $('st-hp').textContent = S.hp;
+    $('st-best').textContent = best || '-';
+    document.querySelector('.stat.hp').classList.toggle('low', S.hp <= 5);
+
+    // 패
+    const hand = $('hand'); hand.innerHTML = '';
+    const locked = S.phase !== 'plan' || S.deployed;
+    S.hand.forEach((c, i) => {
+      const el = document.createElement('div');
+      const red = c.s === '♥' || c.s === '♦';
+      el.className = 'card' + (red ? ' red' : '') + (S.selected.has(i) ? ' sel' : '') + (locked ? ' dim' : '');
+      el.tabIndex = locked ? -1 : 0; el.setAttribute('role', 'button'); el.setAttribute('aria-pressed', S.selected.has(i));
+      el.innerHTML = `<span class="r">${RANK_TXT[c.r] || c.r}</span><span class="c">${c.s}</span><span class="s">${c.s}</span>`;
+      const toggle = () => {
+        if (locked) return;
+        if (S.selected.has(i)) S.selected.delete(i);
+        else if (S.selected.size < 5) S.selected.add(i);
+        render();
+      };
+      el.addEventListener('click', toggle);
+      el.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); } });
+      hand.appendChild(el);
+    });
+    $('turn-note').textContent = S.phase === 'wave' ? '— 전투 중' : (S.deployed ? '— 배치 완료' : `— ${S.selected.size}/5 선택`);
+
+    // 족보
+    const cards = selectedCards();
+    const h = evalHand(cards);
+    if (h) {
+      const suit = majoritySuit(cards);
+      $('res-name').textContent = h.name;
+      $('res-mult').textContent = '×' + h.mult;
+      $('res-eff').textContent = `${suit} ${SUIT_NAME[suit]} ${SUIT_FX[suit].label} — ${SUIT_FX[suit].desc}`;
+    } else {
+      $('res-name').textContent = S.deployed ? '이번 턴 배치 완료. 웨이브를 시작하세요.' : '카드를 골라 족보를 만드세요';
+      $('res-mult').textContent = ''; $('res-eff').textContent = '';
+    }
+
+    // 베팅
+    const maxBet = Math.max(MIN_BET, S.chips);
+    const bet = $('bet');
+    bet.max = maxBet; bet.disabled = locked || S.chips < MIN_BET;
+    S.bet = Math.min(Math.max(MIN_BET, S.bet), maxBet);
+    bet.value = S.bet;
+    $('bet-val').textContent = fmt(S.bet);
+    document.querySelectorAll('[data-bet]').forEach(b => { const v = b.dataset.bet; b.disabled = locked || (v !== 'all' && +v > S.chips) || S.chips < MIN_BET; });
+    $('dmg').innerHTML = h
+      ? `데미지 = ${fmt(S.bet)} × ${h.mult} = <b>${fmt(S.bet * h.mult)}</b>` + (S.chips < MIN_BET ? ' · 칩이 부족합니다' : '')
+      : '데미지 = 베팅 × 배율';
+
+    // 버튼
+    $('discard').textContent = `버리기 (${S.discards})`;
+    $('discard').disabled = locked || S.discards <= 0 || !S.selected.size;
+    const canDeploy = !locked && cards.length > 0 && S.selectedSlot >= 0 && S.chips >= MIN_BET;
+    $('deploy').disabled = !canDeploy;
+    $('deploy').textContent = !locked && cards.length && S.selectedSlot < 0 ? '맵에서 자리를 고르세요' : '유닛 배치';
+    $('start').disabled = S.phase !== 'plan';
+    $('start').textContent = S.phase === 'wave' ? `웨이브 ${S.wave} 진행 중` : `웨이브 ${S.wave} 시작`;
+    $('hint').textContent = S.phase === 'wave' ? '유닛은 사거리 안의 가장 앞선 적을 공격합니다' :
+      (S.deployed ? '배치 완료. 웨이브를 시작하거나 유닛을 클릭해 정보를 보세요' : '빈 자리(점선 원)를 클릭해 배치 위치를 고르세요');
+
+    // 유닛 정보
+    const ui = $('unit-info');
+    if (S.inspectUnit && S.units.includes(S.inspectUnit)) {
+      const u = S.inspectUnit;
+      ui.classList.add('show');
+      $('ui-title').textContent = `${u.suit} ${u.hand} ×${u.mult} · 데미지 ${fmt(u.dmg)}`;
+      $('ui-body').textContent = `${u.cards} · 베팅 ${u.bet} · 웨이브 ${u.wave}에 배치 · 처치 ${u.kills} · 누적 피해 ${fmt(u.dealt)} · ${u.fx.desc}`;
+      $('sell').textContent = `판매 (+${Math.floor(u.bet/2)} 칩)`;
+      $('sell').disabled = S.phase === 'over';
+    } else { ui.classList.remove('show'); S.inspectUnit = null; }
+
+    $('log').innerHTML = S.log.map(m => `<div>${m}</div>`).join('');
+    ['sp1','sp2','sp3'].forEach((id, i) => $(id).classList.toggle('on', S.speed === i+1));
+  }
+
+  // 이벤트
+  $('bet').addEventListener('input', e => { S.bet = +e.target.value; render(); });
+  document.querySelectorAll('[data-bet]').forEach(b => b.addEventListener('click', () => {
+    const v = b.dataset.bet; S.bet = v === 'all' ? S.chips : +v; render();
+  }));
+  $('discard').addEventListener('click', discard);
+  $('deploy').addEventListener('click', deploy);
+  $('start').addEventListener('click', startWave);
+  $('sell').addEventListener('click', () => { if (S.inspectUnit) sellUnit(S.inspectUnit); });
+  $('restart').addEventListener('click', () => { $('over').classList.remove('show'); reset(); render(); });
+  [1,2,3].forEach(n => $('sp' + n).addEventListener('click', () => { S.speed = n; render(); }));
+  cv.addEventListener('click', ev => {
+    const r = cv.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * W / r.width, y = (ev.clientY - r.top) * H / r.height;
+    let hitIdx = -1;
+    SLOTS.forEach(([sx, sy], i) => { if (Math.hypot(sx - x, sy - y) <= 30) hitIdx = i; });
+    if (hitIdx < 0) { S.inspectUnit = null; S.selectedSlot = -1; render(); return; }
+    const u = S.units.find(u => u.slot === hitIdx);
+    if (u) { S.inspectUnit = u; S.selectedSlot = -1; }
+    else if (S.phase === 'plan' && !S.deployed) { S.selectedSlot = hitIdx; S.inspectUnit = null; }
+    render();
+  });
+
+  // 배율표
+  $('mult-table').innerHTML = '<tr><th>족보</th><th>배율</th></tr>' + HANDS.map(([n, m]) => `<tr><td>${n}</td><td>×${m}</td></tr>`).join('');
+
+  // 루프
+  let last = performance.now();
+  function frame(now) {
+    let dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (S.phase !== 'over') {
+      const steps = S.speed;
+      for (let i = 0; i < steps; i++) { step(dt); if (S.phase === 'over') break; }
+      if (S.phase === 'wave') { $('st-chips').textContent = fmt(S.chips); $('st-hp').textContent = S.hp; }
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  reset(); render();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
