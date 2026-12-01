@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
-import { SketchCanvas, SketchInspector } from './ui/SketchCanvas';
+import { SketchCanvas } from './ui/SketchCanvas';
+import { HierarchyTree, Ribbon, PropertiesPanel } from './ui/Ribbon';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { BomPanel, MembersPanel, ModularPanel, ReviewPanel } from './ui/Panels';
 import { ExportPanel } from './ui/ExportPanel';
@@ -50,12 +51,27 @@ export default function App(): JSX.Element {
     { key: 'settings', label: '설정' },
     { key: 'review', label: 'KDS 검토' },
     { key: 'bom', label: '물량' },
-    { key: 'modular', label: isSketch ? '벽 편집' : '모듈' },
+    { key: 'modular', label: isSketch ? '속성' : '모듈' },
+    ...(isSketch ? [{ key: 'tree' as TabKey, label: '구성' }] : []),
     { key: 'members', label: '부재' },
     { key: 'export', label: '도면·BIM' },
   ];
 
   const canvas = isSketch ? <SketchCanvas /> : <ModuleCanvas />;
+
+  const setTool = useApp((st) => st.setTool);
+  useEffect(() => {
+    if (!isSketch) return;
+    const order = ['SELECT', 'WALL', 'DOOR', 'WINDOW', 'SPACE', 'ERASE'] as const;
+    const onKey = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      const i = Number(e.key) - 1;
+      if (Number.isInteger(i) && i >= 0 && i < order.length) setTool(order[i]!);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isSketch, setTool]);
 
   return (
     <div className="app" data-theme={theme}>
@@ -118,6 +134,8 @@ export default function App(): JSX.Element {
         )}
       </div>
 
+      {isSketch && <Ribbon />}
+
       <main className={`layout layout-${effectiveView.toLowerCase()}`}>
         {effectiveView !== 'PLAN' && effectiveView !== 'LAYOUT' && (
           <div className="pane">
@@ -149,17 +167,19 @@ export default function App(): JSX.Element {
           {tab === 'settings' && <SettingsPanel />}
           {tab === 'review' && <ReviewPanel />}
           {tab === 'bom' && <BomPanel />}
-          {tab === 'modular' &&
-            (isSketch ? (
-              <div className="panel-body">
-                <section>
-                  <h3>선택한 벽</h3>
-                  <SketchInspector />
-                </section>
-              </div>
-            ) : (
-              <ModularPanel />
-            ))}
+          {tab === 'modular' && (isSketch ? <PropertiesPanel /> : <ModularPanel />)}
+          {tab === 'tree' && (
+            <div className="panel-body">
+              <section>
+                <h3>객체 계층</h3>
+                <p className="note">
+                  건물 → 층 → 공간 · 벽 → 개구부. 클릭하면 선택됩니다. 스터드 같은 하위
+                  부재는 리본의 <strong>부재 단위 선택</strong>을 켜야 집힙니다.
+                </p>
+                <HierarchyTree />
+              </section>
+            </div>
+          )}
           {tab === 'members' && <MembersPanel />}
           {tab === 'export' && <ExportPanel />}
         </aside>

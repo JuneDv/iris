@@ -21,6 +21,7 @@ import { buildLadderBlocks, planJunctions } from './junction';
 import { generateWallFraming } from './wall';
 import { generateFloorFraming } from './floor';
 import { generateRoofFraming } from './roof';
+import { storeyFixtures, type Fixture } from './fixtures';
 
 export interface StoreyFraming {
   index: number;
@@ -33,6 +34,8 @@ export interface StoreyFraming {
 }
 
 export interface BuildingFraming extends FramingResult {
+  /** 창호 — 골조 부재가 아니므로 members 와 따로 둔다 */
+  fixtures: Fixture[];
   storeys: StoreyFraming[];
   ridgeLevel: number;
   /** 평면 검증 결과 (오류가 있으면 골조가 불완전할 수 있다) */
@@ -68,6 +71,7 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
   const warnings: string[] = [];
   const planIssues: BuildingFraming['planIssues'] = [];
   const storeys: StoreyFraming[] = [];
+  const fixtures: Fixture[] = [];
 
   const ordered = [...spec.storeys].sort((a, b) => a.index - b.index);
 
@@ -152,6 +156,8 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
       }
     }
 
+    fixtures.push(...storeyFixtures(st));
+
     storeys.push({
       index: st.index,
       name: st.name,
@@ -202,6 +208,7 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
 
   return {
     members: allMembers,
+    fixtures,
     junctions: allJunctions,
     warnings,
     storeys,

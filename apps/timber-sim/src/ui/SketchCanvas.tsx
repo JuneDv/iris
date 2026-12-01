@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addEdge,
-  autoRole,
-  edgeLength,
   exteriorEdgeIds,
   mergeNodes,
   moveNode,
@@ -14,24 +12,14 @@ import {
   validateSketch,
   type SnapResult,
 } from '../core/sketch/sketch';
-import { SECTIONS, type SectionId } from '../core/lumber';
+import { autoName, detectRooms, roomAt, type Room } from '../core/sketch/rooms';
+import { SECTIONS } from '../core/lumber';
 import type { Opening, Pt, WallRole } from '../core/model/types';
 import { dist, projectOnSegment } from '../core/model/geometry';
-import { Field, Num, Select } from './Controls';
 import { useApp } from './store';
 import { palette } from './theme';
 
-type Tool = 'DRAW' | 'SELECT' | 'ERASE';
-
-const TOOL_LABEL: Record<Tool, string> = {
-  DRAW: '선 그리기',
-  SELECT: '선택·이동',
-  ERASE: '지우기',
-};
-
-const GRIDS = [50, 100, 200, 300, 406, 500, 610];
-
-/** 화면 영역 — 세계좌표 mm, y 는 화면 아래쪽이 +(내부 g 가 뒤집음) */
+/** 화면 영역 — 세계좌표 mm, y 는 화면 아래가 + (안쪽 g 가 뒤집음) */
 interface ViewBox {
   x: number;
   y: number;
@@ -41,7 +29,6 @@ interface ViewBox {
 
 type Drag =
   | { kind: 'NODE'; id: string }
-  /** 벽을 수직방향으로만 밀어 직각을 유지한다 */
   | {
       kind: 'WALL';
       id: string;
@@ -49,11 +36,25 @@ type Drag =
       a0: Pt;
       b0: Pt;
       n: Pt;
-      /** 이 벽 위에 끝점을 얹고 있던 다른 벽의 절점 (T 교차) — 같이 끌고 간다 */
       riders: { id: string; p0: Pt }[];
     }
+  /** 개구부를 벽 위에서 미끄러뜨린다 */
+  | { kind: 'OPENING'; wallId: string; id: string; grab: number }
   | { kind: 'PAN'; sx: number; sy: number; vb: ViewBox }
   | null;
+
+/** 벽 위 개구부 자리 */
+interface HostHit {
+  wallId: string;
+  /** 벽 시작점에서의 거리 */
+  station: number;
+  a: Pt;
+  b: Pt;
+  u: Pt;
+  n: Pt;
+  thickness: number;
+  length: number;
+}
 
 export function SketchCanvas(): JSX.Element {
   const {
@@ -63,13 +64,16 @@ export function SketchCanvas(): JSX.Element {
     redoSketch,
     canUndo,
     canRedo,
-    selectedEdgeId,
-    selectEdge,
+    selection,
+    select,
     theme,
-    sketchTool,
-    setSketchTool,
+    tool,
     sketchGrid,
-    setSketchGrid,
+    doorWidth,
+    doorHeight,
+    windowWidth,
+    windowHeight,
+    windowSill,
   } = useApp();
   const p = palette(theme);
   const gRef = useRef<SVGGElement>(null);
@@ -78,7 +82,8 @@ export function SketchCanvas(): JSX.Element {
 
   const [pen, setPen] = useState<Pt | null>(null);
   const [hover, setHover] = useState<SnapResult | null>(null);
-  const [hoverEdge, setHoverEdge] = useState<string | null>(null);
+  const [hostHit, setHostHit] = useState<HostHit | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag>(null);
   const [typed, setTyped] = useState('');
   const [view, setView] = useState<ViewBox | null>(null);
@@ -86,12 +91,25 @@ export function SketchCanvas(): JSX.Element {
   const ext = useMemo(() => exteriorEdgeIds(sketch), [sketch]);
   const issues = useMemo(() => validateSketch(sketch), [sketch]);
   const segs = useMemo(() => segments(sketch), [sketch]);
+  const rooms = useMemo(() => detectRooms(sketch), [sketch]);
 
-  // ── 화면 맞춤 ────────────────────────────────────────────
+  const placing = tool === 'DOOR' || tool === 'WINDOW';
+  const newW = tool === 'DOOR' ? doorWidth : windowWidth;
+
+  const thicknessOf = useCallback(
+    (edgeId: string): number => {
+      const e = sketch.edges.find((x) => x.id === edgeId);
+      if (!e) return 140;
+      const role: WallRole = e.role ?? (ext.has(edgeId) ? 'EXTERIOR_BEARING' : 'PARTITION');
+      return SECTIONS[e.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4')]!.d;
+    },
+    [sketch, ext],
+  );
+
+  // ── 화면 ────────────────────────────────────────────────
   const fitView = useCallback((): ViewBox => {
     const rect = svgRef.current?.getBoundingClientRect();
     const aspect = rect && rect.height > 4 ? rect.width / rect.height : 1.4;
-
     const ns = sketch.nodes;
     let x0 = 0;
     let x1 = 12000;
@@ -106,25 +124,20 @@ export function SketchCanvas(): JSX.Element {
     const pad = Math.max(900, (x1 - x0 + y1 - y0) * 0.08);
     const cx = (x0 + x1) / 2;
     const cy = (y0 + y1) / 2;
-
-    // 내용이 다 들어오면서 화면 비율과 같은 상자를 만든다 (여백 최소화)
     let w = x1 - x0 + 2 * pad;
     let h = y1 - y0 + 2 * pad;
     if (w / h > aspect) h = w / aspect;
     else w = h * aspect;
-
     return { x: cx - w / 2, y: -(cy + h / 2), w, h };
   }, [sketch]);
 
   useEffect(() => {
     if (view !== null) return;
-    // 첫 렌더에서는 svg 크기를 아직 모르므로 레이아웃 후 한 번 더 맞춘다
     setView(fitView());
     const t = window.setTimeout(() => setView(fitView()), 0);
     return () => window.clearTimeout(t);
   }, [view, fitView]);
 
-  // 창 크기가 바뀌면 비율이 어긋나므로 다시 맞춘다
   useEffect(() => {
     const el = svgRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -141,7 +154,8 @@ export function SketchCanvas(): JSX.Element {
   }, [fitView]);
 
   const vb = view ?? fitView();
-  const vbStr = `${vb.x} ${vb.y} ${vb.w} ${vb.h}`;
+  const k = vb.w / 1000;
+  const fs = (v: number): number => v * k;
 
   const toWorld = useCallback((e: { clientX: number; clientY: number }): Pt => {
     const g = gRef.current;
@@ -156,7 +170,6 @@ export function SketchCanvas(): JSX.Element {
     return { x: q.x, y: q.y };
   }, []);
 
-  /** 화면 좌표(뒤집기 전) */
   const toView = useCallback((e: { clientX: number; clientY: number }): Pt => {
     const svg = svgRef.current;
     if (!svg) return { x: 0, y: 0 };
@@ -169,7 +182,6 @@ export function SketchCanvas(): JSX.Element {
     return { x: q.x, y: q.y };
   }, []);
 
-  // ── 휠 줌 ────────────────────────────────────────────────
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -177,10 +189,9 @@ export function SketchCanvas(): JSX.Element {
       e.preventDefault();
       const cur = view ?? fitView();
       const at = toView(e);
-      const k = e.deltaY > 0 ? 1.15 : 1 / 1.15;
-      const w = Math.min(400000, Math.max(1200, cur.w * k));
+      const f = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+      const w = Math.min(400000, Math.max(1200, cur.w * f));
       const h = (w / cur.w) * cur.h;
-      // 커서 아래 점이 제자리에 남도록
       setView({
         x: at.x - ((at.x - cur.x) * w) / cur.w,
         y: at.y - ((at.y - cur.y) * h) / cur.h,
@@ -196,13 +207,73 @@ export function SketchCanvas(): JSX.Element {
     () => ({
       grid: sketchGrid,
       from: pen,
-      // 벽 각도는 직각으로 고정한다
       ortho: true,
       nodeTol: Math.max(120, sketchGrid * 0.6),
       edgeTol: Math.max(80, sketchGrid * 0.4),
     }),
     [sketchGrid, pen],
   );
+
+  /** 커서에서 가장 가까운 벽 위 자리를 찾는다 (문·창 배치용) */
+  const findHost = useCallback(
+    (raw: Pt, width: number): HostHit | null => {
+      let best: HostHit | null = null;
+      let bestD = Math.max(500, fs(30));
+      for (const seg of segs) {
+        const pr = projectOnSegment(raw, seg.a, seg.b, 1);
+        if (pr.distance > bestD) continue;
+        const L = dist(seg.a, seg.b);
+        const half = width / 2;
+        const margin = 120;
+        if (L < width + 2 * margin) continue;
+        const station = Math.min(Math.max(pr.t, half + margin), L - half - margin);
+        const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
+        bestD = pr.distance;
+        best = {
+          wallId: seg.id,
+          station,
+          a: seg.a,
+          b: seg.b,
+          u,
+          n: { x: -u.y, y: u.x },
+          thickness: thicknessOf(seg.id),
+          length: L,
+        };
+      }
+      return best;
+    },
+    [segs, thicknessOf, fs],
+  );
+
+  const addOpening = (host: HostHit): void => {
+    const edge = sketch.edges.find((e) => e.id === host.wallId);
+    if (!edge) return;
+    const isDoor = tool === 'DOOR';
+    const width = isDoor ? doorWidth : windowWidth;
+    const offset = Math.round((host.station - width / 2) / 10) * 10;
+    // 다른 개구부와 겹치면 놓지 않는다
+    const clash = edge.openings.some(
+      (o) => offset < o.offset + o.width + 100 && o.offset < offset + width + 100,
+    );
+    if (clash) return;
+    const id = `${edge.id}-o${Date.now().toString(36).slice(-4)}`;
+    setSketch(
+      updateEdge(sketch, edge.id, {
+        openings: [
+          ...edge.openings,
+          {
+            id,
+            kind: isDoor ? 'DOOR' : 'WINDOW',
+            offset,
+            width,
+            sillHeight: isDoor ? 0 : windowSill,
+            height: isDoor ? doorHeight : windowHeight,
+          },
+        ],
+      }),
+    );
+    select({ kind: 'OPENING', wallId: edge.id, id });
+  };
 
   // ── 키보드 ───────────────────────────────────────────────
   useEffect(() => {
@@ -213,13 +284,23 @@ export function SketchCanvas(): JSX.Element {
       if (e.key === 'Escape') {
         setPen(null);
         setTyped('');
-        selectEdge(null);
+        select(null);
         return;
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdgeId && !pen) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selection && !pen) {
         e.preventDefault();
-        setSketch(removeEdge(sketch, selectedEdgeId));
-        selectEdge(null);
+        if (selection.kind === 'WALL') setSketch(removeEdge(sketch, selection.id));
+        if (selection.kind === 'OPENING') {
+          const edge = sketch.edges.find((x) => x.id === selection.wallId);
+          if (edge) {
+            setSketch(
+              updateEdge(sketch, edge.id, {
+                openings: edge.openings.filter((o) => o.id !== selection.id),
+              }),
+            );
+          }
+        }
+        select(null);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -254,15 +335,12 @@ export function SketchCanvas(): JSX.Element {
         return;
       }
       if (e.key === 'f' || e.key === 'F') setView(fitView());
-      if (e.key === '1') setSketchTool('DRAW');
-      if (e.key === '2') setSketchTool('SELECT');
-      if (e.key === '3') setSketchTool('ERASE');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    sketch, pen, typed, hover, selectedEdgeId,
-    setSketch, selectEdge, undoSketch, redoSketch, setSketchTool, snapOpts.nodeTol, fitView,
+    sketch, pen, typed, hover, selection,
+    setSketch, select, undoSketch, redoSketch, snapOpts.nodeTol, fitView,
   ]);
 
   // ── 포인터 ───────────────────────────────────────────────
@@ -279,6 +357,12 @@ export function SketchCanvas(): JSX.Element {
     }
 
     const raw = toWorld(e);
+
+    if (placing && !drag) {
+      setHostHit(findHost(raw, newW));
+      return;
+    }
+
     const sr = snap(sketch, raw, snapOpts);
     setHover(sr);
 
@@ -287,8 +371,24 @@ export function SketchCanvas(): JSX.Element {
       setSketch(moveNode(sketch, drag.id, sr.point));
       return;
     }
+    if (drag.kind === 'OPENING') {
+      const edge = sketch.edges.find((x) => x.id === drag.wallId);
+      const seg = segs.find((x) => x.id === drag.wallId);
+      if (!edge || !seg) return;
+      const pr = projectOnSegment(raw, seg.a, seg.b, 1);
+      const o = edge.openings.find((x) => x.id === drag.id);
+      if (!o) return;
+      const L = dist(seg.a, seg.b);
+      const next = Math.round((pr.t - drag.grab) / 10) * 10;
+      const offset = Math.min(Math.max(next, 100), L - o.width - 100);
+      setSketch(
+        updateEdge(sketch, edge.id, {
+          openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset } : x)),
+        }),
+      );
+      return;
+    }
     if (drag.kind === 'WALL') {
-      // 법선 성분만 반영해 벽이 늘 축에 나란하도록 유지한다
       const dx = raw.x - drag.start.x;
       const dy = raw.y - drag.start.y;
       const t = dx * drag.n.x + dy * drag.n.y;
@@ -303,7 +403,6 @@ export function SketchCanvas(): JSX.Element {
         x: drag.b0.x + drag.n.x * g,
         y: drag.b0.y + drag.n.y * g,
       });
-      // 이 벽에 닿아 있던 벽들이 떨어지지 않도록 끝점을 같이 민다
       for (const r of drag.riders) {
         next = moveNode(next, r.id, {
           x: r.p0.x + drag.n.x * g,
@@ -315,24 +414,45 @@ export function SketchCanvas(): JSX.Element {
   };
 
   const onDown = (e: React.PointerEvent): void => {
-    // 가운데 버튼, 또는 선택 도구로 빈 곳을 끌면 화면 이동
-    if (e.button === 1 || (sketchTool !== 'DRAW' && e.button === 0)) {
+    if (e.button === 1) {
       const v = toView(e);
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
-      setDrag({ kind: 'PAN', sx: v.x, sy: v.y, vb: vb });
-      if (sketchTool === 'SELECT') selectEdge(null);
+      setDrag({ kind: 'PAN', sx: v.x, sy: v.y, vb });
       return;
     }
-    if (sketchTool !== 'DRAW' || e.button !== 0) return;
+    if (e.button !== 0) return;
+    const raw = toWorld(e);
 
-    const sr = snap(sketch, toWorld(e), snapOpts);
-    if (!pen) {
-      setPen(sr.point);
-    } else if (dist(pen, sr.point) > 1) {
-      setSketch(addEdge(sketch, pen, sr.point, snapOpts.nodeTol));
-      setPen(sr.kind === 'NODE' ? null : sr.point);
+    if (tool === 'WALL') {
+      const sr = snap(sketch, raw, snapOpts);
+      if (!pen) setPen(sr.point);
+      else if (dist(pen, sr.point) > 1) {
+        setSketch(addEdge(sketch, pen, sr.point, snapOpts.nodeTol));
+        setPen(sr.kind === 'NODE' ? null : sr.point);
+      }
+      setTyped('');
+      return;
     }
-    setTyped('');
+
+    if (placing) {
+      const host = findHost(raw, newW);
+      if (host) addOpening(host);
+      return;
+    }
+
+    if (tool === 'SPACE' || tool === 'SELECT') {
+      const r = roomAt(rooms, raw);
+      if (r) {
+        select({ kind: 'SPACE', id: r.id });
+        return;
+      }
+    }
+
+    // 빈 곳 → 화면 이동
+    const v = toView(e);
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    setDrag({ kind: 'PAN', sx: v.x, sy: v.y, vb });
+    if (tool === 'SELECT') select(null);
   };
 
   const onUp = (): void => {
@@ -349,30 +469,30 @@ export function SketchCanvas(): JSX.Element {
   };
 
   const startNodeDrag = (e: React.PointerEvent, id: string): void => {
-    if (sketchTool !== 'SELECT' || e.button !== 0) return;
+    if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
     (e.target as Element).setPointerCapture(e.pointerId);
     setDrag({ kind: 'NODE', id });
   };
 
-  const onEdgeDown = (e: React.PointerEvent, id: string): void => {
-    if (sketchTool === 'ERASE') {
+  const onWallDown = (e: React.PointerEvent, id: string): void => {
+    if (tool === 'ERASE') {
       e.stopPropagation();
       setSketch(removeEdge(sketch, id));
-      selectEdge(null);
+      select(null);
       return;
     }
-    if (sketchTool !== 'SELECT' || e.button !== 0) return;
+    if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
     (e.target as Element).setPointerCapture(e.pointerId);
-    selectEdge(id);
+    select({ kind: 'WALL', id });
     const edge = sketch.edges.find((x) => x.id === id);
     const a = edge ? nodePt(sketch, edge.a) : null;
     const b = edge ? nodePt(sketch, edge.b) : null;
-    if (!a || !b) return;
+    if (!a || !b || !edge) return;
     const L = dist(a, b);
     const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
-    const own = new Set([edge!.a, edge!.b]);
+    const own = new Set([edge.a, edge.b]);
     const riders = sketch.nodes
       .filter((n) => {
         if (own.has(n.id)) return false;
@@ -380,20 +500,35 @@ export function SketchCanvas(): JSX.Element {
         return pr.distance <= 2 && pr.interior;
       })
       .map((n) => ({ id: n.id, p0: { x: n.x, y: n.y } }));
-    setDrag({
-      kind: 'WALL',
-      id,
-      start: toWorld(e),
-      a0: a,
-      b0: b,
-      n: { x: -u.y, y: u.x },
-      riders,
-    });
+    setDrag({ kind: 'WALL', id, start: toWorld(e), a0: a, b0: b, n: { x: -u.y, y: u.x }, riders });
+  };
+
+  const onOpeningDown = (e: React.PointerEvent, wallId: string, o: Opening): void => {
+    if (tool === 'ERASE') {
+      e.stopPropagation();
+      const edge = sketch.edges.find((x) => x.id === wallId);
+      if (edge) {
+        setSketch(
+          updateEdge(sketch, edge.id, {
+            openings: edge.openings.filter((x) => x.id !== o.id),
+          }),
+        );
+      }
+      select(null);
+      return;
+    }
+    if (tool !== 'SELECT' || e.button !== 0) return;
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture(e.pointerId);
+    select({ kind: 'OPENING', wallId, id: o.id });
+    const seg = segs.find((x) => x.id === wallId);
+    if (!seg) return;
+    const pr = projectOnSegment(toWorld(e), seg.a, seg.b, 1);
+    setDrag({ kind: 'OPENING', wallId, id: o.id, grab: pr.t - o.offset });
   };
 
   // ── 격자 ─────────────────────────────────────────────────
   const gridStep = useMemo(() => {
-    // 화면에서 8px 보다 촘촘해지지 않게 단계를 올린다
     let g = sketchGrid;
     const pxPerMm = 900 / vb.w;
     while (g * pxPerMm < 6) g *= 5;
@@ -411,110 +546,36 @@ export function SketchCanvas(): JSX.Element {
     for (let x = x0; x <= x1; x += gridStep) {
       const major = Math.abs(x % (gridStep * 5)) < 1;
       gridLines.push(
-        <line
-          key={`gx${x}`}
-          x1={x}
-          y1={gy0}
-          x2={x}
-          y2={yBot}
-          stroke={p.border}
-          strokeWidth={sw * (major ? 1.6 : 0.8)}
-        />,
+        <line key={`gx${x}`} x1={x} y1={gy0} x2={x} y2={yBot} stroke={p.border} strokeWidth={sw * (major ? 1.5 : 0.7)} />,
       );
     }
     for (let y = gy0; y <= yBot; y += gridStep) {
       const major = Math.abs(y % (gridStep * 5)) < 1;
       gridLines.push(
-        <line
-          key={`gy${y}`}
-          x1={x0}
-          y1={y}
-          x2={x1}
-          y2={y}
-          stroke={p.border}
-          strokeWidth={sw * (major ? 1.6 : 0.8)}
-        />,
+        <line key={`gy${y}`} x1={x0} y1={y} x2={x1} y2={y} stroke={p.border} strokeWidth={sw * (major ? 1.5 : 0.7)} />,
       );
     }
   }
 
   const preview = pen && hover ? { a: pen, b: hover.point } : null;
-  const previewLen = preview ? dist(preview.a, preview.b) : 0;
+  const errorEdges = new Set(issues.filter((i) => i.severity === 'error').flatMap((i) => i.edgeIds));
+  const warnEdges = new Set(issues.filter((i) => i.severity === 'warning').flatMap((i) => i.edgeIds));
 
-  const errorEdges = new Set(
-    issues.filter((i) => i.severity === 'error').flatMap((i) => i.edgeIds),
-  );
-  const warnEdges = new Set(
-    issues.filter((i) => i.severity === 'warning').flatMap((i) => i.edgeIds),
-  );
-
-  /** 화면 배율에 맞춘 글자·선 크기 */
-  const k = vb.w / 1000;
-  const fs = (v: number): number => v * k;
+  const selWall = selection?.kind === 'WALL' ? selection.id : null;
+  const selOpening = selection?.kind === 'OPENING' ? selection.id : null;
+  const selSpace = selection?.kind === 'SPACE' ? selection.id : null;
 
   return (
     <div className="plan">
-      <div className="plan-head">
-        <div className="canvas-tools">
-          <strong>평면 스케치</strong>
-          <div className="seg">
-            {(['DRAW', 'SELECT', 'ERASE'] as Tool[]).map((t, i) => (
-              <button
-                key={t}
-                type="button"
-                className={sketchTool === t ? 'on' : ''}
-                onClick={() => {
-                  setSketchTool(t);
-                  setPen(null);
-                }}
-              >
-                {TOOL_LABEL[t]} <em className="kbd">{i + 1}</em>
-              </button>
-            ))}
-          </div>
-          <button type="button" onClick={undoSketch} disabled={!canUndo}>
-            되돌리기
-          </button>
-          <button type="button" onClick={redoSketch} disabled={!canRedo}>
-            다시
-          </button>
-          <button type="button" onClick={() => setView(fitView())}>
-            화면 맞춤 <em className="kbd">F</em>
-          </button>
-          <label className="check">
-            <span>격자</span>
-            <select
-              value={sketchGrid}
-              onChange={(ev) => setSketchGrid(Number(ev.target.value))}
-              style={{ maxWidth: 90 }}
-            >
-              {GRIDS.map((g) => (
-                <option key={g} value={g}>
-                  {g} mm
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className="muted">벽 각도는 직각 고정</span>
-        </div>
-        <span className="muted">
-          {sketchTool === 'DRAW'
-            ? '클릭으로 점을 찍어 잇습니다 · 숫자 입력 후 Enter 로 길이 지정 · Esc 로 끊기 · 휠 확대, 가운데 버튼 드래그로 이동'
-            : sketchTool === 'SELECT'
-              ? '벽을 끌면 직각을 유지한 채 수직으로 밀립니다 · 점을 끌면 붙은 벽이 따라옵니다 · 빈 곳을 끌면 화면 이동 · Delete 로 삭제'
-              : '벽을 클릭하면 지워집니다'}
-        </span>
-      </div>
-
       <svg
         ref={svgRef}
-        viewBox={vbStr}
+        viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
         className="plan-svg"
         style={{
           cursor:
             drag?.kind === 'PAN'
               ? 'grabbing'
-              : sketchTool === 'DRAW'
+              : tool === 'WALL' || placing
                 ? 'crosshair'
                 : 'default',
           background: p.surface,
@@ -527,16 +588,53 @@ export function SketchCanvas(): JSX.Element {
         onContextMenu={(e) => e.preventDefault()}
       >
         <g ref={gRef} transform="scale(1,-1)">
-          <g opacity={0.65}>{gridLines}</g>
+          <g opacity={0.6}>{gridLines}</g>
+
+          {/* 공간 */}
+          {rooms.map((r, i) => {
+            const on = selSpace === r.id;
+            return (
+              <g key={r.id} style={{ pointerEvents: 'none' }}>
+                <polygon
+                  points={r.inner.map((q) => `${q.x},${q.y}`).join(' ')}
+                  fill={on ? p.selection : p.series[2]}
+                  fillOpacity={on ? 0.2 : 0.09}
+                  stroke={on ? p.selection : 'none'}
+                  strokeWidth={fs(2)}
+                />
+                <text
+                  x={r.centroid.x}
+                  y={r.centroid.y}
+                  fontSize={fs(17)}
+                  fontWeight={700}
+                  fill={on ? p.selection : p.textPrimary}
+                  textAnchor="middle"
+                  transform={`scale(1,-1) translate(0,${-2 * r.centroid.y})`}
+                >
+                  {r.name || autoName(rooms, r.id)}
+                </text>
+                <text
+                  x={r.centroid.x}
+                  y={r.centroid.y - fs(20)}
+                  fontSize={fs(13)}
+                  fill={p.textSecondary}
+                  textAnchor="middle"
+                  transform={`scale(1,-1) translate(0,${-2 * (r.centroid.y - fs(20))})`}
+                >
+                  {r.area.toFixed(2)} m² · {(r.area / 3.3058).toFixed(1)}평
+                </text>
+                {i === 0 && null}
+              </g>
+            );
+          })}
 
           {/* 벽 */}
           {segs.map((seg) => {
             const edge = sketch.edges.find((e) => e.id === seg.id)!;
             const role: WallRole = edge.role ?? (ext.has(seg.id) ? 'EXTERIOR_BEARING' : 'PARTITION');
-            const sect = edge.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4');
-            const th = SECTIONS[sect]!.d;
-            const active = selectedEdgeId === seg.id;
-            const hot = hoverEdge === seg.id;
+            const th = thicknessOf(seg.id);
+            const active = selWall === seg.id;
+            const hot = hoverId === seg.id;
             const color = errorEdges.has(seg.id)
               ? p.status.critical
               : active
@@ -546,159 +644,180 @@ export function SketchCanvas(): JSX.Element {
                   : role === 'INTERIOR_BEARING'
                     ? p.series[1]
                     : p.neutral;
-            const u = {
-              x: (seg.b.x - seg.a.x) / dist(seg.a, seg.b),
-              y: (seg.b.y - seg.a.y) / dist(seg.a, seg.b),
-            };
+            const L = dist(seg.a, seg.b);
+            const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
             const n = { x: -u.y, y: u.x };
-            const lx = (seg.a.x + seg.b.x) / 2 + n.x * (th / 2 + fs(9));
-            const ly = (seg.a.y + seg.b.y) / 2 + n.y * (th / 2 + fs(9));
+            const lx = (seg.a.x + seg.b.x) / 2 + n.x * (th / 2 + fs(11));
+            const ly = (seg.a.y + seg.b.y) / 2 + n.y * (th / 2 + fs(11));
             return (
               <g key={seg.id}>
                 {(active || hot) && (
                   <line
-                    x1={seg.a.x}
-                    y1={seg.a.y}
-                    x2={seg.b.x}
-                    y2={seg.b.y}
+                    x1={seg.a.x} y1={seg.a.y} x2={seg.b.x} y2={seg.b.y}
                     stroke={active ? p.selection : p.textSecondary}
-                    strokeWidth={th + fs(7)}
-                    opacity={active ? 0.3 : 0.18}
+                    strokeWidth={th + fs(8)}
+                    opacity={active ? 0.32 : 0.16}
                   />
                 )}
                 <line
-                  x1={seg.a.x}
-                  y1={seg.a.y}
-                  x2={seg.b.x}
-                  y2={seg.b.y}
-                  stroke={color}
-                  strokeWidth={th}
-                  strokeLinecap="butt"
+                  x1={seg.a.x} y1={seg.a.y} x2={seg.b.x} y2={seg.b.y}
+                  stroke={color} strokeWidth={th} strokeLinecap="butt"
                 />
                 {warnEdges.has(seg.id) && (
                   <line
-                    x1={seg.a.x}
-                    y1={seg.a.y}
-                    x2={seg.b.x}
-                    y2={seg.b.y}
-                    stroke={p.status.warning}
-                    strokeWidth={th * 0.28}
+                    x1={seg.a.x} y1={seg.a.y} x2={seg.b.x} y2={seg.b.y}
+                    stroke={p.status.warning} strokeWidth={th * 0.28}
                     strokeDasharray={`${fs(12)} ${fs(8)}`}
                   />
                 )}
-                {/* 개구부 */}
+                <line
+                  x1={seg.a.x} y1={seg.a.y} x2={seg.b.x} y2={seg.b.y}
+                  stroke="transparent" strokeWidth={Math.max(th, fs(14))}
+                  style={{ cursor: tool === 'ERASE' ? 'not-allowed' : tool === 'SELECT' ? 'move' : 'crosshair' }}
+                  onPointerDown={(e) => onWallDown(e, seg.id)}
+                  onPointerEnter={() => setHoverId(seg.id)}
+                  onPointerLeave={() => setHoverId(null)}
+                />
+
+                {/* 개구부 — 캐드 기호 */}
                 {edge.openings.map((o) => {
                   const oa = { x: seg.a.x + u.x * o.offset, y: seg.a.y + u.y * o.offset };
-                  const ob = {
-                    x: seg.a.x + u.x * (o.offset + o.width),
-                    y: seg.a.y + u.y * (o.offset + o.width),
-                  };
+                  const ob = { x: seg.a.x + u.x * (o.offset + o.width), y: seg.a.y + u.y * (o.offset + o.width) };
+                  const on = selOpening === o.id;
+                  const oc = on ? p.selection : p.textPrimary;
+                  const h = th / 2;
                   return (
-                    <line
-                      key={o.id}
-                      x1={oa.x}
-                      y1={oa.y}
-                      x2={ob.x}
-                      y2={ob.y}
-                      stroke={p.surface}
-                      strokeWidth={th * 0.62}
-                    />
+                    <g key={o.id}>
+                      {/* 벽을 끊는다 */}
+                      <line x1={oa.x} y1={oa.y} x2={ob.x} y2={ob.y} stroke={p.surface} strokeWidth={th} />
+                      {o.kind === 'DOOR' ? (
+                        <>
+                          {/* 문짝 + 열림 궤적 */}
+                          <line
+                            x1={oa.x} y1={oa.y}
+                            x2={oa.x + n.x * o.width} y2={oa.y + n.y * o.width}
+                            stroke={oc} strokeWidth={fs(2.2)}
+                          />
+                          <path
+                            d={`M ${oa.x + n.x * o.width} ${oa.y + n.y * o.width} A ${o.width} ${o.width} 0 0 ${
+                              n.x * u.y - n.y * u.x > 0 ? 1 : 0
+                            } ${ob.x} ${ob.y}`}
+                            fill="none" stroke={oc} strokeWidth={fs(1.2)} strokeDasharray={`${fs(5)} ${fs(4)}`}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <line
+                            x1={oa.x + n.x * h * 0.45} y1={oa.y + n.y * h * 0.45}
+                            x2={ob.x + n.x * h * 0.45} y2={ob.y + n.y * h * 0.45}
+                            stroke={oc} strokeWidth={fs(1.6)}
+                          />
+                          <line
+                            x1={oa.x - n.x * h * 0.45} y1={oa.y - n.y * h * 0.45}
+                            x2={ob.x - n.x * h * 0.45} y2={ob.y - n.y * h * 0.45}
+                            stroke={oc} strokeWidth={fs(1.6)}
+                          />
+                        </>
+                      )}
+                      {/* 개구부 양 끝 벽선 */}
+                      <line x1={oa.x + n.x * h} y1={oa.y + n.y * h} x2={oa.x - n.x * h} y2={oa.y - n.y * h} stroke={oc} strokeWidth={fs(1.6)} />
+                      <line x1={ob.x + n.x * h} y1={ob.y + n.y * h} x2={ob.x - n.x * h} y2={ob.y - n.y * h} stroke={oc} strokeWidth={fs(1.6)} />
+                      <line
+                        x1={oa.x} y1={oa.y} x2={ob.x} y2={ob.y}
+                        stroke="transparent" strokeWidth={Math.max(th, fs(12))}
+                        style={{ cursor: tool === 'ERASE' ? 'not-allowed' : 'ew-resize' }}
+                        onPointerDown={(e) => onOpeningDown(e, seg.id, o)}
+                      />
+                      {on && (
+                        <text
+                          x={(oa.x + ob.x) / 2 - n.x * (th + fs(10))}
+                          y={(oa.y + ob.y) / 2 - n.y * (th + fs(10))}
+                          fontSize={fs(11)} fill={p.selection} fontWeight={700} textAnchor="middle"
+                          transform={`scale(1,-1) translate(0,${-2 * ((oa.y + ob.y) / 2 - n.y * (th + fs(10)))})`}
+                          style={{ pointerEvents: 'none' }}
+                        >
+                          {o.kind === 'DOOR' ? '문' : '창'} {o.width}
+                        </text>
+                      )}
+                    </g>
                   );
                 })}
-                <line
-                  x1={seg.a.x}
-                  y1={seg.a.y}
-                  x2={seg.b.x}
-                  y2={seg.b.y}
-                  stroke="transparent"
-                  strokeWidth={Math.max(th, fs(14))}
-                  style={{ cursor: sketchTool === 'ERASE' ? 'not-allowed' : 'move' }}
-                  onPointerDown={(e) => onEdgeDown(e, seg.id)}
-                  onPointerEnter={() => setHoverEdge(seg.id)}
-                  onPointerLeave={() => setHoverEdge(null)}
-                />
+
                 <text
-                  x={lx}
-                  y={ly}
-                  fontSize={fs(14)}
+                  x={lx} y={ly} fontSize={fs(13)}
                   fill={active ? p.selection : p.textPrimary}
                   fontWeight={active ? 700 : 400}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
+                  textAnchor="middle" dominantBaseline="middle"
                   transform={`scale(1,-1) translate(0,${-2 * ly})`}
                   style={{ pointerEvents: 'none' }}
                 >
-                  {Math.round(dist(seg.a, seg.b))}
+                  {Math.round(L)}
                 </text>
               </g>
             );
           })}
 
           {/* 절점 */}
-          {sketch.nodes.map((n) => (
-            <circle
-              key={n.id}
-              cx={n.x}
-              cy={n.y}
-              r={fs(sketchTool === 'SELECT' ? 6 : 4)}
-              fill={p.surface}
-              stroke={p.textSecondary}
-              strokeWidth={fs(1.4)}
-              style={{ cursor: sketchTool === 'SELECT' ? 'grab' : 'default' }}
-              onPointerDown={(e) => startNodeDrag(e, n.id)}
-            />
-          ))}
+          {tool === 'SELECT' &&
+            sketch.nodes.map((n) => (
+              <circle
+                key={n.id} cx={n.x} cy={n.y} r={fs(5)}
+                fill={p.surface} stroke={p.textSecondary} strokeWidth={fs(1.3)}
+                style={{ cursor: 'grab' }}
+                onPointerDown={(e) => startNodeDrag(e, n.id)}
+              />
+            ))}
 
-          {/* 미리보기 */}
-          {preview && (
+          {/* 문·창 배치 미리보기 */}
+          {placing && hostHit && (
+            <g style={{ pointerEvents: 'none' }}>
+              {(() => {
+                const h = hostHit;
+                const a = { x: h.a.x + h.u.x * (h.station - newW / 2), y: h.a.y + h.u.y * (h.station - newW / 2) };
+                const b = { x: h.a.x + h.u.x * (h.station + newW / 2), y: h.a.y + h.u.y * (h.station + newW / 2) };
+                return (
+                  <>
+                    <line x1={h.a.x} y1={h.a.y} x2={h.b.x} y2={h.b.y} stroke={p.selection} strokeWidth={h.thickness + fs(6)} opacity={0.18} />
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={p.selection} strokeWidth={h.thickness} opacity={0.55} />
+                    <text
+                      x={(a.x + b.x) / 2 + h.n.x * (h.thickness + fs(12))}
+                      y={(a.y + b.y) / 2 + h.n.y * (h.thickness + fs(12))}
+                      fontSize={fs(12)} fill={p.selection} fontWeight={700} textAnchor="middle"
+                      transform={`scale(1,-1) translate(0,${-2 * ((a.y + b.y) / 2 + h.n.y * (h.thickness + fs(12)))})`}
+                    >
+                      {tool === 'DOOR' ? '문' : '창'} {newW}
+                    </text>
+                  </>
+                );
+              })()}
+            </g>
+          )}
+
+          {/* 벽 그리는 중 */}
+          {tool === 'WALL' && preview && (
             <>
               <line
-                x1={preview.a.x}
-                y1={preview.a.y}
-                x2={preview.b.x}
-                y2={preview.b.y}
-                stroke={p.selection}
-                strokeWidth={fs(3)}
-                strokeDasharray={`${fs(14)} ${fs(8)}`}
+                x1={preview.a.x} y1={preview.a.y} x2={preview.b.x} y2={preview.b.y}
+                stroke={p.selection} strokeWidth={fs(3)} strokeDasharray={`${fs(14)} ${fs(8)}`}
               />
               <text
                 x={(preview.a.x + preview.b.x) / 2}
                 y={(preview.a.y + preview.b.y) / 2 + fs(14)}
-                fontSize={fs(13)}
-                fill={p.selection}
-                fontWeight={700}
-                textAnchor="middle"
+                fontSize={fs(14)} fill={p.selection} fontWeight={700} textAnchor="middle"
                 transform={`scale(1,-1) translate(0,${-(preview.a.y + preview.b.y + fs(28))})`}
                 style={{ pointerEvents: 'none' }}
               >
-                {typed ? `${typed} ⏎` : `${Math.round(previewLen)}`}
+                {typed ? `${typed} ⏎` : `${Math.round(dist(preview.a, preview.b))}`}
               </text>
             </>
           )}
 
-          {/* 스냅 표시 */}
-          {hover && sketchTool === 'DRAW' && (
+          {tool === 'WALL' && hover && (
             <g style={{ pointerEvents: 'none' }}>
               <circle
-                cx={hover.point.x}
-                cy={hover.point.y}
-                r={fs(7)}
-                fill="none"
-                stroke={hover.kind === 'NODE' ? p.status.good : p.selection}
-                strokeWidth={fs(1.8)}
+                cx={hover.point.x} cy={hover.point.y} r={fs(7)} fill="none"
+                stroke={hover.kind === 'NODE' ? p.status.good : p.selection} strokeWidth={fs(1.8)}
               />
-              {(hover.kind === 'NODE' || hover.kind === 'EDGE') && (
-                <text
-                  x={hover.point.x + fs(11)}
-                  y={hover.point.y}
-                  fontSize={fs(9)}
-                  fill={p.textSecondary}
-                  dominantBaseline="middle"
-                  transform={`scale(1,-1) translate(0,${-2 * hover.point.y})`}
-                >
-                  {hover.kind === 'NODE' ? '점' : '선 위'}
-                </text>
-              )}
             </g>
           )}
         </g>
@@ -706,7 +825,7 @@ export function SketchCanvas(): JSX.Element {
 
       <div className="legend">
         <span className="legend-item">
-          <span className="swatch" style={{ background: p.series[0] }} /> 외벽 (자동)
+          <span className="swatch" style={{ background: p.series[0] }} /> 외벽
         </span>
         <span className="legend-item">
           <span className="swatch" style={{ background: p.series[1] }} /> 내부 내력벽
@@ -714,137 +833,25 @@ export function SketchCanvas(): JSX.Element {
         <span className="legend-item">
           <span className="swatch" style={{ background: p.neutral }} /> 칸막이
         </span>
-        <span className="legend-item muted">
-          벽 {sketch.edges.length}개 · 점 {sketch.nodes.length}개
-          {issues.length > 0 ? ` · 확인 ${issues.length}건` : ''}
+        <span className="legend-item">
+          <span className="swatch" style={{ background: p.series[2], opacity: 0.4 }} /> 공간
         </span>
+        <span className="legend-item muted">
+          공간 {rooms.length}개 · {rooms.reduce((s, r) => s + r.area, 0).toFixed(1)} m² ·
+          벽 {sketch.edges.length}개{issues.length > 0 ? ` · 확인 ${issues.length}건` : ''}
+        </span>
+        <button type="button" className="mini" onClick={() => setView(fitView())}>
+          화면 맞춤 F
+        </button>
+        <button type="button" className="mini" onClick={undoSketch} disabled={!canUndo}>
+          되돌리기
+        </button>
+        <button type="button" className="mini" onClick={redoSketch} disabled={!canRedo}>
+          다시
+        </button>
       </div>
     </div>
   );
 }
 
-// ─────────────────────────────────────────────────────────────
-// 선택한 벽 편집
-// ─────────────────────────────────────────────────────────────
-
-const WALL_SECTIONS: SectionId[] = ['2x4', '2x6', '2x8'];
-
-export function SketchInspector(): JSX.Element {
-  const { settings, setSketch, selectedEdgeId, theme } = useApp();
-  const p = palette(theme);
-  const sketch = settings.sketch;
-  const edge = sketch.edges.find((e) => e.id === selectedEdgeId);
-  const issues = useMemo(() => validateSketch(sketch), [sketch]);
-
-  if (!edge) {
-    return (
-      <>
-        <p className="note">
-          캔버스에서 <strong>선택·이동</strong> 도구로 벽을 클릭하면 역할·단면·개구부를
-          편집할 수 있습니다.
-        </p>
-        {issues.map((i, k) => (
-          <p
-            key={k}
-            className="note"
-            style={{ color: i.severity === 'error' ? p.status.critical : p.status.warning }}
-          >
-            {i.severity === 'error' ? '✕' : '!'} {i.message}
-          </p>
-        ))}
-      </>
-    );
-  }
-
-  const L = edgeLength(sketch, edge);
-  const auto = autoRole(sketch, edge);
-  const role = edge.role ?? auto;
-
-  const patch = (q: Partial<typeof edge>): void => setSketch(updateEdge(sketch, edge.id, q));
-  const setOpening = (id: string, q: Partial<Opening>): void =>
-    patch({ openings: edge.openings.map((o) => (o.id === id ? { ...o, ...q } : o)) });
-
-  const addOpening = (kind: 'DOOR' | 'WINDOW'): void => {
-    const width = kind === 'DOOR' ? 900 : 1500;
-    const used = edge.openings.reduce((m, o) => Math.max(m, o.offset + o.width), 0);
-    const offset = Math.max(300, Math.min(used + 300, L - width - 300));
-    if (offset + width > L - 100) return;
-    patch({
-      openings: [
-        ...edge.openings,
-        {
-          id: `${edge.id}-o${edge.openings.length + 1}`,
-          kind,
-          offset,
-          width,
-          sillHeight: kind === 'DOOR' ? 0 : 900,
-          height: kind === 'DOOR' ? 2100 : 1200,
-        },
-      ],
-    });
-  };
-
-  return (
-    <>
-      <Field label="벽" hint={`길이 ${Math.round(L)}mm`}>
-        <span className="num">
-          <em>{edge.id}</em>
-        </span>
-      </Field>
-
-      <Field label="역할" hint={`자동 판정: ${auto === 'EXTERIOR_BEARING' ? '외벽' : '내부'}`}>
-        <Select
-          value={role}
-          options={[
-            { value: 'EXTERIOR_BEARING' as WallRole, label: '외벽 내력벽 (전단벽)' },
-            { value: 'INTERIOR_BEARING' as WallRole, label: '내부 내력벽' },
-            { value: 'PARTITION' as WallRole, label: '칸막이벽 (비내력)' },
-          ]}
-          onChange={(v) => patch({ role: v })}
-        />
-      </Field>
-
-      <Field label="스터드 단면">
-        <Select
-          value={edge.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4')}
-          options={WALL_SECTIONS.map((id) => ({
-            value: id,
-            label: `${SECTIONS[id]!.nominal} (${SECTIONS[id]!.b}×${SECTIONS[id]!.d})`,
-          }))}
-          onChange={(v) => patch({ studSection: v })}
-        />
-      </Field>
-
-      <h4 className="sub">개구부 ({edge.openings.length})</h4>
-      <div className="canvas-tools">
-        <button type="button" onClick={() => addOpening('DOOR')}>
-          + 문
-        </button>
-        <button type="button" onClick={() => addOpening('WINDOW')}>
-          + 창
-        </button>
-      </div>
-      {edge.openings.map((o) => (
-        <div key={o.id} className="opening-row">
-          <strong>{o.kind === 'DOOR' ? '문' : '창'}</strong>
-          <Num value={o.offset} step={100} onChange={(v) => setOpening(o.id, { offset: v })} suffix="위치" />
-          <Num value={o.width} step={100} onChange={(v) => setOpening(o.id, { width: v })} suffix="폭" />
-          <Num value={o.height} step={100} onChange={(v) => setOpening(o.id, { height: v })} suffix="높이" />
-          {o.kind === 'WINDOW' && (
-            <Num value={o.sillHeight} step={50} onChange={(v) => setOpening(o.id, { sillHeight: v })} suffix="창대" />
-          )}
-          <button
-            type="button"
-            onClick={() => patch({ openings: edge.openings.filter((x) => x.id !== o.id) })}
-          >
-            삭제
-          </button>
-        </div>
-      ))}
-
-      <button type="button" style={{ marginTop: 6 }} onClick={() => setSketch(removeEdge(sketch, edge.id))}>
-        이 벽 삭제
-      </button>
-    </>
-  );
-}
+export type { Room };

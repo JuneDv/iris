@@ -268,7 +268,10 @@ describe('모듈별 골조 규격', () => {
   });
 
   it('모듈별 지붕을 끄면 건물 전체 지붕 하나만 생긴다', () => {
-    const d = runDesign(buildSpec({ ...base(twoModules()), roofPerModule: false }));
+    // 전체 지붕 경로를 보는 시험이므로 지붕 형식을 명시한다
+    const d = runDesign(
+      buildSpec({ ...base(twoModules()), roofPerModule: false, roofKind: 'GABLE' }),
+    );
     const ridge = d.framing.members.filter((m) => m.kind === 'RIDGE_BOARD');
     expect(ridge).toHaveLength(1);
     expect(ridge[0]!.unitId).toBeUndefined();

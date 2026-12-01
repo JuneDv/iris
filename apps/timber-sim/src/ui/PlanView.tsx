@@ -6,7 +6,8 @@ import { useApp } from './store';
 import { JUNCTION_DETAIL_LABEL, JUNCTION_SHORT, palette } from './theme';
 
 export function PlanView(): JSX.Element {
-  const { design, theme, visibleStoreys, selectedJunctionId, selectJunction } = useApp();
+  const { design, theme, visibleStoreys, selection, select } = useApp();
+  const selectedJunctionId = selection?.kind === 'JUNCTION' ? selection.id : null;
   const p = palette(theme);
 
   const storey =
@@ -128,7 +129,7 @@ export function PlanView(): JSX.Element {
           return (
             <g
               key={j.id}
-              onClick={() => selectJunction(active ? null : j.id)}
+              onClick={() => select(active ? null : { kind: 'JUNCTION', id: j.id })}
               style={{ cursor: 'pointer' }}
             >
               <circle

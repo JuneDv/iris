@@ -517,7 +517,9 @@ export function ModularPanel(): JSX.Element {
 }
 
 export function MembersPanel(): JSX.Element {
-  const { design, selectedMemberId, selectMember, selectedJunctionId, theme } = useApp();
+  const { design, selection, select, theme } = useApp();
+  const selectedMemberId = selection?.kind === 'MEMBER' ? selection.id : null;
+  const selectedJunctionId = selection?.kind === 'JUNCTION' ? selection.id : null;
   const p = palette(theme);
   const selected = design.framing.members.find((m) => m.id === selectedMemberId) ?? null;
   const junction =
@@ -596,7 +598,7 @@ export function MembersPanel(): JSX.Element {
               {junctionMembers.map((m) => (
                 <tr
                   key={m.id}
-                  onClick={() => selectMember(m.id)}
+                  onClick={() => select({ kind: 'MEMBER', id: m.id })}
                   style={{ cursor: 'pointer' }}
                 >
                   <td>{MEMBER_LABEL[m.kind]}</td>

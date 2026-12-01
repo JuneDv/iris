@@ -1,0 +1,704 @@
+import { useMemo, useState } from 'react';
+import { detectRooms, autoName } from '../core/sketch/rooms';
+import { exteriorEdgeIds, removeEdge, updateEdge } from '../core/sketch/sketch';
+import { SECTIONS, type SectionId } from '../core/lumber';
+import { MEMBER_LABEL, type Opening, type WallRole } from '../core/model/types';
+import { FIXTURE_LABEL } from '../core/framing/fixtures';
+import { Check, Field, Num, Select } from './Controls';
+import { useApp, TOOL_LABEL, type BimTool } from './store';
+import { palette } from './theme';
+
+const TOOL_ICON: Record<BimTool, string> = {
+  SELECT: '↖',
+  WALL: '▭',
+  DOOR: '◧',
+  WINDOW: '▤',
+  SPACE: '⬚',
+  ERASE: '⌫',
+};
+
+const TOOL_HINT: Record<BimTool, string> = {
+  SELECT: '요소를 고릅니다. 벽을 끌면 직각을 유지한 채 밀리고, 개구부는 벽을 따라 미끄러집니다.',
+  WALL: '평면에 클릭해 벽을 잇습니다. 숫자 입력 후 Enter 로 길이 지정, Esc 로 끊기.',
+  DOOR: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 문이 달리고 3D 에 개구부와 문짝이 생깁니다.',
+  WINDOW: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 창이 달립니다.',
+  SPACE: '벽으로 둘러싸인 곳을 클릭하면 공간이 잡힙니다. 이름을 붙일 수 있습니다.',
+  ERASE: '벽이나 개구부를 클릭하면 지워집니다.',
+};
+
+const GRIDS = [50, 100, 200, 300, 406, 500, 610];
+const TOOLS: BimTool[] = ['SELECT', 'WALL', 'DOOR', 'WINDOW', 'SPACE', 'ERASE'];
+
+export function Ribbon(): JSX.Element {
+  const {
+    tool,
+    setTool,
+    sketchGrid,
+    setSketchGrid,
+    drillToMember,
+    setDrill,
+    doorWidth,
+    doorHeight,
+    windowWidth,
+    windowHeight,
+    windowSill,
+    setOpeningDefaults,
+    settings,
+    patch,
+    theme,
+  } = useApp();
+  const p = palette(theme);
+
+  return (
+    <div className="ribbon">
+      <div className="ribbon-tools">
+        {TOOLS.map((t, i) => (
+          <button
+            key={t}
+            type="button"
+            className={`tool ${tool === t ? 'on' : ''}`}
+            onClick={() => setTool(t)}
+            title={TOOL_HINT[t]}
+          >
+            <span className="tool-icon">{TOOL_ICON[t]}</span>
+            <span className="tool-name">{TOOL_LABEL[t]}</span>
+            <em className="kbd">{i + 1}</em>
+          </button>
+        ))}
+      </div>
+
+      <div className="ribbon-options">
+        {tool === 'WALL' && (
+          <>
+            <label className="opt">
+              <span>외벽 단면</span>
+              <select
+                value={settings.studSection}
+                onChange={(e) => patch({ studSection: e.target.value as SectionId })}
+              >
+                {(['2x4', '2x6', '2x8'] as SectionId[]).map((id) => (
+                  <option key={id} value={id}>
+                    {SECTIONS[id]!.nominal} ({SECTIONS[id]!.d}mm)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="opt">
+              <span>내벽 단면</span>
+              <select
+                value={settings.interiorStudSection}
+                onChange={(e) => patch({ interiorStudSection: e.target.value as SectionId })}
+              >
+                {(['2x4', '2x6'] as SectionId[]).map((id) => (
+                  <option key={id} value={id}>
+                    {SECTIONS[id]!.nominal} ({SECTIONS[id]!.d}mm)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="opt">
+              <span>벽 높이</span>
+              <input
+                type="number"
+                step={10}
+                value={settings.wallHeight}
+                onChange={(e) => patch({ wallHeight: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+          </>
+        )}
+
+        {tool === 'DOOR' && (
+          <>
+            <label className="opt">
+              <span>폭</span>
+              <input
+                type="number"
+                step={50}
+                value={doorWidth}
+                onChange={(e) => setOpeningDefaults({ doorWidth: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+            <label className="opt">
+              <span>높이</span>
+              <input
+                type="number"
+                step={50}
+                value={doorHeight}
+                onChange={(e) => setOpeningDefaults({ doorHeight: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+            <span className="opt-presets">
+              {[800, 900, 1000, 1200].map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  className={doorWidth === w ? 'on' : ''}
+                  onClick={() => setOpeningDefaults({ doorWidth: w })}
+                >
+                  {w}
+                </button>
+              ))}
+            </span>
+          </>
+        )}
+
+        {tool === 'WINDOW' && (
+          <>
+            <label className="opt">
+              <span>폭</span>
+              <input
+                type="number"
+                step={100}
+                value={windowWidth}
+                onChange={(e) => setOpeningDefaults({ windowWidth: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+            <label className="opt">
+              <span>높이</span>
+              <input
+                type="number"
+                step={100}
+                value={windowHeight}
+                onChange={(e) => setOpeningDefaults({ windowHeight: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+            <label className="opt">
+              <span>창대</span>
+              <input
+                type="number"
+                step={50}
+                value={windowSill}
+                onChange={(e) => setOpeningDefaults({ windowSill: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+          </>
+        )}
+
+        {(tool === 'SELECT' || tool === 'SPACE' || tool === 'ERASE') && (
+          <span className="opt-hint" style={{ color: p.textSecondary }}>
+            {TOOL_HINT[tool]}
+          </span>
+        )}
+
+        <span className="ribbon-spacer" />
+
+        <label className="opt">
+          <span>격자</span>
+          <select value={sketchGrid} onChange={(e) => setSketchGrid(Number(e.target.value))}>
+            {GRIDS.map((g) => (
+              <option key={g} value={g}>
+                {g} mm
+              </option>
+            ))}
+          </select>
+        </label>
+        <Check checked={drillToMember} onChange={setDrill} label="부재 단위 선택" />
+      </div>
+    </div>
+  );
+}
+
+
+// ─────────────────────────────────────────────────────────────
+// 객체 계층
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * 건물 → 층 → 공간 / 벽 → 개구부.
+ * 스터드 같은 하위 부재는 기본으로 접혀 있고, 벽을 펼쳐야 보인다.
+ */
+export function HierarchyTree(): JSX.Element {
+  const { settings, design, selection, select, theme, drillToMember } = useApp();
+  const p = palette(theme);
+  const sketch = settings.sketch;
+  const rooms = useMemo(() => detectRooms(sketch), [sketch]);
+  const [open, setOpen] = useState<Record<string, boolean>>({ spaces: true, walls: true });
+
+  const toggle = (k: string): void => setOpen((o) => ({ ...o, [k]: !o[k] }));
+
+  const ext = useMemo(() => exteriorEdgeIds(sketch), [sketch]);
+  const roleOf = (id: string): WallRole => {
+    const e = sketch.edges.find((x) => x.id === id);
+    return e?.role ?? (ext.has(id) ? 'EXTERIOR_BEARING' : 'PARTITION');
+  };
+  const roleTag: Record<WallRole, string> = {
+    EXTERIOR_BEARING: '외벽',
+    INTERIOR_BEARING: '내력',
+    PARTITION: '칸막이',
+  };
+
+  const memberCount = (wallId: string): number =>
+    design.framing.members.filter(
+      (m) => m.wallId && m.wallId.replace(/_\d+F$/, '') === wallId,
+    ).length;
+
+  const row = (
+    key: string,
+    depth: number,
+    label: string,
+    tag: string,
+    on: boolean,
+    onClick: () => void,
+    expand?: { k: string; n: number },
+  ): JSX.Element => (
+    <div
+      key={key}
+      className={`tree-row ${on ? 'on' : ''}`}
+      style={{ paddingLeft: 6 + depth * 13 }}
+      onClick={onClick}
+    >
+      {expand ? (
+        <button
+          type="button"
+          className="tree-toggle"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggle(expand.k);
+          }}
+        >
+          {open[expand.k] ? '▾' : '▸'}
+        </button>
+      ) : (
+        <span className="tree-toggle" />
+      )}
+      <span className="tree-label">{label}</span>
+      <span className="tree-tag">{tag}</span>
+    </div>
+  );
+
+  return (
+    <div className="tree">
+      {row('b', 0, '건물', `${design.spec.storeys.length}개 층`, false, () => select(null))}
+      {design.spec.storeys.map((st) => (
+        <div key={st.index}>
+          {row(`s${st.index}`, 1, st.name, `${st.walls.length}매`, false, () => select(null))}
+
+          {row(
+            'spaces',
+            2,
+            '공간',
+            `${rooms.length}개 · ${rooms.reduce((a, r) => a + r.area, 0).toFixed(1)}m²`,
+            false,
+            () => toggle('spaces'),
+            { k: 'spaces', n: rooms.length },
+          )}
+          {open.spaces &&
+            rooms.map((r) =>
+              row(
+                r.id,
+                3,
+                r.name || autoName(rooms, r.id),
+                `${r.area.toFixed(1)} m²`,
+                selection?.kind === 'SPACE' && selection.id === r.id,
+                () => select({ kind: 'SPACE', id: r.id }),
+              ),
+            )}
+
+          {row('walls', 2, '벽', `${sketch.edges.length}매`, false, () => toggle('walls'), {
+            k: 'walls',
+            n: sketch.edges.length,
+          })}
+          {open.walls &&
+            sketch.edges.map((e) => {
+              const wallOn = selection?.kind === 'WALL' && selection.id === e.id;
+              return (
+                <div key={e.id}>
+                  {row(
+                    e.id,
+                    3,
+                    e.id,
+                    roleTag[roleOf(e.id)],
+                    wallOn,
+                    () => select({ kind: 'WALL', id: e.id }),
+                    e.openings.length > 0 || drillToMember
+                      ? { k: `w-${e.id}`, n: e.openings.length }
+                      : undefined,
+                  )}
+                  {open[`w-${e.id}`] &&
+                    e.openings.map((o) =>
+                      row(
+                        o.id,
+                        4,
+                        o.kind === 'DOOR' ? '문' : '창',
+                        `${o.width}×${o.height}`,
+                        selection?.kind === 'OPENING' && selection.id === o.id,
+                        () => select({ kind: 'OPENING', wallId: e.id, id: o.id }),
+                      ),
+                    )}
+                  {open[`w-${e.id}`] && drillToMember && (
+                    <div className="tree-row" style={{ paddingLeft: 6 + 4 * 13, opacity: 0.7 }}>
+                      <span className="tree-toggle" />
+                      <span className="tree-label" style={{ color: p.textSecondary }}>
+                        골조 부재
+                      </span>
+                      <span className="tree-tag">{memberCount(e.id)}본</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// 속성 패널 — 선택한 것에 따라 내용이 바뀐다
+// ─────────────────────────────────────────────────────────────
+
+const WALL_SECTIONS: SectionId[] = ['2x4', '2x6', '2x8'];
+
+export function PropertiesPanel(): JSX.Element {
+  const { settings, setSketch, selection, select, design, theme } = useApp();
+  const p = palette(theme);
+  const sketch = settings.sketch;
+  const rooms = useMemo(() => detectRooms(sketch), [sketch]);
+
+  if (!selection) {
+    return (
+      <div className="panel-body">
+        <section>
+          <h3>선택 없음</h3>
+          <p className="note">
+            평면에서 벽·문·창·공간을 클릭하면 여기에 속성이 나옵니다.
+          </p>
+        </section>
+        <section>
+          <h3>공간 ({rooms.length})</h3>
+          {rooms.length === 0 && (
+            <p className="note">벽을 닫힌 고리로 그리면 공간이 잡힙니다.</p>
+          )}
+          <table className="tbl">
+            <tbody>
+              {rooms.map((r) => (
+                <tr
+                  key={r.id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => select({ kind: 'SPACE', id: r.id })}
+                >
+                  <td>{r.name || autoName(rooms, r.id)}</td>
+                  <td style={{ textAlign: 'right' }}>{r.area.toFixed(2)} m²</td>
+                  <td style={{ textAlign: 'right' }} className="muted">
+                    {(r.area / 3.3058).toFixed(1)}평
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {rooms.length > 0 && (
+            <p className="note">
+              합계 {rooms.reduce((s, r) => s + r.area, 0).toFixed(2)} m² ·{' '}
+              {(rooms.reduce((s, r) => s + r.area, 0) / 3.3058).toFixed(1)}평
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  if (selection.kind === 'SPACE') {
+    const room = rooms.find((r) => r.id === selection.id);
+    if (!room) {
+      return (
+        <div className="panel-body">
+          <p className="note">이 공간이 더 이상 없습니다. 벽이 바뀐 것 같습니다.</p>
+        </div>
+      );
+    }
+    const setName = (name: string): void =>
+      setSketch({ ...sketch, roomNames: { ...(sketch.roomNames ?? {}), [room.id]: name } });
+
+    return (
+      <div className="panel-body">
+        <section>
+          <h3>공간</h3>
+          <Field label="이름">
+            <input
+              type="text"
+              value={room.name}
+              placeholder={autoName(rooms, room.id)}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <div className="tiles">
+            <div className="tile">
+              <div className="tile-head">안목 면적</div>
+              <strong>{room.area.toFixed(2)}</strong>
+              <em>m²</em>
+            </div>
+            <div className="tile">
+              <div className="tile-head">평</div>
+              <strong>{(room.area / 3.3058).toFixed(1)}</strong>
+              <em>평</em>
+            </div>
+            <div className="tile">
+              <div className="tile-head">둘레</div>
+              <strong>{room.perimeter.toFixed(2)}</strong>
+              <em>m</em>
+            </div>
+            <div className="tile">
+              <div className="tile-head">경계 벽</div>
+              <strong>{room.edgeIds.length}</strong>
+              <em>매</em>
+            </div>
+          </div>
+          <p className="note">
+            면적은 벽 중심선이 아니라 벽 안쪽면까지 들여낸 값입니다.
+          </p>
+        </section>
+        <section>
+          <h3>이름 빠르게</h3>
+          <div className="canvas-tools">
+            {['거실', '주방', '침실', '욕실', '현관', '복도', '다용도실'].map((n) => (
+              <button key={n} type="button" onClick={() => setName(n)}>
+                {n}
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (selection.kind === 'WALL') {
+    const edge = sketch.edges.find((e) => e.id === selection.id);
+    if (!edge) {
+      return (
+        <div className="panel-body">
+          <p className="note">이 벽이 더 이상 없습니다.</p>
+        </div>
+      );
+    }
+    const a = sketch.nodes.find((n) => n.id === edge.a);
+    const b = sketch.nodes.find((n) => n.id === edge.b);
+    const L = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+    const members = design.framing.members.filter((m) => m.wallId?.startsWith(edge.id));
+    const patchEdge = (q: Partial<typeof edge>): void =>
+      setSketch(updateEdge(sketch, edge.id, q));
+    const role = edge.role ?? 'EXTERIOR_BEARING';
+
+    const byKind = new Map<string, number>();
+    for (const m of members) {
+      byKind.set(MEMBER_LABEL[m.kind], (byKind.get(MEMBER_LABEL[m.kind]) ?? 0) + 1);
+    }
+
+    return (
+      <div className="panel-body">
+        <section>
+          <h3>벽 · {edge.id}</h3>
+          <Field label="길이">
+            <span className="num">
+              <em>{Math.round(L)} mm</em>
+            </span>
+          </Field>
+          <Field label="역할">
+            <Select
+              value={role}
+              options={[
+                { value: 'EXTERIOR_BEARING' as WallRole, label: '외벽 내력벽 (전단벽)' },
+                { value: 'INTERIOR_BEARING' as WallRole, label: '내부 내력벽' },
+                { value: 'PARTITION' as WallRole, label: '칸막이벽' },
+              ]}
+              onChange={(v) => patchEdge({ role: v })}
+            />
+          </Field>
+          <Field label="스터드 단면">
+            <Select
+              value={edge.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4')}
+              options={WALL_SECTIONS.map((id) => ({
+                value: id,
+                label: `${SECTIONS[id]!.nominal} (${SECTIONS[id]!.b}×${SECTIONS[id]!.d})`,
+              }))}
+              onChange={(v) => patchEdge({ studSection: v })}
+            />
+          </Field>
+          <button type="button" onClick={() => { setSketch(removeEdge(sketch, edge.id)); select(null); }}>
+            이 벽 삭제
+          </button>
+        </section>
+
+        <section>
+          <h3>개구부 ({edge.openings.length})</h3>
+          {edge.openings.length === 0 && (
+            <p className="note">리본에서 문·창 도구를 골라 벽 위를 클릭하세요.</p>
+          )}
+          <table className="tbl">
+            <tbody>
+              {edge.openings.map((o) => (
+                <tr
+                  key={o.id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => select({ kind: 'OPENING', wallId: edge.id, id: o.id })}
+                >
+                  <td>{o.kind === 'DOOR' ? '문' : '창'}</td>
+                  <td className="muted">{o.width}×{o.height}</td>
+                  <td className="muted">위치 {o.offset}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <section>
+          <h3>이 벽의 골조 ({members.length}본)</h3>
+          <table className="tbl">
+            <tbody>
+              {[...byKind.entries()].sort((x, y) => y[1] - x[1]).map(([label, n]) => (
+                <tr key={label}>
+                  <td>{label}</td>
+                  <td style={{ textAlign: 'right' }}>{n}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="note">
+            스터드 하나하나를 집으려면 리본 오른쪽의 <strong>부재 단위 선택</strong>을 켜세요.
+          </p>
+        </section>
+      </div>
+    );
+  }
+
+  if (selection.kind === 'OPENING') {
+    const edge = sketch.edges.find((e) => e.id === selection.wallId);
+    const o = edge?.openings.find((x) => x.id === selection.id);
+    if (!edge || !o) {
+      return (
+        <div className="panel-body">
+          <p className="note">이 개구부가 더 이상 없습니다.</p>
+        </div>
+      );
+    }
+    const a = sketch.nodes.find((n) => n.id === edge.a);
+    const b = sketch.nodes.find((n) => n.id === edge.b);
+    const L = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+    const setO = (q: Partial<Opening>): void =>
+      setSketch(
+        updateEdge(sketch, edge.id, {
+          openings: edge.openings.map((x) => (x.id === o.id ? { ...x, ...q } : x)),
+        }),
+      );
+    const fixtures = design.framing.fixtures.filter((f) => f.openingId.startsWith(o.id));
+
+    return (
+      <div className="panel-body">
+        <section>
+          <h3>{o.kind === 'DOOR' ? '문' : '창'} · {o.id}</h3>
+          <Field label="종류">
+            <Select
+              value={o.kind}
+              options={[
+                { value: 'DOOR' as const, label: '문' },
+                { value: 'WINDOW' as const, label: '창' },
+              ]}
+              onChange={(v) =>
+                setO(
+                  v === 'DOOR'
+                    ? { kind: v, sillHeight: 0, height: 2100 }
+                    : { kind: v, sillHeight: 900, height: 1200 },
+                )
+              }
+            />
+          </Field>
+          <Field label="폭">
+            <Num value={o.width} step={50} onChange={(v) => setO({ width: v })} suffix="mm" />
+          </Field>
+          <Field label="높이">
+            <Num value={o.height} step={50} onChange={(v) => setO({ height: v })} suffix="mm" />
+          </Field>
+          {o.kind === 'WINDOW' && (
+            <Field label="창대 높이">
+              <Num value={o.sillHeight} step={50} onChange={(v) => setO({ sillHeight: v })} suffix="mm" />
+            </Field>
+          )}
+          <Field label="벽 시작점에서" hint={`벽 길이 ${Math.round(L)}mm`}>
+            <Num
+              value={o.offset}
+              step={50}
+              onChange={(v) => setO({ offset: Math.min(Math.max(0, v), Math.max(0, L - o.width)) })}
+              suffix="mm"
+            />
+          </Field>
+          <button
+            type="button"
+            onClick={() => {
+              setSketch(
+                updateEdge(sketch, edge.id, {
+                  openings: edge.openings.filter((x) => x.id !== o.id),
+                }),
+              );
+              select(null);
+            }}
+          >
+            이 개구부 삭제
+          </button>
+        </section>
+
+        <section>
+          <h3>달리는 것 ({fixtures.length})</h3>
+          <table className="tbl">
+            <tbody>
+              {[...new Set(fixtures.map((f) => f.kind))].map((kind) => (
+                <tr key={kind}>
+                  <td>{FIXTURE_LABEL[kind]}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    {fixtures.filter((f) => f.kind === kind).length}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="note">
+            개구부를 놓으면 골조에 헤더·킹스터드·트리머·크리플이 자동으로 들어가고,
+            3D 에 문틀과 문짝이 생깁니다.
+          </p>
+        </section>
+      </div>
+    );
+  }
+
+  if (selection.kind === 'MEMBER') {
+    const m = design.framing.members.find((x) => x.id === selection.id);
+    if (!m) return <div className="panel-body"><p className="note">부재를 찾을 수 없습니다.</p></div>;
+    const sec = SECTIONS[m.section]!;
+    return (
+      <div className="panel-body">
+        <section>
+          <h3>부재 · {MEMBER_LABEL[m.kind]}</h3>
+          <table className="tbl">
+            <tbody>
+              <tr><th>단면</th><td>{sec.nominal} ({sec.b}×{sec.d})</td></tr>
+              <tr><th>길이</th><td>{Math.round(m.length)} mm</td></tr>
+              <tr><th>소속 벽</th><td>{m.wallId ?? '—'}</td></tr>
+              {m.note && <tr><th>설계 의도</th><td>{m.note}</td></tr>}
+            </tbody>
+          </table>
+          {m.wallId && (
+            <button
+              type="button"
+              onClick={() => select({ kind: 'WALL', id: m.wallId!.replace(/_\d+F$/, '') })}
+            >
+              이 부재가 속한 벽 선택
+            </button>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="panel-body">
+      <p className="note" style={{ color: p.textSecondary }}>
+        접합부 {selection.kind === 'JUNCTION' ? selection.id : ''}
+      </p>
+    </div>
+  );
+}

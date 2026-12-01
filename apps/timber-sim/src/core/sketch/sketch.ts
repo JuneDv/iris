@@ -35,9 +35,11 @@ export interface SketchEdge {
 export interface Sketch {
   nodes: SketchNode[];
   edges: SketchEdge[];
+  /** 공간 이름 — 키는 경계 벽 id 를 정렬해 만든 방 id */
+  roomNames?: Record<string, string>;
 }
 
-export const emptySketch = (): Sketch => ({ nodes: [], edges: [] });
+export const emptySketch = (): Sketch => ({ nodes: [], edges: [], roomNames: {} });
 
 /** 절점 좌표 */
 export function nodePt(s: Sketch, id: string): Pt | null {
@@ -235,11 +237,31 @@ const snapTo = (v: number, g: number): number => (g > 0 ? Math.round(v / g) * g 
  * 면적이 0 이하인 면에 속한 변이 외곽에 닿는 변, 즉 외벽이다.
  * 끊긴 가지도 외곽 면에 포함되므로 자연히 외벽으로 잡힌다.
  */
-export function exteriorEdgeIds(s: Sketch): Set<string> {
-  // 1) 평면 배열을 만든다.
-  //    T 교차는 끝점이 다른 선의 중간에 얹혀 있을 뿐 절점을 공유하지 않는다.
-  //    그대로 두면 그래프가 끊겨 면을 돌 수 없으므로, 분류할 때만 쪼개 쓴다.
-  //    (실제 벽은 쪼개지 않는다. 관통벽이 하나로 남아야 T 교차 상세가 제대로 붙는다.)
+export interface HalfRef {
+  from: Pt;
+  to: Pt;
+  edgeId: string;
+}
+
+export interface Face {
+  /** 면을 이루는 반쪽변 (진행 순서) */
+  loop: HalfRef[];
+  /** 부호 있는 면적 × 2. 양수면 내부(반시계), 0 이하면 외곽 */
+  area2: number;
+  edgeIds: string[];
+}
+
+/**
+ * 평면 배열을 만들어 면을 모두 찾는다.
+ *
+ * T 교차는 끝점이 다른 선의 중간에 얹혀 있을 뿐 절점을 공유하지 않는다.
+ * 그대로 두면 그래프가 끊겨 면을 돌 수 없으므로 여기서만 쪼개 쓴다.
+ * (실제 벽은 쪼개지 않는다. 관통벽이 하나로 남아야 T 교차 상세가 제대로 붙는다.)
+ *
+ * 반쪽변으로 면을 돌 때, 들어온 반쪽변의 역방향 바로 앞(시계방향 이웃)을
+ * 다음으로 삼으면 내부 면은 반시계(면적 +), 외곽 면은 시계(면적 −)가 된다.
+ */
+export function faces(s: Sketch): Face[] {
   const key = (p: Pt): string => `${Math.round(p.x * 2)}_${Math.round(p.y * 2)}`;
   const ptOf = new Map<string, Pt>();
   const vid = (p: Pt): string => {
@@ -248,12 +270,7 @@ export function exteriorEdgeIds(s: Sketch): Set<string> {
     return k;
   };
 
-  interface Sub {
-    a: string;
-    b: string;
-    edgeId: string;
-  }
-  const subs: Sub[] = [];
+  const subs: { a: string; b: string; edgeId: string }[] = [];
   const segs = segments(s);
 
   for (const seg of segs) {
@@ -261,8 +278,6 @@ export function exteriorEdgeIds(s: Sketch): Set<string> {
       { t: 0, p: seg.a },
       { t: dist(seg.a, seg.b), p: seg.b },
     ];
-
-    // 다른 선의 끝점이 이 선 위에 얹혀 있으면 쪼갠다
     for (const other of segs) {
       if (other.id === seg.id) continue;
       for (const q of [other.a, other.b]) {
@@ -270,7 +285,6 @@ export function exteriorEdgeIds(s: Sketch): Set<string> {
         if (pr.distance <= 1 && pr.interior) cuts.push({ t: pr.t, p: pr.point });
       }
     }
-
     cuts.sort((x, y) => x.t - y.t);
     for (let i = 0; i < cuts.length - 1; i++) {
       const p1 = cuts[i]!.p;
@@ -281,12 +295,8 @@ export function exteriorEdgeIds(s: Sketch): Set<string> {
       if (a !== b) subs.push({ a, b, edgeId: seg.id });
     }
   }
+  if (subs.length === 0) return [];
 
-  if (subs.length === 0) return new Set();
-
-  // 2) 반쪽변으로 면을 돈다.
-  //    들어온 반쪽변의 역방향 바로 앞(시계방향 이웃)을 다음으로 삼으면
-  //    내부 면은 반시계(면적 +), 외곽 면은 시계(면적 −)가 된다.
   interface Half {
     id: number;
     from: string;
@@ -301,20 +311,12 @@ export function exteriorEdgeIds(s: Sketch): Set<string> {
     const b = ptOf.get(sub.b)!;
     const i = halves.length;
     halves.push({
-      id: i,
-      from: sub.a,
-      to: sub.b,
-      edgeId: sub.edgeId,
-      angle: Math.atan2(b.y - a.y, b.x - a.x),
-      twin: i + 1,
+      id: i, from: sub.a, to: sub.b, edgeId: sub.edgeId,
+      angle: Math.atan2(b.y - a.y, b.x - a.x), twin: i + 1,
     });
     halves.push({
-      id: i + 1,
-      from: sub.b,
-      to: sub.a,
-      edgeId: sub.edgeId,
-      angle: Math.atan2(a.y - b.y, a.x - b.x),
-      twin: i,
+      id: i + 1, from: sub.b, to: sub.a, edgeId: sub.edgeId,
+      angle: Math.atan2(a.y - b.y, a.x - b.x), twin: i,
     });
   }
 
@@ -335,34 +337,44 @@ export function exteriorEdgeIds(s: Sketch): Set<string> {
     return list[(i - 1 + list.length) % list.length];
   };
 
-  const exterior = new Set<string>();
+  const out: Face[] = [];
   const visited = new Set<number>();
-
   for (const startHalf of halves) {
     if (visited.has(startHalf.id)) continue;
-    const loop: Half[] = [];
+    const loopH: Half[] = [];
     let cur: Half | undefined = startHalf;
     let guard = 0;
     while (cur && !visited.has(cur.id) && guard++ <= halves.length) {
       visited.add(cur.id);
-      loop.push(cur);
+      loopH.push(cur);
       cur = nextOf(cur);
     }
-    if (loop.length === 0) continue;
-
+    if (loopH.length === 0) continue;
     let area2 = 0;
-    for (const h of loop) {
+    for (const h of loopH) {
       const a = ptOf.get(h.from)!;
       const b = ptOf.get(h.to)!;
       area2 += a.x * b.y - b.x * a.y;
     }
-    // 외곽 면(시계방향)과 가지만 있는 퇴화 면(면적 0)의 변이 외벽이다
-    if (area2 <= 1) {
-      for (const h of loop) exterior.add(h.edgeId);
-    }
+    out.push({
+      loop: loopH.map((h) => ({
+        from: ptOf.get(h.from)!,
+        to: ptOf.get(h.to)!,
+        edgeId: h.edgeId,
+      })),
+      area2,
+      edgeIds: [...new Set(loopH.map((h) => h.edgeId))],
+    });
   }
+  return out;
+}
 
-  return exterior;
+export function exteriorEdgeIds(s: Sketch): Set<string> {
+  const out = new Set<string>();
+  for (const f of faces(s)) {
+    if (f.area2 <= 1) for (const id of f.edgeIds) out.add(id);
+  }
+  return out;
 }
 
 /** 자동 역할 판정 — 외곽 면에 닿는 변은 외벽 */

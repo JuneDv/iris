@@ -6,12 +6,14 @@ import * as THREE from 'three';
 import { SECTIONS } from '../core/lumber';
 import { JUNCTION_LABEL, MEMBER_LABEL, type Junction, type Member } from '../core/model/types';
 import { useApp } from './store';
+import type { Fixture } from '../core/framing/fixtures';
 import {
   PART_LABEL,
   PART_SLOT,
   detailGroupOf,
   palette,
   partGroupOf,
+  type Palette,
   type PartGroup,
 } from './theme';
 
@@ -120,7 +122,8 @@ function JunctionMarkers({
   junctions: Junction[];
   storeyBase: Map<number, number>;
 }): JSX.Element {
-  const { selectedJunctionId, selectJunction, theme, showJunctionLabels } = useApp();
+  const { selection, select, theme, showJunctionLabels } = useApp();
+  const selectedJunctionId = selection?.kind === 'JUNCTION' ? selection.id : null;
   const p = palette(theme);
   return (
     <group>
@@ -133,7 +136,7 @@ function JunctionMarkers({
             <mesh
               onClick={(e) => {
                 e.stopPropagation();
-                selectJunction(active ? null : j.id);
+                select(active ? null : { kind: 'JUNCTION', id: j.id });
               }}
             >
               <sphereGeometry args={[active ? 0.14 : 0.09, 16, 16]} />
@@ -223,8 +226,9 @@ export function Viewer3D(): JSX.Element {
     highlight,
     visibleGroups,
     visibleStoreys,
-    selectedMemberId,
-    selectMember,
+    selection,
+    select,
+    drillToMember,
     toggleGroup,
   } = useApp();
   const p = palette(theme);
@@ -269,9 +273,34 @@ export function Viewer3D(): JSX.Element {
     }));
   }, [visible, colorMode, highlight, p]);
 
+  /** 클릭 → 기본은 벽(요소) 선택, 부재 단위 선택을 켜면 그 부재 */
+  const pick = (id: string): void => {
+    const m = design.framing.members.find((x) => x.id === id);
+    if (!m) return;
+    if (drillToMember || !m.wallId) {
+      select({ kind: 'MEMBER', id });
+      return;
+    }
+    select({ kind: 'WALL', id: m.wallId.replace(/_\d+F$/, '') });
+  };
+
+  const selectedMemberId = selection?.kind === 'MEMBER' ? selection.id : null;
+  const selectedWallId = selection?.kind === 'WALL' ? selection.id : null;
+
   const selected = useMemo(
     () => design.framing.members.find((m) => m.id === selectedMemberId) ?? null,
     [design, selectedMemberId],
+  );
+
+  /** 벽을 고르면 그 벽의 부재를 통째로 강조한다 */
+  const wallMembers = useMemo(() => {
+    if (!selectedWallId) return [];
+    return visible.filter((m) => m.wallId && m.wallId.replace(/_\d+F$/, '') === selectedWallId);
+  }, [visible, selectedWallId]);
+
+  const fixtures = useMemo(
+    () => design.framing.fixtures.filter((f) => visibleStoreys.includes(f.storey)),
+    [design, visibleStoreys],
   );
 
   const storeyBase = useMemo(
@@ -324,7 +353,7 @@ export function Viewer3D(): JSX.Element {
     <div className="viewer">
       <Canvas
         camera={{ position: [14, -16, 11], up: [0, 0, 1], fov: 42, far: 800 }}
-        onPointerMissed={() => selectMember(null)}
+        onPointerMissed={() => select(null)}
         dpr={[1, 2]}
         shadows
       >
@@ -365,11 +394,23 @@ export function Viewer3D(): JSX.Element {
             members={b.members}
             color={b.color}
             opacity={b.opacity}
-            onPick={selectMember}
+            onPick={pick}
           />
         ))}
 
         {selected && <Selected member={selected} color={p.selection} />}
+
+        {wallMembers.length > 0 && (
+          <Bucket
+            key={`sel-${selectedWallId}-${wallMembers.length}`}
+            members={wallMembers}
+            color={p.selection}
+            opacity={1}
+            onPick={pick}
+          />
+        )}
+
+        <Fixtures items={fixtures} palette={p} />
 
         <JunctionMarkers junctions={junctions} storeyBase={storeyBase} />
 
@@ -407,6 +448,75 @@ export function Viewer3D(): JSX.Element {
   );
 }
 
+function fixtureMatrix(f: Fixture): THREE.Matrix4 {
+  const axis = new THREE.Vector3(f.axis.x, f.axis.y, f.axis.z).normalize();
+  const fn = new THREE.Vector3(f.faceNormal.x, f.faceNormal.y, f.faceNormal.z).normalize();
+  const third = new THREE.Vector3().crossVectors(axis, fn).normalize();
+  const basis = new THREE.Matrix4().makeBasis(fn, third, axis);
+  const q = new THREE.Quaternion().setFromRotationMatrix(basis);
+  const pos = new THREE.Vector3(
+    (f.origin.x + axis.x * (f.length / 2)) * S,
+    (f.origin.y + axis.y * (f.length / 2)) * S,
+    (f.origin.z + axis.z * (f.length / 2)) * S,
+  );
+  return new THREE.Matrix4().compose(pos, q, new THREE.Vector3(f.b * S, f.d * S, f.length * S));
+}
+
+/** 문틀·문짝·창틀·유리 */
+function Fixtures({ items, palette: p }: { items: Fixture[]; palette: Palette }): JSX.Element {
+  const groups = useMemo(() => {
+    const frame = items.filter((f) => f.kind === 'DOOR_FRAME' || f.kind === 'WINDOW_FRAME');
+    const leaf = items.filter((f) => f.kind === 'DOOR_LEAF');
+    const glass = items.filter((f) => f.kind === 'WINDOW_GLASS');
+    return { frame, leaf, glass };
+  }, [items]);
+
+  return (
+    <group>
+      <FixtureBucket items={groups.frame} color={p.neutral} opacity={1} />
+      <FixtureBucket items={groups.leaf} color={p.neutralDim} opacity={1} />
+      <FixtureBucket items={groups.glass} color={p.series[0]} opacity={0.28} />
+    </group>
+  );
+}
+
+function FixtureBucket({
+  items,
+  color,
+  opacity,
+}: {
+  items: Fixture[];
+  color: string;
+  opacity: number;
+}): JSX.Element | null {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    items.forEach((f, i) => mesh.setMatrixAt(i, fixtureMatrix(f)));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [items]);
+  if (items.length === 0) return null;
+  return (
+    <instancedMesh
+      key={items.length}
+      ref={ref}
+      args={[undefined, undefined, items.length]}
+      castShadow={opacity >= 1}
+    >
+      <boxGeometry args={[1, 1, 1]} />
+      <meshStandardMaterial
+        color={color}
+        transparent={opacity < 1}
+        opacity={opacity}
+        roughness={opacity < 1 ? 0.1 : 0.6}
+        metalness={0}
+      />
+    </instancedMesh>
+  );
+}
+
 function Legend(): JSX.Element {
   const { colorMode, highlight, theme } = useApp();
   const p = palette(theme);
@@ -432,8 +542,12 @@ function Legend(): JSX.Element {
         </span>
       ))}
       <span className="legend-item">
+        <span className="swatch" style={{ background: p.neutral }} />
+        창호
+      </span>
+      <span className="legend-item">
         <span className="swatch swatch-dot" style={{ background: p.status.warning }} />
-        접합부 (클릭하면 상세 표시)
+        접합부
       </span>
     </div>
   );

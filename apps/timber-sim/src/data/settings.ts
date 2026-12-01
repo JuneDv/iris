@@ -122,7 +122,8 @@ export const DEFAULT_SETTINGS: Settings = {
   joistSection: '2x10',
   joistSpacing: 406,
   joistDirection: 'X',
-  roofKind: 'GABLE',
+  // 지붕은 뒤로 미룬다 — 공간구획이 먼저다
+  roofKind: 'NONE',
   pitch: 0.5,
   rafterSection: '2x8',
   rafterSpacing: 610,

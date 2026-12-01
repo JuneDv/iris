@@ -9,6 +9,31 @@ import { DETAIL_GROUPS } from './theme';
 
 export type ColorMode = 'PART' | 'HIGHLIGHT' | 'MONO';
 
+/** 리본 도구 */
+export type BimTool = 'SELECT' | 'WALL' | 'DOOR' | 'WINDOW' | 'SPACE' | 'ERASE';
+
+export const TOOL_LABEL: Record<BimTool, string> = {
+  SELECT: '선택',
+  WALL: '벽',
+  DOOR: '문',
+  WINDOW: '창',
+  SPACE: '공간',
+  ERASE: '지우기',
+};
+
+/**
+ * 선택 대상.
+ * 기본은 요소 단위(벽·문·창·공간)다. 스터드 같은 하위 부재는
+ * 부재 선택 모드를 켜야 집힌다.
+ */
+export type Selection =
+  | { kind: 'WALL'; id: string }
+  | { kind: 'OPENING'; wallId: string; id: string }
+  | { kind: 'SPACE'; id: string }
+  | { kind: 'JUNCTION'; id: string }
+  | { kind: 'MEMBER'; id: string }
+  | null;
+
 export interface AppState {
   settings: Settings;
   design: DesignResult;
@@ -17,18 +42,23 @@ export interface AppState {
   highlight: DetailGroup;
   visibleGroups: DetailGroup[];
   visibleStoreys: number[];
-  selectedMemberId: string | null;
-  selectedJunctionId: string | null;
   selectedModuleId: string | null;
-  selectedEdgeId: string | null;
+  selection: Selection;
+  /** 켜면 3D·평면에서 스터드 같은 하위 부재를 직접 집는다 */
+  drillToMember: boolean;
   showJunctionLabels: boolean;
   snapToGrid: boolean;
-  sketchTool: 'DRAW' | 'SELECT' | 'ERASE';
+  tool: BimTool;
   sketchGrid: number;
-  sketchOrtho: boolean;
   canUndo: boolean;
   canRedo: boolean;
-  tab: 'settings' | 'review' | 'bom' | 'modular' | 'members' | 'export';
+  /** 새 문·창의 기본 치수 */
+  doorWidth: number;
+  doorHeight: number;
+  windowWidth: number;
+  windowHeight: number;
+  windowSill: number;
+  tab: 'settings' | 'review' | 'bom' | 'modular' | 'members' | 'export' | 'tree';
 
   patch: (p: Partial<Settings>) => void;
   setTheme: (t: ThemeMode) => void;
@@ -36,19 +66,19 @@ export interface AppState {
   setHighlight: (g: DetailGroup) => void;
   toggleGroup: (g: DetailGroup) => void;
   toggleStorey: (i: number) => void;
-  selectMember: (id: string | null) => void;
-  selectJunction: (id: string | null) => void;
   setShowJunctionLabels: (v: boolean) => void;
   setSnapToGrid: (v: boolean) => void;
   selectModule: (id: string | null) => void;
   setModules: (mods: ModuleBox[]) => void;
-  selectEdge: (id: string | null) => void;
+  select: (sel: Selection) => void;
+  setDrill: (v: boolean) => void;
   setSketch: (sk: Sketch) => void;
   undoSketch: () => void;
   redoSketch: () => void;
-  setSketchTool: (t: AppState['sketchTool']) => void;
+  setTool: (t: BimTool) => void;
   setSketchGrid: (g: number) => void;
-  setSketchOrtho: (v: boolean) => void;
+  setOpeningDefaults: (p: Partial<Pick<AppState,
+    'doorWidth' | 'doorHeight' | 'windowWidth' | 'windowHeight' | 'windowSill'>>) => void;
   setTab: (t: AppState['tab']) => void;
 }
 
@@ -70,17 +100,20 @@ export const useApp = create<AppState>((set, get) => ({
   highlight: 'JUNCTION',
   visibleGroups: [...DETAIL_GROUPS],
   visibleStoreys: initialDesign.spec.storeys.map((s) => s.index),
-  selectedMemberId: null,
-  selectedJunctionId: null,
   selectedModuleId: null,
-  selectedEdgeId: null,
+  selection: null,
+  drillToMember: false,
   showJunctionLabels: false,
   snapToGrid: true,
-  sketchTool: 'DRAW',
+  tool: 'SELECT',
   sketchGrid: 100,
-  sketchOrtho: true,
   canUndo: false,
   canRedo: false,
+  doorWidth: 900,
+  doorHeight: 2100,
+  windowWidth: 1500,
+  windowHeight: 1200,
+  windowSill: 900,
   tab: 'settings',
 
   patch: (p) => {
@@ -90,8 +123,7 @@ export const useApp = create<AppState>((set, get) => ({
       settings,
       design,
       visibleStoreys: design.spec.storeys.map((s) => s.index),
-      selectedMemberId: null,
-      selectedJunctionId: null,
+      selection: null,
     });
   },
   setTheme: (theme) => set({ theme }),
@@ -109,8 +141,6 @@ export const useApp = create<AppState>((set, get) => ({
         ? s.visibleStoreys.filter((x) => x !== i)
         : [...s.visibleStoreys, i],
     })),
-  selectMember: (selectedMemberId) => set({ selectedMemberId }),
-  selectJunction: (selectedJunctionId) => set({ selectedJunctionId }),
   setShowJunctionLabels: (showJunctionLabels) => set({ showJunctionLabels }),
   setSnapToGrid: (snapToGrid) => set({ snapToGrid }),
   selectModule: (selectedModuleId) => set({ selectedModuleId }),
@@ -119,15 +149,12 @@ export const useApp = create<AppState>((set, get) => ({
     const settings = { ...get().settings, modules };
     set({ settings, design: compute(settings) });
   },
-  selectEdge: (selectedEdgeId) => {
-    // 벽을 고르면 편집 패널을 바로 띄운다
-    const sketchMode = get().settings.designMode === 'SKETCH';
-    set(
-      selectedEdgeId && sketchMode
-        ? { selectedEdgeId, tab: 'modular' as const }
-        : { selectedEdgeId },
-    );
+  select: (selection) => {
+    // 무언가를 고르면 속성 패널을 바로 띄운다
+    set(selection ? { selection, tab: 'modular' as const } : { selection });
   },
+  setDrill: (drillToMember) => set({ drillToMember, selection: null }),
+  setOpeningDefaults: (p) => set(p),
   setSketch: (sketch) => {
     // 되돌리기용 이력. 같은 상태가 연속으로 들어오면 쌓지 않는다.
     const prev = get().settings.sketch;
@@ -153,7 +180,7 @@ export const useApp = create<AppState>((set, get) => ({
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      selectedEdgeId: null,
+      selection: null,
     });
   },
   redoSketch: () => {
@@ -166,11 +193,10 @@ export const useApp = create<AppState>((set, get) => ({
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      selectedEdgeId: null,
+      selection: null,
     });
   },
-  setSketchTool: (sketchTool) => set({ sketchTool, selectedEdgeId: null }),
+  setTool: (tool) => set({ tool, selection: null }),
   setSketchGrid: (sketchGrid) => set({ sketchGrid }),
-  setSketchOrtho: (sketchOrtho) => set({ sketchOrtho }),
   setTab: (tab) => set({ tab }),
 }));
