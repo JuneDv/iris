@@ -674,6 +674,61 @@ export const SCOPE = {
 } as const;
 
 // ═════════════════════════════════════════════════════════════
+// 8-b. 모듈러
+// ═════════════════════════════════════════════════════════════
+
+export interface ModuleWidthPreset {
+  /** 모듈 폭 mm (운송 시 차폭이 되는 짧은 변) */
+  value: number;
+  /** 운송 구분 */
+  transport: string;
+  /** 도로 운행허가 필요 여부 */
+  permitRequired: boolean;
+}
+
+export const MODULAR = {
+  /**
+   * 모듈 폭 프리셋 — 운송 한계에서 역산한 고정값.
+   * 폭은 트럭 적재폭이 결정하므로 자유 입력이 아니라 선택값으로 둔다.
+   */
+  widthPresets: def(
+    [
+      { value: 2400, transport: '일반 트럭', permitRequired: false },
+      { value: 2700, transport: '제한차량 운행허가', permitRequired: true },
+      { value: 3000, transport: '제한차량 운행허가', permitRequired: true },
+      { value: 3300, transport: '제한차량 운행허가', permitRequired: true },
+      { value: 3500, transport: '특수운송', permitRequired: true },
+    ] as ModuleWidthPreset[],
+    '도로법 시행령 (운행제한)',
+    '제한차량 기준',
+    '도로법상 차량 폭 2.5m 를 넘으면 제한차량 운행허가가 필요하다는 통용 기준에서 ' +
+      '역산한 모듈 폭 프리셋이다. 실제 허가 기준·절차와 노선별 제약은 ' +
+      '도로관리청 기준으로 확인해야 한다. ' +
+      UNVERIFIED,
+  ),
+
+  /** 모듈 길이 스냅 단위 — 스터드 간격 배수로 맞춰 자투리를 줄인다 */
+  lengthSnapToStudSpacing: def(
+    true,
+    C_LIGHT,
+    '모듈 길이',
+    '모듈 길이를 스터드 간격의 배수로 맞추면 단부 자투리 스터드가 줄어든다. ' +
+      '기준 규정이 아니라 시공 효율을 위한 관행이다.',
+  ),
+
+  /** 모듈 최소 길이 mm */
+  minLength: def(2400, C_LIGHT, '모듈 길이', '거주 가능한 최소 모듈 길이. ' + UNVERIFIED),
+
+  /** 모듈 간 바닥 레벨 허용오차 mm */
+  levelTolerance: def(
+    5,
+    C_LIGHT,
+    '모듈 설치',
+    '인접 모듈 바닥 레벨 차이 허용값. 초과 시 전단 전달이 불확실해진다. ' + UNVERIFIED,
+  ),
+} as const;
+
+// ═════════════════════════════════════════════════════════════
 // 9. 검증 상태 집계
 // ═════════════════════════════════════════════════════════════
 
@@ -705,6 +760,7 @@ export function audit(): {
 
   const roots: Record<string, unknown> = {
     TERMS,
+    MODULAR,
     WALL,
     JUNCTION,
     OPENING,

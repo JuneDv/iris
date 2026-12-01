@@ -49,9 +49,12 @@ export function generateFloorFraming(
   ctx: FramingContext,
   /** 바닥 골조 상단 레벨 mm (= 해당 층 벽체 하단) */
   zTopOfFloor: number,
+  /** 모듈러: 이 바닥이 속한 유닛 */
+  unitId?: string,
 ): FloorFramingResult {
   const members: Member[] = [];
   const warnings: string[] = [];
+  const unit = unitId ? { unitId } : {};
 
   const sec = SECTIONS[spec.joistSection]!;
   const b = planBounds(walls);
@@ -94,6 +97,7 @@ export function generateFloorFraming(
           length: span,
           z: zCenter,
           faceNormal,
+          ...unit,
           note: `바닥 장선 (스팬 ${Math.round(span)}mm)`,
         }),
       );
@@ -112,6 +116,7 @@ export function generateFloorFraming(
         length: layHi - layLo,
         z: zCenter,
         faceNormal,
+        ...unit,
         note: '테두리장선 — 장선 단부 전도 방지 및 하부 깔도리 지지',
       }),
     );
@@ -139,6 +144,7 @@ export function generateFloorFraming(
             length: clear,
             z: zCenter,
             faceNormal,
+            ...unit,
             note: '바닥 블로킹 — 장선 횡좌굴 방지',
           }),
         );

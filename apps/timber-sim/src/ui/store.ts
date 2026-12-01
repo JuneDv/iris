@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { DesignResult } from '../core/pipeline';
 import { runDesign } from '../core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS, type Settings } from '../data/settings';
+import type { ModuleBox } from '../core/modular/module';
 import type { DetailGroup, ThemeMode } from './theme';
 import { DETAIL_GROUPS } from './theme';
 
@@ -17,7 +18,9 @@ export interface AppState {
   visibleStoreys: number[];
   selectedMemberId: string | null;
   selectedJunctionId: string | null;
+  selectedModuleId: string | null;
   showJunctionLabels: boolean;
+  snapToGrid: boolean;
   tab: 'settings' | 'review' | 'bom' | 'modular' | 'members';
 
   patch: (p: Partial<Settings>) => void;
@@ -29,6 +32,9 @@ export interface AppState {
   selectMember: (id: string | null) => void;
   selectJunction: (id: string | null) => void;
   setShowJunctionLabels: (v: boolean) => void;
+  setSnapToGrid: (v: boolean) => void;
+  selectModule: (id: string | null) => void;
+  setModules: (mods: ModuleBox[]) => void;
   setTab: (t: AppState['tab']) => void;
 }
 
@@ -48,7 +54,9 @@ export const useApp = create<AppState>((set, get) => ({
   visibleStoreys: initialDesign.spec.storeys.map((s) => s.index),
   selectedMemberId: null,
   selectedJunctionId: null,
+  selectedModuleId: null,
   showJunctionLabels: false,
+  snapToGrid: true,
   tab: 'settings',
 
   patch: (p) => {
@@ -80,5 +88,12 @@ export const useApp = create<AppState>((set, get) => ({
   selectMember: (selectedMemberId) => set({ selectedMemberId }),
   selectJunction: (selectedJunctionId) => set({ selectedJunctionId }),
   setShowJunctionLabels: (showJunctionLabels) => set({ showJunctionLabels }),
+  setSnapToGrid: (snapToGrid) => set({ snapToGrid }),
+  selectModule: (selectedModuleId) => set({ selectedModuleId }),
+  setModules: (modules) => {
+    // 모듈 편집은 선택 상태를 유지한 채 즉시 재계산한다
+    const settings = { ...get().settings, modules };
+    set({ settings, design: compute(settings) });
+  },
   setTab: (tab) => set({ tab }),
 }));

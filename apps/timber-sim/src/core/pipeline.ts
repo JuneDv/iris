@@ -16,6 +16,7 @@ import { computeBom, type Bom } from './bom';
 import { applyModular, type ModuleUnit } from './modular/split';
 import {
   checkTransport,
+  connectivityChecks,
   designUnitConnections,
   findUnitBoundaries,
   unitConnectionChecks,
@@ -41,8 +42,13 @@ export interface DesignResult {
 }
 
 export function runDesign(input: BuildingSpec, opts: ReviewOptions = {}): DesignResult {
-  // 1) 모듈러 유닛 분할
-  const split = applyModular(input);
+  // 1) 유닛 확보
+  //    모듈 조립 모드면 유닛이 이미 정의돼 있으므로 평면을 분할하지 않는다.
+  const preset = input.modular?.enabled ? (input.modular.units ?? []) : [];
+  const split =
+    preset.length > 0
+      ? { spec: input, units: preset, warnings: [] as string[], errors: [] as string[] }
+      : applyModular(input);
   const spec = split.spec;
 
   // 2) 골조 생성
@@ -71,6 +77,7 @@ export function runDesign(input: BuildingSpec, opts: ReviewOptions = {}): Design
     const tr = checkTransport(spec, split.units, framing.members);
 
     const extra: CheckResult[] = [
+      ...connectivityChecks(split.units, boundaries),
       ...unitConnectionChecks(connections),
       ...tr.checks,
     ];

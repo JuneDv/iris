@@ -15,10 +15,10 @@ import type {
   Member,
   ModularSpec,
   ModuleJoinMethod,
+  ModuleUnit,
   Pt,
 } from '../model/types';
 import type { CheckResult } from '../kds/checks';
-import type { ModuleUnit } from './split';
 import { SECTIONS, SPECIES_DESIGN_VALUES } from '../lumber';
 import { TOL } from '../model/geometry';
 import { computeLoads } from '../kds/loads';
@@ -230,8 +230,8 @@ export function checkTransport(
     const dx = u.maxX - u.minX;
     const dy = u.maxY - u.minY;
     // 운송 시 폭은 짧은 변, 길이는 긴 변으로 둔다
-    const widthMm = Math.min(dx, dy);
-    const lengthMm = Math.max(dx, dy);
+    const widthMm = u.declaredWidth ?? Math.min(dx, dy);
+    const lengthMm = u.declaredLength ?? Math.max(dx, dy);
     const heightMm = st ? st.wallHeight : 0;
 
     const own = members.filter((m) => m.unitId === u.id);
@@ -297,4 +297,76 @@ export function checkTransport(
   }
 
   return { results, checks };
+}
+
+
+// ─────────────────────────────────────────────────────────────
+// 유닛 연결성
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * 같은 층의 유닛들이 서로 맞닿아 하나로 이어지는지 확인한다.
+ * 떨어진 덩어리가 둘 이상이면 구조적으로는 별개의 건물이므로,
+ * 지붕·다이어프램을 하나로 산정할 수 없다.
+ */
+export function connectivityChecks(
+  units: ModuleUnit[],
+  boundaries: UnitBoundary[],
+): CheckResult[] {
+  const out: CheckResult[] = [];
+  const storeys = [...new Set(units.map((u) => u.storey))].sort((a, b) => a - b);
+
+  for (const st of storeys) {
+    const here = units.filter((u) => u.storey === st);
+    if (here.length <= 1) continue;
+
+    const adj = new Map<string, string[]>(here.map((u) => [u.id, []]));
+    for (const b of boundaries) {
+      if (b.storey !== st) continue;
+      adj.get(b.unitA)?.push(b.unitB);
+      adj.get(b.unitB)?.push(b.unitA);
+    }
+
+    const seen = new Set<string>();
+    const groups: string[][] = [];
+    for (const u of here) {
+      if (seen.has(u.id)) continue;
+      const stack = [u.id];
+      const group: string[] = [];
+      seen.add(u.id);
+      while (stack.length > 0) {
+        const cur = stack.pop()!;
+        group.push(cur);
+        for (const n of adj.get(cur) ?? []) {
+          if (!seen.has(n)) {
+            seen.add(n);
+            stack.push(n);
+          }
+        }
+      }
+      groups.push(group);
+    }
+
+    out.push({
+      id: `modular.connectivity.${st}`,
+      category: '적용범위',
+      title: `${st + 1}층 모듈 연결성`,
+      status: groups.length === 1 ? 'OK' : 'NG',
+      message:
+        groups.length === 1
+          ? `유닛 ${here.length}개가 모두 맞닿아 하나로 이어진다.`
+          : `유닛이 ${groups.length}개의 떨어진 덩어리로 나뉜다 ` +
+            `(${groups.map((g) => g.join('+')).join(' / ')}). ` +
+            `구조적으로는 별개의 건물이므로 지붕과 다이어프램을 하나로 산정할 수 없다. ` +
+            `모듈을 맞붙이거나 연결부를 따로 설계해야 한다.`,
+      demand: groups.length,
+      capacity: 1,
+      ratio: groups.length,
+      unit: '덩어리',
+      storey: st,
+      citations: [],
+    });
+  }
+
+  return out;
 }

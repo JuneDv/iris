@@ -12,6 +12,7 @@
 import type {
   BuildingSpec,
   ModularSpec,
+  ModuleUnit,
   Opening,
   Pt,
   StoreySpec,
@@ -28,17 +29,7 @@ import {
 import { planBounds } from '../model/plan';
 import { wallThickness } from '../model/geometry';
 
-export interface ModuleUnit {
-  id: string;
-  storey: number;
-  ix: number;
-  iy: number;
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-  wallIds: string[];
-}
+export type { ModuleUnit } from '../model/types';
 
 export interface SplitResult {
   spec: BuildingSpec;

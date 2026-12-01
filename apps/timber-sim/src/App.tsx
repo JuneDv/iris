@@ -1,30 +1,48 @@
 import { useState } from 'react';
 import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
+import { ModuleCanvas } from './ui/ModuleCanvas';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { BomPanel, MembersPanel, ModularPanel, ReviewPanel } from './ui/Panels';
 import { useApp } from './ui/store';
 import { palette, statusStyle } from './ui/theme';
 import { audit } from './core/kds/code-data';
 
-type View = '3D' | 'PLAN' | 'SPLIT';
+type View = '3D' | 'LAYOUT' | 'PLAN' | 'SPLIT';
 
 const TABS: { key: ReturnType<typeof useApp.getState>['tab']; label: string }[] = [
   { key: 'settings', label: '설정' },
   { key: 'review', label: 'KDS 검토' },
   { key: 'bom', label: '물량' },
-  { key: 'modular', label: '모듈러' },
+  { key: 'modular', label: '모듈' },
   { key: 'members', label: '부재·접합부' },
 ];
 
 export default function App(): JSX.Element {
-  const { theme, setTheme, tab, setTab, design } = useApp();
+  const { theme, setTheme, tab, setTab, design, settings, patch } = useApp();
   const p = palette(theme);
   const [view, setView] = useState<View>('SPLIT');
   const a = audit();
   const ng = design.review.summary.ng;
   const warnStyle = statusStyle('WARN', p);
   const ngStyle = statusStyle('NG', p);
+
+  const isModule = settings.designMode === 'MODULE';
+  const views: { key: View; label: string }[] = isModule
+    ? [
+        { key: '3D', label: '3D' },
+        { key: 'LAYOUT', label: '배치' },
+        { key: 'PLAN', label: '평면' },
+        { key: 'SPLIT', label: '분할' },
+      ]
+    : [
+        { key: '3D', label: '3D' },
+        { key: 'PLAN', label: '평면' },
+        { key: 'SPLIT', label: '분할' },
+      ];
+
+  const effectiveView: View = !isModule && view === 'LAYOUT' ? 'SPLIT' : view;
+  const secondPane = isModule && effectiveView !== 'PLAN' ? 'LAYOUT' : 'PLAN';
 
   return (
     <div className="app" data-theme={theme}>
@@ -38,14 +56,33 @@ export default function App(): JSX.Element {
         </div>
         <div className="header-actions">
           <div className="seg">
-            {(['3D', 'PLAN', 'SPLIT'] as View[]).map((v) => (
+            <button
+              type="button"
+              className={!isModule ? 'on' : ''}
+              onClick={() => patch({ designMode: 'PLAN' })}
+            >
+              평면 모드
+            </button>
+            <button
+              type="button"
+              className={isModule ? 'on' : ''}
+              onClick={() => {
+                patch({ designMode: 'MODULE' });
+                setView('SPLIT');
+              }}
+            >
+              모듈 조립
+            </button>
+          </div>
+          <div className="seg">
+            {views.map((v) => (
               <button
-                key={v}
-                className={view === v ? 'on' : ''}
-                onClick={() => setView(v)}
+                key={v.key}
+                className={effectiveView === v.key ? 'on' : ''}
+                onClick={() => setView(v.key)}
                 type="button"
               >
-                {v === '3D' ? '3D' : v === 'PLAN' ? '평면' : '분할'}
+                {v.label}
               </button>
             ))}
           </div>
@@ -72,16 +109,24 @@ export default function App(): JSX.Element {
         )}
       </div>
 
-      <main className={`layout layout-${view.toLowerCase()}`}>
-        {view !== 'PLAN' && (
+      <main className={`layout layout-${effectiveView.toLowerCase()}`}>
+        {effectiveView !== 'PLAN' && effectiveView !== 'LAYOUT' && (
           <div className="pane">
             <Viewer3D />
           </div>
         )}
-        {view !== '3D' && (
+        {effectiveView === 'LAYOUT' && (
+          <div className="pane">
+            <ModuleCanvas />
+          </div>
+        )}
+        {effectiveView === 'PLAN' && (
           <div className="pane">
             <PlanView />
           </div>
+        )}
+        {effectiveView === 'SPLIT' && (
+          <div className="pane">{secondPane === 'LAYOUT' ? <ModuleCanvas /> : <PlanView />}</div>
         )}
         <aside className="panel">
           <nav className="tabs">

@@ -128,10 +128,27 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
     // 4) 바닥 골조 (해당 층 바닥 = 벽체 하단)
     let maxFloorSpan = 0;
     if (st.floor) {
-      const ff = generateFloorFraming(st.walls, st.floor, ctx, st.elevation);
-      allMembers.push(...ff.members);
-      warnings.push(...ff.warnings.map((m) => `[${st.name}] ${m}`));
-      maxFloorSpan = ff.maxSpan;
+      if (st.floorByUnit) {
+        // 모듈러: 모듈마다 바닥 카세트를 따로 짠다
+        const byUnit = new Map<string, typeof st.walls>();
+        for (const w of st.walls) {
+          if (!w.unitId) continue;
+          const list = byUnit.get(w.unitId) ?? [];
+          list.push(w);
+          byUnit.set(w.unitId, list);
+        }
+        for (const [unitId, walls] of byUnit) {
+          const ff = generateFloorFraming(walls, st.floor, ctx, st.elevation, unitId);
+          allMembers.push(...ff.members);
+          warnings.push(...ff.warnings.map((m) => `[${st.name} ${unitId}] ${m}`));
+          maxFloorSpan = Math.max(maxFloorSpan, ff.maxSpan);
+        }
+      } else {
+        const ff = generateFloorFraming(st.walls, st.floor, ctx, st.elevation);
+        allMembers.push(...ff.members);
+        warnings.push(...ff.warnings.map((m) => `[${st.name}] ${m}`));
+        maxFloorSpan = ff.maxSpan;
+      }
     }
 
     storeys.push({

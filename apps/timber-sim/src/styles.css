@@ -97,6 +97,7 @@ button.on { background: var(--series-1); border-color: var(--series-1); color: #
 
 .layout { flex: 1; display: grid; min-height: 0; gap: 1px; background: var(--border); }
 .layout-3d { grid-template-columns: 1fr 380px; }
+.layout-layout { grid-template-columns: 1fr 380px; }
 .layout-plan { grid-template-columns: 1fr 380px; }
 .layout-split { grid-template-columns: 1fr 1fr 380px; }
 
@@ -123,7 +124,12 @@ button.on { background: var(--series-1); border-color: var(--series-1); color: #
 .swatch-dot { border-radius: 50%; }
 
 .plan { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--surface-1); }
-.plan-head { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.plan-head { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.canvas-tools { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.canvas-tools button { padding: 3px 9px; font-size: 12px; }
+.canvas-tools button:disabled { opacity: 0.4; cursor: default; }
+.canvas-tools strong { margin-right: 4px; }
+.plan-svg { touch-action: none; }
 .plan-svg { flex: 1; min-height: 0; width: 100%; }
 .plan .legend { position: static; border: none; border-top: 1px solid var(--border); border-radius: 0; }
 .plan-empty { padding: 16px; }
@@ -178,7 +184,7 @@ button.on { background: var(--series-1); border-color: var(--series-1); color: #
   border-radius: 5px;
   background: var(--surface-1);
   color: var(--text-primary);
-  max-width: 190px;
+  max-width: 215px;
 }
 .num { display: inline-flex; align-items: center; gap: 4px; }
 .num input { width: 84px; text-align: right; }

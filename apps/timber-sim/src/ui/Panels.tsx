@@ -6,6 +6,8 @@ import { unverifiedValues } from '../core/kds/code-data';
 import { JOIN_METHOD_LABEL } from '../core/modular/connection';
 import type { ModuleJoinMethod } from '../core/model/types';
 import { Check, Field, Num, RatioBar, Select } from './Controls';
+import { ModuleInspector } from './ModuleCanvas';
+import { footprint, presetOf } from '../core/modular/module';
 import { useApp } from './store';
 import {
   DETAIL_LABEL,
@@ -292,9 +294,10 @@ export function BomPanel(): JSX.Element {
 }
 
 export function ModularPanel(): JSX.Element {
-  const { settings: s, patch, design, theme } = useApp();
+  const { settings: s, patch, design, theme, selectedModuleId, selectModule } = useApp();
   const p = palette(theme);
   const mod = design.modular;
+  const isModule = s.designMode === 'MODULE';
 
   const listToText = (v: number[]): string => v.join(', ');
   const textToList = (t: string): number[] =>
@@ -305,39 +308,96 @@ export function ModularPanel(): JSX.Element {
 
   return (
     <div className="panel-body">
-      <section>
-        <h3>모듈러 설계</h3>
-        <Check
-          checked={s.modularEnabled}
-          onChange={(v) => patch({ modularEnabled: v })}
-          label="모듈러 유닛 분할 사용"
-        />
-        <p className="note">
-          분할선을 기준으로 벽을 자르고 유닛을 만듭니다. 개구부가 분할선을 가로지르면 오류로
-          보고합니다.
-        </p>
-        <Field label="X 분할선 (mm, 콤마 구분)">
-          <input
-            type="text"
-            defaultValue={listToText(s.splitX)}
-            key={`x-${s.splitX.join()}`}
-            onBlur={(e) => patch({ splitX: textToList(e.target.value) })}
+      {isModule ? (
+        <>
+          <section>
+            <h3>선택한 모듈</h3>
+            <ModuleInspector />
+          </section>
+
+          <section>
+            <h3>모듈 목록 ({s.modules.length}개)</h3>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>이름</th>
+                  <th>폭</th>
+                  <th>길이</th>
+                  <th>위치</th>
+                  <th>운송</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.modules.map((m) => {
+                  const f = footprint(m);
+                  const pre = presetOf(m.width);
+                  return (
+                    <tr
+                      key={m.id}
+                      onClick={() => selectModule(m.id)}
+                      style={{
+                        cursor: 'pointer',
+                        fontWeight: selectedModuleId === m.id ? 700 : 400,
+                      }}
+                    >
+                      <td>{m.name}</td>
+                      <td>{m.width}</td>
+                      <td>{m.length}</td>
+                      <td className="muted">
+                        {Math.round(f.x0)}, {Math.round(f.y0)}
+                      </td>
+                      <td
+                        className="muted"
+                        style={pre?.permitRequired ? { color: p.status.warning } : undefined}
+                      >
+                        {pre ? pre.transport : '비표준 폭'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="note">
+              폭은 운송 차폭이 결정하므로 프리셋 고정값에서만 고릅니다. 길이는 캔버스에서
+              손잡이를 끌거나 숫자로 조정하며, 스터드 간격 배수로 스냅됩니다.
+            </p>
+          </section>
+        </>
+      ) : (
+        <section>
+          <h3>평면 분할 방식</h3>
+          <Check
+            checked={s.modularEnabled}
+            onChange={(v) => patch({ modularEnabled: v })}
+            label="모듈러 유닛 분할 사용"
           />
-        </Field>
-        <Field label="Y 분할선 (mm, 콤마 구분)">
-          <input
-            type="text"
-            defaultValue={listToText(s.splitY)}
-            key={`y-${s.splitY.join()}`}
-            onBlur={(e) => patch({ splitY: textToList(e.target.value) })}
+          <p className="note">
+            분할선을 기준으로 기존 평면을 자릅니다. 모듈을 직접 끌어다 배치하려면 상단에서
+            <strong> 모듈 조립 </strong> 모드로 바꾸세요.
+          </p>
+          <Field label="X 분할선 (mm, 콤마 구분)">
+            <input
+              type="text"
+              defaultValue={listToText(s.splitX)}
+              key={`x-${s.splitX.join()}`}
+              onBlur={(e) => patch({ splitX: textToList(e.target.value) })}
+            />
+          </Field>
+          <Field label="Y 분할선 (mm, 콤마 구분)">
+            <input
+              type="text"
+              defaultValue={listToText(s.splitY)}
+              key={`y-${s.splitY.join()}`}
+              onBlur={(e) => patch({ splitY: textToList(e.target.value) })}
+            />
+          </Field>
+          <Check
+            checked={s.doubleWallAtBoundary}
+            onChange={(v) => patch({ doubleWallAtBoundary: v })}
+            label="유닛 경계에 독립 벽체(이중벽) 사용"
           />
-        </Field>
-        <Check
-          checked={s.doubleWallAtBoundary}
-          onChange={(v) => patch({ doubleWallAtBoundary: v })}
-          label="유닛 경계에 독립 벽체(이중벽) 사용"
-        />
-      </section>
+        </section>
+      )}
 
       <section>
         <h3>유닛 간 접합</h3>
@@ -356,6 +416,21 @@ export function ModularPanel(): JSX.Element {
         </Field>
       </section>
 
+      {isModule && (
+        <section>
+          <h3>모듈 간 벽체</h3>
+          <Check
+            checked={s.shearOnSharedFaces}
+            onChange={(v) => patch({ shearOnSharedFaces: v })}
+            label="맞닿는 면도 전단벽으로 산정"
+          />
+          <p className="note">
+            모듈이 맞닿는 면에는 각 모듈의 벽이 하나씩, 총 두 겹이 생깁니다. 공장에서 짠
+            전단벽 패널이므로 기본적으로 전단벽으로 산정합니다.
+          </p>
+        </section>
+      )}
+
       <section>
         <h3>운송 제약</h3>
         <Field label="최대 폭">
@@ -372,7 +447,11 @@ export function ModularPanel(): JSX.Element {
         </Field>
       </section>
 
-      {!mod && <p className="note">모듈러를 켜면 유닛·접합·운송 검토 결과가 표시됩니다.</p>}
+      {!mod && (
+        <p className="note">
+          모듈 조립 모드로 바꾸거나 평면 분할을 켜면 유닛·접합·운송 검토가 표시됩니다.
+        </p>
+      )}
 
       {mod && (
         <>

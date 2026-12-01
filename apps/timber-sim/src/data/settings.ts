@@ -13,8 +13,23 @@ import type {
   StoreySpec,
 } from '../core/model/types';
 import { DEFAULT_LOADS, sampleStorey } from './sample';
+import {
+  footprint,
+  makeModule,
+  moduleToWalls,
+  resetModuleSeq,
+  widthPresets,
+  type ModuleBox,
+} from '../core/modular/module';
+import type { ModuleUnit, WallSpec } from '../core/model/types';
+
+export type DesignMode = 'PLAN' | 'MODULE';
 
 export interface Settings {
+  /** 평면 모드 / 모듈 조립 모드 */
+  designMode: DesignMode;
+  /** 모듈 조립 모드의 모듈 목록 (1층 기준, 상층은 그대로 적층) */
+  modules: ModuleBox[];
   // 건물
   storeyCount: number;
   wallHeight: number;
@@ -32,6 +47,8 @@ export interface Settings {
   edgeNailSpacing: number;
   fieldNailSpacing: number;
   blocked: boolean;
+  /** 모듈 간 맞닿는 면도 전단벽으로 산정할지 */
+  shearOnSharedFaces: boolean;
   // 바닥
   joistSection: SectionId;
   joistSpacing: number;
@@ -61,7 +78,18 @@ export interface Settings {
   maxTransportWeightKN: number;
 }
 
+export function defaultModules(): ModuleBox[] {
+  resetModuleSeq(0);
+  const w = widthPresets()[2]?.value ?? 3000;
+  return [
+    makeModule({ storey: 0, x: 0, y: 0, width: w, length: 7200, widthAxis: 'X' }),
+    makeModule({ storey: 0, x: w, y: 0, width: w, length: 7200, widthAxis: 'X' }),
+  ];
+}
+
 export const DEFAULT_SETTINGS: Settings = {
+  designMode: 'PLAN',
+  modules: defaultModules(),
   storeyCount: 1,
   wallHeight: 2440,
   studSection: '2x6',
@@ -75,6 +103,7 @@ export const DEFAULT_SETTINGS: Settings = {
   edgeNailSpacing: SHEAR_WALL.edgeNailSpacing.value,
   fieldNailSpacing: SHEAR_WALL.fieldNailSpacing.value,
   blocked: true,
+  shearOnSharedFaces: true,
   joistSection: '2x10',
   joistSpacing: 406,
   joistDirection: 'X',
@@ -123,6 +152,10 @@ export function buildSpec(s: Settings): BuildingSpec {
 
   const storeyHeight = s.wallHeight + platform;
   const storeys: StoreySpec[] = [];
+
+  if (s.designMode === 'MODULE') {
+    return buildModuleSpec(s, sheathing, platform, storeyHeight);
+  }
 
   for (let i = 0; i < s.storeyCount; i++) {
     const base = sampleStorey(i, platform + i * storeyHeight, `${i + 1}층`);
@@ -180,5 +213,113 @@ export function buildSpec(s: Settings): BuildingSpec {
           },
         }
       : {}),
+  };
+}
+
+
+// ─────────────────────────────────────────────────────────────
+// 모듈 조립 모드
+// ─────────────────────────────────────────────────────────────
+
+/** 모듈 레이아웃을 층마다 그대로 적층한다 */
+export function stackedModules(s: Settings): ModuleBox[][] {
+  const out: ModuleBox[][] = [];
+  for (let i = 0; i < s.storeyCount; i++) {
+    out.push(
+      s.modules.map((m) => ({
+        ...m,
+        id: `${m.id}_${i + 1}F`,
+        name: `${m.name} ${i + 1}층`,
+        storey: i,
+        openings: m.openings.map((o) => ({ ...o })),
+      })),
+    );
+  }
+  return out;
+}
+
+function toUnit(m: ModuleBox, walls: WallSpec[]): ModuleUnit {
+  const f = footprint(m);
+  return {
+    id: m.id,
+    storey: m.storey,
+    ix: 0,
+    iy: 0,
+    minX: f.x0,
+    minY: f.y0,
+    maxX: f.x1,
+    maxY: f.y1,
+    wallIds: walls.filter((w) => w.unitId === m.id).map((w) => w.id),
+    declaredWidth: m.width,
+    declaredLength: m.length,
+  };
+}
+
+function buildModuleSpec(
+  s: Settings,
+  sheathing: SheathingSpec,
+  platform: number,
+  storeyHeight: number,
+): BuildingSpec {
+  const perStorey = stackedModules(s);
+  const storeys: StoreySpec[] = [];
+  const units: ModuleUnit[] = [];
+
+  perStorey.forEach((mods, i) => {
+    const walls = mods.flatMap((m) =>
+      moduleToWalls(m, mods, {
+        studSection: s.studSection,
+        studSpacing: s.studSpacing,
+        sheathing,
+        shearOnSharedFaces: s.shearOnSharedFaces,
+      }),
+    );
+    for (const m of mods) units.push(toUnit(m, walls));
+    storeys.push({
+      index: i,
+      name: `${i + 1}층`,
+      elevation: platform + i * storeyHeight,
+      wallHeight: s.wallHeight,
+      walls,
+      floor: {
+        joistSection: s.joistSection,
+        joistSpacing: s.joistSpacing,
+        direction: s.joistDirection,
+        sheathingThickness: 18,
+      },
+      floorByUnit: true,
+    });
+  });
+
+  return {
+    name: `경량목구조 모듈러 ${s.storeyCount}층 · 모듈 ${s.modules.length}개`,
+    storeys,
+    roof: {
+      kind: s.roofKind,
+      pitch: s.pitch,
+      rafterSection: s.rafterSection,
+      rafterSpacing: s.rafterSpacing,
+      overhang: s.overhang,
+      ridgeDirection: s.ridgeDirection,
+      sheathingThickness: 11,
+    },
+    material: { species: s.species, grade: s.grade },
+    junctions: { corner: s.corner, tee: s.tee },
+    loads: s.loads,
+    modular: {
+      enabled: true,
+      units,
+      splitX: [],
+      splitY: [],
+      transport: {
+        maxWidth: s.maxTransportWidth,
+        maxLength: s.maxTransportLength,
+        maxHeight: s.maxTransportHeight,
+        maxWeight: s.maxTransportWeightKN * 1000,
+      },
+      joinMethod: s.joinMethod,
+      joinSpacing: s.joinSpacing,
+      doubleWallAtBoundary: true,
+    },
   };
 }

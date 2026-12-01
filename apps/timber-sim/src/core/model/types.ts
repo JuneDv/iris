@@ -98,6 +98,8 @@ export interface StoreySpec {
   wallHeight: number;
   walls: WallSpec[];
   floor?: FloorSpec;
+  /** 모듈러: 바닥 골조를 유닛별로 따로 생성 (공장에서 모듈마다 바닥 카세트를 짠다) */
+  floorByUnit?: boolean;
 }
 
 export type JoistDirection = 'X' | 'Y';
@@ -189,8 +191,29 @@ export type ModuleJoinMethod =
   /** 목재나사 */
   | 'SCREW';
 
+export interface ModuleUnit {
+  id: string;
+  storey: number;
+  ix: number;
+  iy: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  wallIds: string[];
+  /** 모듈 조립 모드에서 설계가 지정한 운송 폭 */
+  declaredWidth?: number;
+  /** 모듈 조립 모드에서 설계가 지정한 길이 */
+  declaredLength?: number;
+}
+
 export interface ModularSpec {
   enabled: boolean;
+  /**
+   * 모듈 조립 모드: 미리 정의된 유닛.
+   * 있으면 평면 분할 대신 이 유닛을 그대로 쓴다.
+   */
+  units?: ModuleUnit[];
   /** 유닛 분할선 — x 좌표 목록 (y축 방향 분할) */
   splitX: number[];
   /** 유닛 분할선 — y 좌표 목록 */
