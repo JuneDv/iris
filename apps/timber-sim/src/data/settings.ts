@@ -25,14 +25,21 @@ import {
   type ModuleBox,
 } from '../core/modular/module';
 import type { FloorSpec, ModuleUnit, RoofSpec, WallSpec } from '../core/model/types';
+import {
+  defaultSketch,
+  sketchToWalls,
+  type Sketch,
+} from '../core/sketch/sketch';
 
-export type DesignMode = 'PLAN' | 'MODULE';
+export type DesignMode = 'PLAN' | 'MODULE' | 'SKETCH';
 
 export interface Settings {
   /** 평면 모드 / 모듈 조립 모드 */
   designMode: DesignMode;
   /** 모듈 조립 모드의 모듈 목록 (1층 기준, 상층은 그대로 적층) */
   modules: ModuleBox[];
+  /** 선 그리기 모드의 평면 스케치 */
+  sketch: Sketch;
   // 건물
   storeyCount: number;
   wallHeight: number;
@@ -94,8 +101,9 @@ export function defaultModules(): ModuleBox[] {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  designMode: 'PLAN',
+  designMode: 'SKETCH',
   modules: defaultModules(),
+  sketch: defaultSketch(),
   storeyCount: 1,
   wallHeight: 2440,
   studSection: '2x6',
@@ -162,6 +170,50 @@ export function buildSpec(s: Settings): BuildingSpec {
 
   if (s.designMode === 'MODULE') {
     return buildModuleSpec(s, sheathing, platform, storeyHeight);
+  }
+
+  if (s.designMode === 'SKETCH') {
+    const walls = sketchToWalls(s.sketch, {
+      exteriorSection: s.studSection,
+      interiorSection: s.interiorStudSection,
+      studSpacing: s.studSpacing,
+      sheathing,
+    });
+    for (let i = 0; i < s.storeyCount; i++) {
+      storeys.push({
+        index: i,
+        name: `${i + 1}층`,
+        elevation: platform + i * storeyHeight,
+        wallHeight: s.wallHeight,
+        walls: walls.map((w) => ({
+          ...w,
+          id: `${w.id}_${i + 1}F`,
+          openings: w.openings.map((o) => ({ ...o, id: `${o.id}_${i + 1}F` })),
+        })),
+        floor: {
+          joistSection: s.joistSection,
+          joistSpacing: s.joistSpacing,
+          direction: s.joistDirection,
+          sheathingThickness: 18,
+        },
+      });
+    }
+    return {
+      name: `경량목구조 ${s.storeyCount}층 · 스케치 (벽 ${walls.length}매)`,
+      storeys,
+      roof: {
+        kind: s.roofKind,
+        pitch: s.pitch,
+        rafterSection: s.rafterSection,
+        rafterSpacing: s.rafterSpacing,
+        overhang: s.overhang,
+        ridgeDirection: s.ridgeDirection,
+        sheathingThickness: 11,
+      },
+      material: { species: s.species, grade: s.grade },
+      junctions: { corner: s.corner, tee: s.tee },
+      loads: s.loads,
+    };
   }
 
   for (let i = 0; i < s.storeyCount; i++) {

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
+import { SketchCanvas, SketchInspector } from './ui/SketchCanvas';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { BomPanel, MembersPanel, ModularPanel, ReviewPanel } from './ui/Panels';
 import { ExportPanel } from './ui/ExportPanel';
@@ -11,14 +12,9 @@ import { audit } from './core/kds/code-data';
 
 type View = '3D' | 'LAYOUT' | 'PLAN' | 'SPLIT';
 
-const TABS: { key: ReturnType<typeof useApp.getState>['tab']; label: string }[] = [
-  { key: 'settings', label: '설정' },
-  { key: 'review', label: 'KDS 검토' },
-  { key: 'bom', label: '물량' },
-  { key: 'modular', label: '모듈' },
-  { key: 'members', label: '부재' },
-  { key: 'export', label: '도면·BIM' },
-];
+const MODE_LABEL = { SKETCH: '선 그리기', MODULE: '모듈 조립', PLAN: '예제 평면' } as const;
+
+type TabKey = ReturnType<typeof useApp.getState>['tab'];
 
 export default function App(): JSX.Element {
   const { theme, setTheme, tab, setTab, design, settings, patch } = useApp();
@@ -29,11 +25,15 @@ export default function App(): JSX.Element {
   const warnStyle = statusStyle('WARN', p);
   const ngStyle = statusStyle('NG', p);
 
-  const isModule = settings.designMode === 'MODULE';
-  const views: { key: View; label: string }[] = isModule
+  const mode = settings.designMode;
+  const isModule = mode === 'MODULE';
+  const isSketch = mode === 'SKETCH';
+  const hasCanvas = isModule || isSketch;
+
+  const views: { key: View; label: string }[] = hasCanvas
     ? [
         { key: '3D', label: '3D' },
-        { key: 'LAYOUT', label: '배치' },
+        { key: 'LAYOUT', label: isSketch ? '스케치' : '배치' },
         { key: 'PLAN', label: '평면' },
         { key: 'SPLIT', label: '분할' },
       ]
@@ -43,8 +43,19 @@ export default function App(): JSX.Element {
         { key: 'SPLIT', label: '분할' },
       ];
 
-  const effectiveView: View = !isModule && view === 'LAYOUT' ? 'SPLIT' : view;
-  const secondPane = isModule && effectiveView !== 'PLAN' ? 'LAYOUT' : 'PLAN';
+  const effectiveView: View = !hasCanvas && view === 'LAYOUT' ? 'SPLIT' : view;
+  const secondPane = hasCanvas && effectiveView !== 'PLAN' ? 'LAYOUT' : 'PLAN';
+
+  const TABS: { key: TabKey; label: string }[] = [
+    { key: 'settings', label: '설정' },
+    { key: 'review', label: 'KDS 검토' },
+    { key: 'bom', label: '물량' },
+    { key: 'modular', label: isSketch ? '벽 편집' : '모듈' },
+    { key: 'members', label: '부재' },
+    { key: 'export', label: '도면·BIM' },
+  ];
+
+  const canvas = isSketch ? <SketchCanvas /> : <ModuleCanvas />;
 
   return (
     <div className="app" data-theme={theme}>
@@ -58,23 +69,19 @@ export default function App(): JSX.Element {
         </div>
         <div className="header-actions">
           <div className="seg">
-            <button
-              type="button"
-              className={!isModule ? 'on' : ''}
-              onClick={() => patch({ designMode: 'PLAN' })}
-            >
-              평면 모드
-            </button>
-            <button
-              type="button"
-              className={isModule ? 'on' : ''}
-              onClick={() => {
-                patch({ designMode: 'MODULE' });
-                setView('SPLIT');
-              }}
-            >
-              모듈 조립
-            </button>
+            {(['SKETCH', 'MODULE', 'PLAN'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={mode === m ? 'on' : ''}
+                onClick={() => {
+                  patch({ designMode: m });
+                  setView('SPLIT');
+                }}
+              >
+                {MODE_LABEL[m]}
+              </button>
+            ))}
           </div>
           <div className="seg">
             {views.map((v) => (
@@ -117,18 +124,14 @@ export default function App(): JSX.Element {
             <Viewer3D />
           </div>
         )}
-        {effectiveView === 'LAYOUT' && (
-          <div className="pane">
-            <ModuleCanvas />
-          </div>
-        )}
+        {effectiveView === 'LAYOUT' && <div className="pane">{canvas}</div>}
         {effectiveView === 'PLAN' && (
           <div className="pane">
             <PlanView />
           </div>
         )}
         {effectiveView === 'SPLIT' && (
-          <div className="pane">{secondPane === 'LAYOUT' ? <ModuleCanvas /> : <PlanView />}</div>
+          <div className="pane">{secondPane === 'LAYOUT' ? canvas : <PlanView />}</div>
         )}
         <aside className="panel">
           <nav className="tabs">
@@ -146,7 +149,17 @@ export default function App(): JSX.Element {
           {tab === 'settings' && <SettingsPanel />}
           {tab === 'review' && <ReviewPanel />}
           {tab === 'bom' && <BomPanel />}
-          {tab === 'modular' && <ModularPanel />}
+          {tab === 'modular' &&
+            (isSketch ? (
+              <div className="panel-body">
+                <section>
+                  <h3>선택한 벽</h3>
+                  <SketchInspector />
+                </section>
+              </div>
+            ) : (
+              <ModularPanel />
+            ))}
           {tab === 'members' && <MembersPanel />}
           {tab === 'export' && <ExportPanel />}
         </aside>

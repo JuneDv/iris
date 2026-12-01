@@ -1,0 +1,252 @@
+import { describe, it, expect } from 'vitest';
+import {
+  addEdge,
+  autoRole,
+  edgeLength,
+  emptySketch,
+  mergeNodes,
+  moveNode,
+  rectSketch,
+  removeEdge,
+  resetSketchSeq,
+  segments,
+  sketchToWalls,
+  snap,
+  validateSketch,
+  type Sketch,
+} from '../src/core/sketch/sketch';
+import { SHEATHING } from './helpers';
+
+const OPTS = {
+  exteriorSection: '2x6' as const,
+  interiorSection: '2x4' as const,
+  studSpacing: 406,
+  sheathing: SHEATHING,
+};
+
+const snapOpts = {
+  grid: 100,
+  from: null,
+  ortho: false,
+  nodeTol: 120,
+  edgeTol: 100,
+};
+
+describe('스케치 그래프', () => {
+  it('선을 이으면 절점을 공유한다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    s = addEdge(s, { x: 3000, y: 0 }, { x: 3000, y: 3000 });
+    expect(s.edges).toHaveLength(2);
+    expect(s.nodes).toHaveLength(3);
+  });
+
+  it('허용오차 안의 끝점은 같은 절점으로 본다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    s = addEdge(s, { x: 3050, y: 30 }, { x: 3000, y: 3000 });
+    expect(s.nodes).toHaveLength(3);
+  });
+
+  it('같은 두 점을 다시 이어도 선이 늘지 않는다', () => {
+    let s = rectSketch();
+    const before = s.edges.length;
+    s = addEdge(s, { x: 0, y: 0 }, { x: 8000, y: 0 });
+    expect(s.edges).toHaveLength(before);
+  });
+
+  it('절점을 옮기면 붙은 선이 함께 움직인다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    s = addEdge(s, { x: 3000, y: 0 }, { x: 3000, y: 3000 });
+    const shared = s.nodes.find((n) => n.x === 3000 && n.y === 0)!;
+    s = moveNode(s, shared.id, { x: 4000, y: 500 });
+    const segs = segments(s);
+    expect(segs[0]!.b).toEqual({ x: 4000, y: 500 });
+    expect(segs[1]!.a).toEqual({ x: 4000, y: 500 });
+  });
+
+  it('선을 지우면 고아 절점도 사라진다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    s = removeEdge(s, s.edges[0]!.id);
+    expect(s.edges).toHaveLength(0);
+    expect(s.nodes).toHaveLength(0);
+  });
+
+  it('절점 둘을 합치면 중복 선이 정리된다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 900 });
+    expect(s.edges).toHaveLength(2);
+    const keep = s.edges[0]!.b;
+    const drop = s.edges[1]!.b;
+    s = mergeNodes(s, keep, drop);
+    expect(s.edges).toHaveLength(1);
+    expect(s.nodes).toHaveLength(2);
+  });
+});
+
+describe('스냅', () => {
+  it('절점에 먼저 붙는다', () => {
+    const s = rectSketch();
+    const r = snap(s, { x: 40, y: 60 }, snapOpts);
+    expect(r.kind).toBe('NODE');
+    expect(r.point).toEqual({ x: 0, y: 0 });
+  });
+
+  it('기존 선 위에 붙는다 (T 교차용)', () => {
+    const s = rectSketch();
+    const r = snap(s, { x: 4000, y: 40 }, snapOpts);
+    expect(r.kind).toBe('EDGE');
+    expect(r.point.y).toBeCloseTo(0, 3);
+    expect(r.point.x).toBeCloseTo(4000, 3);
+  });
+
+  it('직각 고정은 기준점과 축을 맞춘다', () => {
+    const r = snap(emptySketch(), { x: 3040, y: 220 }, {
+      ...snapOpts,
+      ortho: true,
+      from: { x: 0, y: 0 },
+    });
+    expect(r.kind).toBe('ORTHO');
+    expect(r.point).toEqual({ x: 3000, y: 0 });
+  });
+
+  it('아무것도 없으면 격자에 붙는다', () => {
+    const r = snap(emptySketch(), { x: 1234, y: 5678 }, snapOpts);
+    expect(r.kind).toBe('GRID');
+    expect(r.point).toEqual({ x: 1200, y: 5700 });
+  });
+});
+
+describe('안팎 자동 판정', () => {
+  it('닫힌 사각형의 네 변은 모두 외벽', () => {
+    const s = rectSketch();
+    for (const e of s.edges) expect(autoRole(s, e)).toBe('EXTERIOR_BEARING');
+  });
+
+  it('내부를 가로지르는 선은 칸막이로 본다', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    const inner = s.edges[s.edges.length - 1]!;
+    expect(autoRole(s, inner)).toBe('PARTITION');
+    // 외곽은 그대로 외벽
+    expect(autoRole(s, s.edges[0]!)).toBe('EXTERIOR_BEARING');
+  });
+
+  it('ㄱ자 평면에서도 외곽을 외벽으로 잡는다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    const pts = [
+      [0, 0],
+      [8000, 0],
+      [8000, 3000],
+      [4000, 3000],
+      [4000, 6000],
+      [0, 6000],
+    ];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % pts.length]!;
+      s = addEdge(s, { x: a[0]!, y: a[1]! }, { x: b[0]!, y: b[1]! });
+    }
+    expect(s.edges).toHaveLength(6);
+    for (const e of s.edges) expect(autoRole(s, e)).toBe('EXTERIOR_BEARING');
+  });
+
+  it('사용자가 지정한 역할이 자동 판정보다 우선한다', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    const inner = s.edges[s.edges.length - 1]!;
+    s = { ...s, edges: s.edges.map((e) => (e.id === inner.id ? { ...e, role: 'INTERIOR_BEARING' as const } : e)) };
+    const walls = sketchToWalls(s, OPTS);
+    const w = walls.find((x) => x.id === inner.id)!;
+    expect(w.role).toBe('INTERIOR_BEARING');
+  });
+});
+
+describe('스케치 → 벽', () => {
+  it('외벽에만 덮개가 붙고 전단벽이 된다', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    const walls = sketchToWalls(s, OPTS);
+    expect(walls).toHaveLength(5);
+    const ext = walls.filter((w) => w.role === 'EXTERIOR_BEARING');
+    expect(ext).toHaveLength(4);
+    expect(ext.every((w) => w.isShearWall && w.sheathing)).toBe(true);
+    const inner = walls.find((w) => w.role === 'PARTITION')!;
+    expect(inner.isShearWall).toBe(false);
+    expect(inner.sheathing).toBeUndefined();
+    expect(inner.studSection).toBe('2x4');
+  });
+
+  it('너무 짧은 선은 벽으로 만들지 않는다', () => {
+    resetSketchSeq(0);
+    let s: Sketch = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 200, y: 0 });
+    expect(sketchToWalls(s, OPTS)).toHaveLength(0);
+  });
+
+  it('벽 길이가 스케치 길이와 같다', () => {
+    const s = rectSketch(8000, 6000);
+    const walls = sketchToWalls(s, OPTS);
+    const lens = walls.map((w) => Math.round(Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y)));
+    expect(lens.sort((a, b) => a - b)).toEqual([6000, 6000, 8000, 8000]);
+    expect(Math.round(edgeLength(s, s.edges[0]!))).toBe(8000);
+  });
+});
+
+describe('스케치 검증', () => {
+  it('닫힌 사각형은 경고가 없다', () => {
+    expect(validateSketch(rectSketch())).toHaveLength(0);
+  });
+
+  it('끝이 열린 선은 경고한다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    const issues = validateSketch(s);
+    expect(issues.some((i) => i.message.includes('닿지 않은'))).toBe(true);
+  });
+
+  it('너무 짧은 선은 오류로 잡는다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 200, y: 0 });
+    expect(validateSketch(s).some((i) => i.severity === 'error')).toBe(true);
+  });
+});
+
+describe('T 교차 끝점', () => {
+  it('다른 선 위에 얹힌 끝점은 열린 끝으로 보지 않는다', () => {
+    let s = rectSketch(8000, 6000);
+    // 북쪽 벽 위에 날개 하나를 올린다 (절점을 공유하지 않는 T 교차)
+    s = addEdge(s, { x: 2000, y: 6000 }, { x: 2000, y: 9000 });
+    s = addEdge(s, { x: 2000, y: 9000 }, { x: 5000, y: 9000 });
+    s = addEdge(s, { x: 5000, y: 9000 }, { x: 5000, y: 6000 });
+    const issues = validateSketch(s);
+    expect(issues.filter((i) => i.message.includes('닿지 않은'))).toHaveLength(0);
+  });
+
+  it('진짜로 허공에 뜬 선은 여전히 경고한다', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 2000, y: 9000 }, { x: 5000, y: 9000 });
+    expect(validateSketch(s).some((i) => i.message.includes('닿지 않은'))).toBe(true);
+  });
+
+  it('날개를 붙이면 외곽이 모두 외벽으로 잡힌다', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 2000, y: 6000 }, { x: 2000, y: 9000 });
+    s = addEdge(s, { x: 2000, y: 9000 }, { x: 5000, y: 9000 });
+    s = addEdge(s, { x: 5000, y: 9000 }, { x: 5000, y: 6000 });
+    const walls = sketchToWalls(s, OPTS);
+    expect(walls).toHaveLength(7);
+    expect(walls.every((w) => w.role === 'EXTERIOR_BEARING')).toBe(true);
+  });
+});

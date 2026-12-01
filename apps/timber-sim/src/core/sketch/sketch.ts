@@ -1,0 +1,507 @@
+/**
+ * 평면 스케치 — 바닥에 선을 그으면 벽이 된다
+ *
+ * 선은 절점(node)과 변(edge)의 그래프로 들고 있다.
+ * 절점을 공유하므로 한 점을 옮기면 거기 붙은 벽이 함께 따라온다.
+ *
+ * 벽의 안팎은 자동으로 판정한다. 변의 중점에서 양쪽 법선으로 조금 나간 점을 잡고,
+ * 그 점에서 반직선을 쏴 다른 변과 몇 번 만나는지 센다. 짝수면 바깥이다.
+ * 한쪽이라도 바깥이면 외벽으로 본다.
+ */
+
+import type { Opening, Pt, WallRole, WallSpec } from '../model/types';
+import type { SectionId } from '../lumber';
+import { dist, projectOnSegment } from '../model/geometry';
+
+export interface SketchNode {
+  id: string;
+  x: number;
+  y: number;
+}
+
+export interface SketchEdge {
+  id: string;
+  /** 시작 절점 id */
+  a: string;
+  /** 끝 절점 id */
+  b: string;
+  /** 사용자가 지정한 역할. 없으면 자동 판정값을 쓴다. */
+  role?: WallRole;
+  /** 사용자가 지정한 스터드 단면. 없으면 역할별 기본값 */
+  studSection?: SectionId;
+  openings: Opening[];
+}
+
+export interface Sketch {
+  nodes: SketchNode[];
+  edges: SketchEdge[];
+}
+
+export const emptySketch = (): Sketch => ({ nodes: [], edges: [] });
+
+/** 절점 좌표 */
+export function nodePt(s: Sketch, id: string): Pt | null {
+  const n = s.nodes.find((x) => x.id === id);
+  return n ? { x: n.x, y: n.y } : null;
+}
+
+export interface Seg {
+  id: string;
+  a: Pt;
+  b: Pt;
+}
+
+/** 변을 좌표 선분으로 */
+export function segments(s: Sketch): Seg[] {
+  const out: Seg[] = [];
+  for (const e of s.edges) {
+    const a = nodePt(s, e.a);
+    const b = nodePt(s, e.b);
+    if (a && b && dist(a, b) > 1) out.push({ id: e.id, a, b });
+  }
+  return out;
+}
+
+export const edgeLength = (s: Sketch, e: SketchEdge): number => {
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  return a && b ? dist(a, b) : 0;
+};
+
+// ─────────────────────────────────────────────────────────────
+// 편집
+// ─────────────────────────────────────────────────────────────
+
+let seq = 0;
+const nid = (): string => `n${++seq}`;
+const eid = (): string => `w${++seq}`;
+
+export function resetSketchSeq(n = 0): void {
+  seq = n;
+}
+
+/** 허용오차 안에 있는 절점을 찾는다 */
+export function findNode(s: Sketch, p: Pt, tol = 120): SketchNode | null {
+  let best: SketchNode | null = null;
+  let bestD = tol;
+  for (const n of s.nodes) {
+    const d = dist(p, { x: n.x, y: n.y });
+    if (d <= bestD) {
+      bestD = d;
+      best = n;
+    }
+  }
+  return best;
+}
+
+/** 절점을 얻거나 새로 만든다 */
+export function ensureNode(s: Sketch, p: Pt, tol = 120): { sketch: Sketch; id: string } {
+  const hit = findNode(s, p, tol);
+  if (hit) return { sketch: s, id: hit.id };
+  const n: SketchNode = { id: nid(), x: p.x, y: p.y };
+  return { sketch: { ...s, nodes: [...s.nodes, n] }, id: n.id };
+}
+
+/** 선 하나를 추가한다. 같은 두 점을 잇는 선이 이미 있으면 무시한다. */
+export function addEdge(s: Sketch, from: Pt, to: Pt, tol = 120): Sketch {
+  if (dist(from, to) < 1) return s;
+  const r1 = ensureNode(s, from, tol);
+  const r2 = ensureNode(r1.sketch, to, tol);
+  if (r1.id === r2.id) return s;
+  const exists = r2.sketch.edges.some(
+    (e) => (e.a === r1.id && e.b === r2.id) || (e.a === r2.id && e.b === r1.id),
+  );
+  if (exists) return r2.sketch;
+  return {
+    ...r2.sketch,
+    edges: [...r2.sketch.edges, { id: eid(), a: r1.id, b: r2.id, openings: [] }],
+  };
+}
+
+export function removeEdge(s: Sketch, edgeId: string): Sketch {
+  const edges = s.edges.filter((e) => e.id !== edgeId);
+  const used = new Set(edges.flatMap((e) => [e.a, e.b]));
+  return { nodes: s.nodes.filter((n) => used.has(n.id)), edges };
+}
+
+export function moveNode(s: Sketch, nodeId: string, p: Pt): Sketch {
+  return {
+    ...s,
+    nodes: s.nodes.map((n) => (n.id === nodeId ? { ...n, x: p.x, y: p.y } : n)),
+  };
+}
+
+export function updateEdge(s: Sketch, edgeId: string, patch: Partial<SketchEdge>): Sketch {
+  return {
+    ...s,
+    edges: s.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
+  };
+}
+
+/** 두 절점을 하나로 합친다 (끌어다 붙였을 때) */
+export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
+  if (keep === drop) return s;
+  const edges = s.edges
+    .map((e) => ({
+      ...e,
+      a: e.a === drop ? keep : e.a,
+      b: e.b === drop ? keep : e.b,
+    }))
+    .filter((e) => e.a !== e.b);
+  // 중복 변 제거
+  const seen = new Set<string>();
+  const uniq = edges.filter((e) => {
+    const k = [e.a, e.b].sort().join('|');
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { nodes: s.nodes.filter((n) => n.id !== drop), edges: uniq };
+}
+
+// ─────────────────────────────────────────────────────────────
+// 스냅
+// ─────────────────────────────────────────────────────────────
+
+export type SnapKind = 'NODE' | 'EDGE' | 'ORTHO' | 'GRID' | 'FREE';
+
+export interface SnapResult {
+  point: Pt;
+  kind: SnapKind;
+  /** EDGE 스냅이면 그 변 id */
+  edgeId?: string;
+  /** NODE 스냅이면 그 절점 id */
+  nodeId?: string;
+}
+
+export interface SnapOptions {
+  grid: number;
+  /** 직각 고정의 기준점 (선을 이어 그리는 중일 때) */
+  from?: Pt | null;
+  ortho: boolean;
+  nodeTol: number;
+  edgeTol: number;
+}
+
+/**
+ * 커서 위치를 스냅한다.
+ * 우선순위: 절점 → 기존 선 위 → 직각 → 격자
+ */
+export function snap(s: Sketch, raw: Pt, o: SnapOptions): SnapResult {
+  const n = findNode(s, raw, o.nodeTol);
+  if (n) return { point: { x: n.x, y: n.y }, kind: 'NODE', nodeId: n.id };
+
+  for (const seg of segments(s)) {
+    const pr = projectOnSegment(raw, seg.a, seg.b, 1);
+    if (pr.distance <= o.edgeTol && pr.interior) {
+      return { point: pr.point, kind: 'EDGE', edgeId: seg.id };
+    }
+  }
+
+  if (o.ortho && o.from) {
+    const dx = raw.x - o.from.x;
+    const dy = raw.y - o.from.y;
+    const p =
+      Math.abs(dx) >= Math.abs(dy)
+        ? { x: o.from.x + snapTo(dx, o.grid), y: o.from.y }
+        : { x: o.from.x, y: o.from.y + snapTo(dy, o.grid) };
+    return { point: p, kind: 'ORTHO' };
+  }
+
+  if (o.grid > 0) {
+    return {
+      point: { x: snapTo(raw.x, o.grid), y: snapTo(raw.y, o.grid) },
+      kind: 'GRID',
+    };
+  }
+  return { point: raw, kind: 'FREE' };
+}
+
+const snapTo = (v: number, g: number): number => (g > 0 ? Math.round(v / g) * g : v);
+
+// ─────────────────────────────────────────────────────────────
+// 안팎 판정 — 평면그래프의 외곽 면을 추적한다
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * 홀짝(ray casting) 판정은 내부 칸막이가 끼면 깨진다.
+ * 칸막이 왼쪽 점에서 오른쪽으로 쏘면 칸막이와 외벽을 둘 다 지나 짝수가 되어
+ * "바깥"으로 잘못 나온다.
+ *
+ * 그래서 반쪽변(half-edge)으로 면을 돌아 외곽 면을 직접 찾는다.
+ *   각 절점에서 나가는 반쪽변을 각도순으로 정렬하고,
+ *   들어온 반쪽변의 역방향 바로 앞(시계방향 이웃)을 다음으로 삼으면
+ *   내부 면은 반시계(면적 +), 외곽 면은 시계(면적 −)로 돌게 된다.
+ * 면적이 0 이하인 면에 속한 변이 외곽에 닿는 변, 즉 외벽이다.
+ * 끊긴 가지도 외곽 면에 포함되므로 자연히 외벽으로 잡힌다.
+ */
+export function exteriorEdgeIds(s: Sketch): Set<string> {
+  // 1) 평면 배열을 만든다.
+  //    T 교차는 끝점이 다른 선의 중간에 얹혀 있을 뿐 절점을 공유하지 않는다.
+  //    그대로 두면 그래프가 끊겨 면을 돌 수 없으므로, 분류할 때만 쪼개 쓴다.
+  //    (실제 벽은 쪼개지 않는다. 관통벽이 하나로 남아야 T 교차 상세가 제대로 붙는다.)
+  const key = (p: Pt): string => `${Math.round(p.x * 2)}_${Math.round(p.y * 2)}`;
+  const ptOf = new Map<string, Pt>();
+  const vid = (p: Pt): string => {
+    const k = key(p);
+    if (!ptOf.has(k)) ptOf.set(k, p);
+    return k;
+  };
+
+  interface Sub {
+    a: string;
+    b: string;
+    edgeId: string;
+  }
+  const subs: Sub[] = [];
+  const segs = segments(s);
+
+  for (const seg of segs) {
+    const cuts: { t: number; p: Pt }[] = [
+      { t: 0, p: seg.a },
+      { t: dist(seg.a, seg.b), p: seg.b },
+    ];
+
+    // 다른 선의 끝점이 이 선 위에 얹혀 있으면 쪼갠다
+    for (const other of segs) {
+      if (other.id === seg.id) continue;
+      for (const q of [other.a, other.b]) {
+        const pr = projectOnSegment(q, seg.a, seg.b, 1);
+        if (pr.distance <= 1 && pr.interior) cuts.push({ t: pr.t, p: pr.point });
+      }
+    }
+
+    cuts.sort((x, y) => x.t - y.t);
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const p1 = cuts[i]!.p;
+      const p2 = cuts[i + 1]!.p;
+      if (dist(p1, p2) < 1) continue;
+      const a = vid(p1);
+      const b = vid(p2);
+      if (a !== b) subs.push({ a, b, edgeId: seg.id });
+    }
+  }
+
+  if (subs.length === 0) return new Set();
+
+  // 2) 반쪽변으로 면을 돈다.
+  //    들어온 반쪽변의 역방향 바로 앞(시계방향 이웃)을 다음으로 삼으면
+  //    내부 면은 반시계(면적 +), 외곽 면은 시계(면적 −)가 된다.
+  interface Half {
+    id: number;
+    from: string;
+    to: string;
+    edgeId: string;
+    angle: number;
+    twin: number;
+  }
+  const halves: Half[] = [];
+  for (const sub of subs) {
+    const a = ptOf.get(sub.a)!;
+    const b = ptOf.get(sub.b)!;
+    const i = halves.length;
+    halves.push({
+      id: i,
+      from: sub.a,
+      to: sub.b,
+      edgeId: sub.edgeId,
+      angle: Math.atan2(b.y - a.y, b.x - a.x),
+      twin: i + 1,
+    });
+    halves.push({
+      id: i + 1,
+      from: sub.b,
+      to: sub.a,
+      edgeId: sub.edgeId,
+      angle: Math.atan2(a.y - b.y, a.x - b.x),
+      twin: i,
+    });
+  }
+
+  const outgoing = new Map<string, Half[]>();
+  for (const h of halves) {
+    const list = outgoing.get(h.from) ?? [];
+    list.push(h);
+    outgoing.set(h.from, list);
+  }
+  for (const list of outgoing.values()) list.sort((x, y) => x.angle - y.angle);
+
+  const nextOf = (h: Half): Half | undefined => {
+    const twin = halves[h.twin]!;
+    const list = outgoing.get(h.to);
+    if (!list || list.length === 0) return undefined;
+    const i = list.indexOf(twin);
+    if (i < 0) return undefined;
+    return list[(i - 1 + list.length) % list.length];
+  };
+
+  const exterior = new Set<string>();
+  const visited = new Set<number>();
+
+  for (const startHalf of halves) {
+    if (visited.has(startHalf.id)) continue;
+    const loop: Half[] = [];
+    let cur: Half | undefined = startHalf;
+    let guard = 0;
+    while (cur && !visited.has(cur.id) && guard++ <= halves.length) {
+      visited.add(cur.id);
+      loop.push(cur);
+      cur = nextOf(cur);
+    }
+    if (loop.length === 0) continue;
+
+    let area2 = 0;
+    for (const h of loop) {
+      const a = ptOf.get(h.from)!;
+      const b = ptOf.get(h.to)!;
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    // 외곽 면(시계방향)과 가지만 있는 퇴화 면(면적 0)의 변이 외벽이다
+    if (area2 <= 1) {
+      for (const h of loop) exterior.add(h.edgeId);
+    }
+  }
+
+  return exterior;
+}
+
+/** 자동 역할 판정 — 외곽 면에 닿는 변은 외벽 */
+export function autoRole(s: Sketch, edge: SketchEdge): WallRole {
+  if (s.edges.length <= 1) return 'EXTERIOR_BEARING';
+  return exteriorEdgeIds(s).has(edge.id) ? 'EXTERIOR_BEARING' : 'PARTITION';
+}
+
+export interface SketchIssue {
+  severity: 'error' | 'warning';
+  message: string;
+  edgeIds: string[];
+}
+
+/** 스케치 자체의 문제 (닫히지 않음, 끊긴 선 등) */
+export function validateSketch(s: Sketch): SketchIssue[] {
+  const issues: SketchIssue[] = [];
+  if (s.edges.length === 0) return issues;
+
+  // 한쪽 끝이 어디에도 붙지 않은 선.
+  // 다른 선 위에 얹혀 있으면(T 교차) 절점을 공유하지 않아도 붙은 것으로 본다.
+  const degree = new Map<string, number>();
+  for (const e of s.edges) {
+    degree.set(e.a, (degree.get(e.a) ?? 0) + 1);
+    degree.set(e.b, (degree.get(e.b) ?? 0) + 1);
+  }
+  const segs = segments(s);
+  const attached = (nodeId: string, ownEdge: string): boolean => {
+    if ((degree.get(nodeId) ?? 0) >= 2) return true;
+    const q = nodePt(s, nodeId);
+    if (!q) return false;
+    return segs.some((seg) => {
+      if (seg.id === ownEdge) return false;
+      const pr = projectOnSegment(q, seg.a, seg.b, 1);
+      return pr.distance <= 2;
+    });
+  };
+  const loose = s.edges.filter((e) => !attached(e.a, e.id) || !attached(e.b, e.id));
+  if (loose.length > 0) {
+    issues.push({
+      severity: 'warning',
+      message:
+        `끝이 다른 벽에 닿지 않은 선이 ${loose.length}개 있다. ` +
+        `외곽이 닫혀야 안팎을 판정하고 지붕·바닥을 올릴 수 있다.`,
+      edgeIds: loose.map((e) => e.id),
+    });
+  }
+
+  // 너무 짧은 선
+  const tiny = s.edges.filter((e) => edgeLength(s, e) < 300);
+  if (tiny.length > 0) {
+    issues.push({
+      severity: 'error',
+      message: `길이 300mm 미만인 선이 ${tiny.length}개 있다. 벽으로 만들 수 없다.`,
+      edgeIds: tiny.map((e) => e.id),
+    });
+  }
+
+  return issues;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 스케치 → 벽
+// ─────────────────────────────────────────────────────────────
+
+export interface SketchToWallOptions {
+  exteriorSection: SectionId;
+  interiorSection: SectionId;
+  studSpacing: number;
+  sheathing: WallSpec['sheathing'];
+}
+
+export function sketchToWalls(s: Sketch, o: SketchToWallOptions): WallSpec[] {
+  const out: WallSpec[] = [];
+  const ext = exteriorEdgeIds(s);
+  for (const e of s.edges) {
+    const a = nodePt(s, e.a);
+    const b = nodePt(s, e.b);
+    if (!a || !b || dist(a, b) < 300) continue;
+    const role: WallRole =
+      e.role ?? (s.edges.length <= 1 || ext.has(e.id) ? 'EXTERIOR_BEARING' : 'PARTITION');
+    const isExt = role === 'EXTERIOR_BEARING';
+    out.push({
+      id: e.id,
+      start: a,
+      end: b,
+      role,
+      studSection: e.studSection ?? (isExt ? o.exteriorSection : o.interiorSection),
+      studSpacing: o.studSpacing,
+      isShearWall: isExt,
+      ...(isExt && o.sheathing ? { sheathing: o.sheathing } : {}),
+      openings: e.openings.map((op) => ({ ...op })),
+    });
+  }
+  return out;
+}
+
+/** 직사각형 스케치 — 기본 예제 */
+export function rectSketch(w = 8000, h = 6000): Sketch {
+  resetSketchSeq(0);
+  let s = emptySketch();
+  s = addEdge(s, { x: 0, y: 0 }, { x: w, y: 0 });
+  s = addEdge(s, { x: w, y: 0 }, { x: w, y: h });
+  s = addEdge(s, { x: w, y: h }, { x: 0, y: h });
+  s = addEdge(s, { x: 0, y: h }, { x: 0, y: 0 });
+  return s;
+}
+
+/** 기본 예제 스케치 — 외곽 + 내부벽 하나 */
+export function defaultSketch(): Sketch {
+  let s = rectSketch(8000, 6000);
+  s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+  const inner = s.edges[s.edges.length - 1]!;
+  s = updateEdge(s, inner.id, {
+    role: 'INTERIOR_BEARING',
+    openings: [
+      {
+        id: `${inner.id}-o1`,
+        kind: 'DOOR',
+        offset: 2400,
+        width: 900,
+        sillHeight: 0,
+        height: 2100,
+      },
+    ],
+  });
+  // 외벽 개구부
+  const south = s.edges[0]!;
+  s = updateEdge(s, south.id, {
+    openings: [
+      { id: `${south.id}-o1`, kind: 'DOOR', offset: 900, width: 900, sillHeight: 0, height: 2100 },
+      { id: `${south.id}-o2`, kind: 'WINDOW', offset: 5200, width: 1800, sillHeight: 900, height: 1200 },
+    ],
+  });
+  const east = s.edges[1]!;
+  s = updateEdge(s, east.id, {
+    openings: [
+      { id: `${east.id}-o1`, kind: 'WINDOW', offset: 1800, width: 1500, sillHeight: 900, height: 1200 },
+    ],
+  });
+  return s;
+}
