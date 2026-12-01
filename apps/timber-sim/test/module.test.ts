@@ -25,8 +25,6 @@ function twoModules(): ModuleBox[] {
 }
 
 const wallOpts = {
-  studSection: '2x6' as const,
-  studSpacing: 406,
   sheathing: SHEATHING,
   shearOnSharedFaces: true,
 };
@@ -202,5 +200,83 @@ describe('모듈 연결성', () => {
     expect(c?.status).toBe('NG');
     expect(c?.message).toContain('떨어진 덩어리');
     expect(d.modular!.boundaries).toHaveLength(0);
+  });
+});
+
+describe('모듈별 골조 규격', () => {
+  const base = (mods: ModuleBox[]): Settings => ({
+    ...DEFAULT_SETTINGS,
+    designMode: 'MODULE',
+    modules: mods,
+  });
+
+  it('모듈마다 스터드 단면을 다르게 쓸 수 있다', () => {
+    const mods = twoModules();
+    mods[0]!.framing = { ...mods[0]!.framing, studSection: '2x4' };
+    mods[1]!.framing = { ...mods[1]!.framing, studSection: '2x6' };
+    const d = runDesign(buildSpec(base(mods)));
+    const studs = d.framing.members.filter((m) => m.kind === 'STUD');
+    const byUnit = new Map<string, Set<string>>();
+    for (const m of studs) {
+      const k = m.unitId ?? '-';
+      byUnit.set(k, (byUnit.get(k) ?? new Set()).add(m.section));
+    }
+    expect([...byUnit.get(`${mods[0]!.id}_1F`)!]).toEqual(['2x4']);
+    expect([...byUnit.get(`${mods[1]!.id}_1F`)!]).toEqual(['2x6']);
+  });
+
+  it('모듈마다 장선 단면을 다르게 쓸 수 있다', () => {
+    const mods = twoModules();
+    mods[0]!.framing = { ...mods[0]!.framing, joistSection: '2x8' };
+    mods[1]!.framing = { ...mods[1]!.framing, joistSection: '2x12' };
+    const d = runDesign(buildSpec(base(mods)));
+    const sec = (u: string) =>
+      new Set(
+        d.framing.members
+          .filter((m) => m.kind === 'JOIST' && m.unitId === u)
+          .map((m) => m.section),
+      );
+    expect([...sec(`${mods[0]!.id}_1F`)]).toEqual(['2x8']);
+    expect([...sec(`${mods[1]!.id}_1F`)]).toEqual(['2x12']);
+  });
+
+  it('모듈마다 지붕을 따로 올리고 서까래 단면도 따로 쓴다', () => {
+    const mods = twoModules();
+    mods[0]!.framing.roof = { ...mods[0]!.framing.roof, rafterSection: '2x6' };
+    mods[1]!.framing.roof = { ...mods[1]!.framing.roof, rafterSection: '2x10' };
+    const d = runDesign(buildSpec(base(mods)));
+    const raf = d.framing.members.filter((m) => m.kind === 'RAFTER');
+    expect(raf.length).toBeGreaterThan(0);
+    // 모든 서까래가 어느 모듈 것인지 표시된다
+    expect(raf.every((m) => !!m.unitId)).toBe(true);
+    const sec = (u: string) =>
+      new Set(raf.filter((m) => m.unitId === u).map((m) => m.section));
+    expect([...sec(`${mods[0]!.id}_1F`)]).toEqual(['2x6']);
+    expect([...sec(`${mods[1]!.id}_1F`)]).toEqual(['2x10']);
+  });
+
+  it('지붕 없음을 고르면 그 모듈에는 지붕 부재가 생기지 않는다', () => {
+    const mods = twoModules();
+    mods[0]!.framing.roof = { ...mods[0]!.framing.roof, kind: 'NONE' };
+    const d = runDesign(buildSpec(base(mods)));
+    const roofOf = (u: string) =>
+      d.framing.members.filter(
+        (m) => m.unitId === u && ['RAFTER', 'RIDGE_BOARD', 'CEILING_JOIST'].includes(m.kind),
+      );
+    expect(roofOf(`${mods[0]!.id}_1F`)).toHaveLength(0);
+    expect(roofOf(`${mods[1]!.id}_1F`).length).toBeGreaterThan(0);
+  });
+
+  it('모듈별 지붕을 끄면 건물 전체 지붕 하나만 생긴다', () => {
+    const d = runDesign(buildSpec({ ...base(twoModules()), roofPerModule: false }));
+    const ridge = d.framing.members.filter((m) => m.kind === 'RIDGE_BOARD');
+    expect(ridge).toHaveLength(1);
+    expect(ridge[0]!.unitId).toBeUndefined();
+  });
+
+  it('모듈별 지붕을 켜면 용마루가 모듈 수만큼 생긴다', () => {
+    const d = runDesign(buildSpec(base(twoModules())));
+    const ridge = d.framing.members.filter((m) => m.kind === 'RIDGE_BOARD');
+    expect(ridge).toHaveLength(2);
   });
 });

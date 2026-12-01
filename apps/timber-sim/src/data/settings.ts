@@ -14,14 +14,17 @@ import type {
 } from '../core/model/types';
 import { DEFAULT_LOADS, sampleStorey } from './sample';
 import {
+  DEFAULT_FRAMING,
   footprint,
   makeModule,
+  moduleFloorSpec,
+  moduleRoofSpec,
   moduleToWalls,
   resetModuleSeq,
   widthPresets,
   type ModuleBox,
 } from '../core/modular/module';
-import type { ModuleUnit, WallSpec } from '../core/model/types';
+import type { FloorSpec, ModuleUnit, RoofSpec, WallSpec } from '../core/model/types';
 
 export type DesignMode = 'PLAN' | 'MODULE';
 
@@ -49,6 +52,8 @@ export interface Settings {
   blocked: boolean;
   /** 모듈 간 맞닿는 면도 전단벽으로 산정할지 */
   shearOnSharedFaces: boolean;
+  /** 모듈마다 지붕을 따로 올릴지 (바닥판 위에 지붕판을 얹는 형식) */
+  roofPerModule: boolean;
   // 바닥
   joistSection: SectionId;
   joistSpacing: number;
@@ -81,9 +86,10 @@ export interface Settings {
 export function defaultModules(): ModuleBox[] {
   resetModuleSeq(0);
   const w = widthPresets()[2]?.value ?? 3000;
+  const framing = { ...DEFAULT_FRAMING, roof: { ...DEFAULT_FRAMING.roof } };
   return [
-    makeModule({ storey: 0, x: 0, y: 0, width: w, length: 7200, widthAxis: 'X' }),
-    makeModule({ storey: 0, x: w, y: 0, width: w, length: 7200, widthAxis: 'X' }),
+    makeModule({ storey: 0, x: 0, y: 0, width: w, length: 7200, widthAxis: 'X', framing }),
+    makeModule({ storey: 0, x: w, y: 0, width: w, length: 7200, widthAxis: 'X', framing }),
   ];
 }
 
@@ -104,6 +110,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fieldNailSpacing: SHEAR_WALL.fieldNailSpacing.value,
   blocked: true,
   shearOnSharedFaces: true,
+  roofPerModule: true,
   joistSection: '2x10',
   joistSpacing: 406,
   joistDirection: 'X',
@@ -264,30 +271,34 @@ function buildModuleSpec(
   const perStorey = stackedModules(s);
   const storeys: StoreySpec[] = [];
   const units: ModuleUnit[] = [];
+  const roofByUnit: Record<string, RoofSpec> = {};
 
   perStorey.forEach((mods, i) => {
     const walls = mods.flatMap((m) =>
       moduleToWalls(m, mods, {
-        studSection: s.studSection,
-        studSpacing: s.studSpacing,
         sheathing,
         shearOnSharedFaces: s.shearOnSharedFaces,
       }),
     );
     for (const m of mods) units.push(toUnit(m, walls));
+
+    const floorSpecByUnit: Record<string, FloorSpec> = {};
+    for (const m of mods) floorSpecByUnit[m.id] = moduleFloorSpec(m);
+
+    // 최상층 모듈만 지붕을 얹는다
+    if (i === perStorey.length - 1) {
+      for (const m of mods) roofByUnit[m.id] = moduleRoofSpec(m);
+    }
+
     storeys.push({
       index: i,
       name: `${i + 1}층`,
       elevation: platform + i * storeyHeight,
       wallHeight: s.wallHeight,
       walls,
-      floor: {
-        joistSection: s.joistSection,
-        joistSpacing: s.joistSpacing,
-        direction: s.joistDirection,
-        sheathingThickness: 18,
-      },
+      floor: moduleFloorSpec(mods[0] ?? ({} as ModuleBox)),
       floorByUnit: true,
+      floorSpecByUnit,
     });
   });
 
@@ -303,6 +314,7 @@ function buildModuleSpec(
       ridgeDirection: s.ridgeDirection,
       sheathingThickness: 11,
     },
+    ...(s.roofPerModule ? { roofByUnit } : {}),
     material: { species: s.species, grade: s.grade },
     junctions: { corner: s.corner, tee: s.tee },
     loads: s.loads,

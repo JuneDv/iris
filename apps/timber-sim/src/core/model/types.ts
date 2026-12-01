@@ -100,6 +100,8 @@ export interface StoreySpec {
   floor?: FloorSpec;
   /** 모듈러: 바닥 골조를 유닛별로 따로 생성 (공장에서 모듈마다 바닥 카세트를 짠다) */
   floorByUnit?: boolean;
+  /** 모듈러: 유닛별 바닥 사양. 없으면 floor 를 쓴다. */
+  floorSpecByUnit?: Record<string, FloorSpec>;
 }
 
 export type JoistDirection = 'X' | 'Y';
@@ -113,7 +115,7 @@ export interface FloorSpec {
   sheathingThickness: number;
 }
 
-export type RoofKind = 'GABLE' | 'FLAT' | 'SHED';
+export type RoofKind = 'GABLE' | 'FLAT' | 'SHED' | 'NONE';
 
 export interface RoofSpec {
   kind: RoofKind;
@@ -160,7 +162,10 @@ export interface LoadSpec {
 export interface BuildingSpec {
   name: string;
   storeys: StoreySpec[];
+  /** 건물 전체 지붕 (모듈별 지붕을 쓰지 않을 때) */
   roof: RoofSpec;
+  /** 모듈러: 유닛별 지붕. 있으면 모듈마다 따로 지붕을 올린다. */
+  roofByUnit?: Record<string, RoofSpec>;
   material: MaterialSpec;
   junctions: JunctionPreferences;
   loads: LoadSpec;

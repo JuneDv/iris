@@ -14,7 +14,7 @@ import type {
   Member,
   WallSpec,
 } from '../model/types';
-import { detectJunctions, validatePlan } from '../model/plan';
+import { detectJunctions, planBounds, validatePlan } from '../model/plan';
 import { wallDirection, dot, sub } from '../model/geometry';
 import { IdGen, type FramingContext } from './common';
 import { buildLadderBlocks, planJunctions } from './junction';
@@ -138,7 +138,8 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
           byUnit.set(w.unitId, list);
         }
         for (const [unitId, walls] of byUnit) {
-          const ff = generateFloorFraming(walls, st.floor, ctx, st.elevation, unitId);
+          const fs = st.floorSpecByUnit?.[unitId] ?? st.floor;
+          const ff = generateFloorFraming(walls, fs, ctx, st.elevation, unitId);
           allMembers.push(...ff.members);
           warnings.push(...ff.warnings.map((m) => `[${st.name} ${unitId}] ${m}`));
           maxFloorSpan = Math.max(maxFloorSpan, ff.maxSpan);
@@ -174,10 +175,29 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
       ids,
     };
     const zEave = top.elevation + top.wallHeight;
-    const rf = generateRoofFraming(top.walls, spec.roof, ctx, zEave);
-    allMembers.push(...rf.members);
-    warnings.push(...rf.warnings);
-    ridgeLevel = rf.ridgeLevel;
+
+    if (spec.roofByUnit) {
+      // 모듈러: 모듈마다 지붕을 따로 올린다 (바닥판 위에 지붕판을 얹는 형식)
+      const byUnit = new Map<string, typeof top.walls>();
+      for (const w of top.walls) {
+        if (!w.unitId) continue;
+        const list = byUnit.get(w.unitId) ?? [];
+        list.push(w);
+        byUnit.set(w.unitId, list);
+      }
+      for (const [unitId, walls] of byUnit) {
+        const rs = spec.roofByUnit[unitId] ?? spec.roof;
+        const rf = generateRoofFraming(planBounds(walls), rs, ctx, zEave, unitId);
+        allMembers.push(...rf.members);
+        warnings.push(...rf.warnings.map((m) => `[${unitId}] ${m}`));
+        ridgeLevel = Math.max(ridgeLevel, rf.ridgeLevel);
+      }
+    } else {
+      const rf = generateRoofFraming(planBounds(top.walls), spec.roof, ctx, zEave);
+      allMembers.push(...rf.members);
+      warnings.push(...rf.warnings);
+      ridgeLevel = rf.ridgeLevel;
+    }
   }
 
   return {

@@ -13,7 +13,11 @@
 import { MODULAR } from '../kds/code-data';
 import { SECTIONS, type SectionId } from '../lumber';
 import type {
+  FloorSpec,
+  JoistDirection,
   Opening,
+  RoofKind,
+  RoofSpec,
   SheathingSpec,
   WallRole,
   WallSpec,
@@ -48,6 +52,40 @@ export interface ModuleOpening {
   height: number;
 }
 
+/** 모듈 안에서 방향을 가리키는 말 — 모듈을 회전해도 뜻이 변하지 않는다 */
+export type ModuleAxis = 'LENGTH' | 'WIDTH';
+
+export const AXIS_LABEL: Record<ModuleAxis, string> = {
+  LENGTH: '길이 방향',
+  WIDTH: '폭 방향',
+};
+
+export interface ModuleRoofSpec {
+  kind: RoofKind;
+  pitch: number;
+  rafterSection: SectionId;
+  rafterSpacing: number;
+  overhang: number;
+  /** 용마루가 모듈의 어느 방향으로 뻗는지 */
+  ridgeAlong: ModuleAxis;
+}
+
+/**
+ * 모듈 하나의 골조 사양.
+ * 바닥판 → 벽체 → 지붕판을 쌓아 올리는 구성이라, 세 층 각각의 규격재를 따로 고른다.
+ */
+export interface ModuleFraming {
+  /** 벽체 */
+  studSection: SectionId;
+  studSpacing: number;
+  /** 바닥판 */
+  joistSection: SectionId;
+  joistSpacing: number;
+  joistAlong: ModuleAxis;
+  /** 지붕판 */
+  roof: ModuleRoofSpec;
+}
+
 export interface ModuleBox {
   id: string;
   name: string;
@@ -62,6 +100,55 @@ export interface ModuleBox {
   /** 폭이 놓인 축. 'X' 이면 width 가 x 방향 */
   widthAxis: 'X' | 'Y';
   openings: ModuleOpening[];
+  /** 이 모듈의 골조 규격 — 모듈마다 다르게 쓸 수 있다 */
+  framing: ModuleFraming;
+}
+
+export const DEFAULT_FRAMING: ModuleFraming = {
+  studSection: '2x6',
+  studSpacing: 406,
+  joistSection: '2x10',
+  joistSpacing: 406,
+  joistAlong: 'WIDTH',
+  roof: {
+    kind: 'GABLE',
+    pitch: 0.4,
+    rafterSection: '2x8',
+    rafterSpacing: 610,
+    overhang: 450,
+    ridgeAlong: 'LENGTH',
+  },
+};
+
+/** 모듈 기준 방향을 전역 축으로 바꾼다 */
+export function axisToGlobal(m: ModuleBox, a: ModuleAxis): JoistDirection {
+  const lengthAxis: JoistDirection = m.widthAxis === 'X' ? 'Y' : 'X';
+  const widthAxis: JoistDirection = m.widthAxis;
+  return a === 'LENGTH' ? lengthAxis : widthAxis;
+}
+
+/** 모듈의 바닥판 사양 */
+export function moduleFloorSpec(m: ModuleBox, sheathingThickness = 18): FloorSpec {
+  return {
+    joistSection: m.framing.joistSection,
+    joistSpacing: m.framing.joistSpacing,
+    direction: axisToGlobal(m, m.framing.joistAlong),
+    sheathingThickness,
+  };
+}
+
+/** 모듈의 지붕판 사양 */
+export function moduleRoofSpec(m: ModuleBox, sheathingThickness = 11): RoofSpec {
+  const r = m.framing.roof;
+  return {
+    kind: r.kind,
+    pitch: r.pitch,
+    rafterSection: r.rafterSection,
+    rafterSpacing: r.rafterSpacing,
+    overhang: r.overhang,
+    ridgeDirection: axisToGlobal(m, r.ridgeAlong),
+    sheathingThickness,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -154,8 +241,6 @@ export function faceAdjacency(m: ModuleBox, all: ModuleBox[], tol = 1): FaceAdja
 // ─────────────────────────────────────────────────────────────
 
 export interface ModuleWallOptions {
-  studSection: SectionId;
-  studSpacing: number;
   sheathing: SheathingSpec;
   /** 다른 모듈과 맞닿는 면도 전단벽으로 산정할지 */
   shearOnSharedFaces: boolean;
@@ -170,8 +255,8 @@ export function moduleToWalls(
   all: ModuleBox[],
   o: ModuleWallOptions,
 ): WallSpec[] {
-  const sec = SECTIONS[o.studSection];
-  if (!sec) throw new Error(`알 수 없는 단면: ${o.studSection}`);
+  const sec = SECTIONS[m.framing.studSection];
+  if (!sec) throw new Error(`알 수 없는 단면: ${m.framing.studSection}`);
   const th = sec.d;
   const f = footprint(m);
   const x0 = f.x0 + th / 2;
@@ -229,8 +314,8 @@ export function moduleToWalls(
       start: { x: s.sx, y: s.sy },
       end: { x: s.ex, y: s.ey },
       role,
-      studSection: o.studSection,
-      studSpacing: o.studSpacing,
+      studSection: m.framing.studSection,
+      studSpacing: m.framing.studSpacing,
       isShearWall: isShear,
       ...(isShear ? { sheathing: o.sheathing } : {}),
       openings,
@@ -265,6 +350,9 @@ export function makeModule(
     length,
     widthAxis: partial.widthAxis ?? 'X',
     openings: partial.openings ?? defaultOpenings(),
+    framing: partial.framing
+      ? { ...partial.framing, roof: { ...partial.framing.roof } }
+      : { ...DEFAULT_FRAMING, roof: { ...DEFAULT_FRAMING.roof } },
   };
 }
 

@@ -4,6 +4,7 @@ import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { BomPanel, MembersPanel, ModularPanel, ReviewPanel } from './ui/Panels';
+import { ExportPanel } from './ui/ExportPanel';
 import { useApp } from './ui/store';
 import { palette, statusStyle } from './ui/theme';
 import { audit } from './core/kds/code-data';
@@ -15,7 +16,8 @@ const TABS: { key: ReturnType<typeof useApp.getState>['tab']; label: string }[] 
   { key: 'review', label: 'KDS 검토' },
   { key: 'bom', label: '물량' },
   { key: 'modular', label: '모듈' },
-  { key: 'members', label: '부재·접합부' },
+  { key: 'members', label: '부재' },
+  { key: 'export', label: '도면·BIM' },
 ];
 
 export default function App(): JSX.Element {
@@ -146,6 +148,7 @@ export default function App(): JSX.Element {
           {tab === 'bom' && <BomPanel />}
           {tab === 'modular' && <ModularPanel />}
           {tab === 'members' && <MembersPanel />}
+          {tab === 'export' && <ExportPanel />}
         </aside>
       </main>
     </div>

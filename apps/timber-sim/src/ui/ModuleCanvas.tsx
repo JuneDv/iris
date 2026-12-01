@@ -1,14 +1,20 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  AXIS_LABEL,
   footprint,
   makeModule,
   overlaps,
   presetOf,
   snapLength,
   widthPresets,
+  type ModuleAxis,
   type ModuleBox,
+  type ModuleFraming,
 } from '../core/modular/module';
+import type { RoofKind } from '../core/model/types';
+import type { SectionId } from '../core/lumber';
 import { MODULAR } from '../core/kds/code-data';
+import { SECTIONS } from '../core/lumber';
 import { Field, Num, Select } from './Controls';
 import { useApp } from './store';
 import { palette } from './theme';
@@ -466,6 +472,165 @@ export function ModuleInspector(): JSX.Element {
       <Field label="위치 Y">
         <Num value={m.y} step={100} onChange={(v) => update({ y: v })} suffix="mm" />
       </Field>
+
+      <ModuleFramingEditor module={m} />
+    </>
+  );
+}
+
+const STUD_SECTIONS: SectionId[] = ['2x4', '2x6', '2x8'];
+const JOIST_SECTIONS: SectionId[] = ['2x6', '2x8', '2x10', '2x12'];
+const RAFTER_SECTIONS: SectionId[] = ['2x4', '2x6', '2x8', '2x10', '2x12'];
+const SPACINGS = [300, 400, 406, 450, 500, 600, 610];
+
+const sectionOpts = (list: SectionId[]) =>
+  list.map((id) => ({
+    value: id,
+    label: `${SECTIONS[id]!.nominal} (${SECTIONS[id]!.b}×${SECTIONS[id]!.d})`,
+  }));
+
+const spacingOpts = SPACINGS.map((v) => ({
+  value: v,
+  label: `${v} mm${v === 406 ? ' (16")' : v === 610 ? ' (24")' : ''}`,
+}));
+
+const axisOpts = (['LENGTH', 'WIDTH'] as ModuleAxis[]).map((a) => ({
+  value: a,
+  label: AXIS_LABEL[a],
+}));
+
+/**
+ * 모듈 골조 규격 편집
+ *
+ * 바닥판 → 벽체 → 지붕판 세 층을 쌓아 올리는 구성이라, 층마다 규격재를 따로 고른다.
+ */
+function ModuleFramingEditor({ module: m }: { module: ModuleBox }): JSX.Element {
+  const { settings, setModules } = useApp();
+
+  const setFraming = (patch: Partial<ModuleFraming>): void =>
+    setModules(
+      settings.modules.map((x) =>
+        x.id === m.id ? { ...x, framing: { ...x.framing, ...patch } } : x,
+      ),
+    );
+
+  const setRoof = (patch: Partial<ModuleFraming['roof']>): void =>
+    setFraming({ roof: { ...m.framing.roof, ...patch } });
+
+  const applyToAll = (): void =>
+    setModules(
+      settings.modules.map((x) => ({
+        ...x,
+        framing: { ...m.framing, roof: { ...m.framing.roof } },
+      })),
+    );
+
+  const f = m.framing;
+
+  return (
+    <>
+      <h4 className="sub">바닥판</h4>
+      <Field label="장선 단면">
+        <Select
+          value={f.joistSection}
+          options={sectionOpts(JOIST_SECTIONS)}
+          onChange={(v) => setFraming({ joistSection: v })}
+        />
+      </Field>
+      <Field label="장선 간격">
+        <Select
+          value={f.joistSpacing}
+          options={spacingOpts}
+          onChange={(v) => setFraming({ joistSpacing: v })}
+        />
+      </Field>
+      <Field label="장선 방향" hint="모듈 기준 — 회전해도 유지">
+        <Select
+          value={f.joistAlong}
+          options={axisOpts}
+          onChange={(v) => setFraming({ joistAlong: v })}
+        />
+      </Field>
+
+      <h4 className="sub">벽체</h4>
+      <Field label="스터드 단면">
+        <Select
+          value={f.studSection}
+          options={sectionOpts(STUD_SECTIONS)}
+          onChange={(v) => setFraming({ studSection: v })}
+        />
+      </Field>
+      <Field label="스터드 간격">
+        <Select
+          value={f.studSpacing}
+          options={spacingOpts}
+          onChange={(v) => setFraming({ studSpacing: v })}
+        />
+      </Field>
+
+      <h4 className="sub">지붕판</h4>
+      <Field label="지붕 형식">
+        <Select
+          value={f.roof.kind}
+          options={[
+            { value: 'GABLE' as RoofKind, label: '맞배지붕' },
+            { value: 'SHED' as RoofKind, label: '외쪽지붕' },
+            { value: 'FLAT' as RoofKind, label: '평지붕' },
+            { value: 'NONE' as RoofKind, label: '없음 (상부 모듈이 올라감)' },
+          ]}
+          onChange={(v) => setRoof({ kind: v })}
+        />
+      </Field>
+      {f.roof.kind !== 'NONE' && (
+        <>
+          <Field label="서까래 단면">
+            <Select
+              value={f.roof.rafterSection}
+              options={sectionOpts(RAFTER_SECTIONS)}
+              onChange={(v) => setRoof({ rafterSection: v })}
+            />
+          </Field>
+          <Field label="서까래 간격">
+            <Select
+              value={f.roof.rafterSpacing}
+              options={spacingOpts}
+              onChange={(v) => setRoof({ rafterSpacing: v })}
+            />
+          </Field>
+          {f.roof.kind !== 'FLAT' && (
+            <>
+              <Field label="물매">
+                <Num
+                  value={f.roof.pitch}
+                  step={0.05}
+                  min={0}
+                  onChange={(v) => setRoof({ pitch: v })}
+                />
+              </Field>
+              <Field label="용마루 방향" hint="모듈 기준">
+                <Select
+                  value={f.roof.ridgeAlong}
+                  options={axisOpts}
+                  onChange={(v) => setRoof({ ridgeAlong: v })}
+                />
+              </Field>
+            </>
+          )}
+          <Field label="처마 내밀기">
+            <Num
+              value={f.roof.overhang}
+              step={50}
+              min={0}
+              onChange={(v) => setRoof({ overhang: v })}
+              suffix="mm"
+            />
+          </Field>
+        </>
+      )}
+
+      <button type="button" onClick={applyToAll} style={{ marginTop: 4 }}>
+        이 규격을 모든 모듈에 적용
+      </button>
     </>
   );
 }

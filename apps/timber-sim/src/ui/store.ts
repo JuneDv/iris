@@ -21,7 +21,7 @@ export interface AppState {
   selectedModuleId: string | null;
   showJunctionLabels: boolean;
   snapToGrid: boolean;
-  tab: 'settings' | 'review' | 'bom' | 'modular' | 'members';
+  tab: 'settings' | 'review' | 'bom' | 'modular' | 'members' | 'export';
 
   patch: (p: Partial<Settings>) => void;
   setTheme: (t: ThemeMode) => void;

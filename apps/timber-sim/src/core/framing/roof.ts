@@ -6,9 +6,15 @@
 
 import { ROOF } from '../kds/code-data';
 import { SECTIONS } from '../lumber';
-import type { Member, RoofSpec, WallSpec } from '../model/types';
-import { planBounds } from '../model/plan';
+import type { Member, RoofSpec } from '../model/types';
 import { type FramingContext, horizontalMember, UP3 } from './common';
+
+export interface RoofBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
 
 export interface RoofFramingResult {
   members: Member[];
@@ -18,15 +24,18 @@ export interface RoofFramingResult {
 }
 
 export function generateRoofFraming(
-  walls: WallSpec[],
+  bounds: RoofBounds,
   spec: RoofSpec,
   ctx: FramingContext,
   /** 최상층 벽체 상단 레벨 = 처마 레벨 */
   zEave: number,
+  /** 모듈러: 이 지붕이 올라가는 유닛 */
+  unitId?: string,
 ): RoofFramingResult {
   const members: Member[] = [];
   const warnings: string[] = [];
-  const b = planBounds(walls);
+  const b = bounds;
+  const unit = unitId ? { unitId } : {};
   const sec = SECTIONS[spec.rafterSection]!;
 
   if (spec.pitch < ROOF.minPitch.value || spec.pitch > ROOF.maxPitch.value) {
@@ -40,6 +49,10 @@ export function generateRoofFraming(
       `서까래 간격 ${spec.rafterSpacing}mm 가 최대 간격 ` +
         `${ROOF.maxRafterSpacing.value}mm 를 초과한다.`,
     );
+  }
+
+  if ((spec.kind as string) === 'NONE') {
+    return { members, warnings, ridgeLevel: zEave };
   }
 
   if (spec.kind === 'FLAT') {
@@ -60,6 +73,7 @@ export function generateRoofFraming(
           length: spanHi - spanLo,
           z: zEave + sec.d / 2,
           faceNormal: UP3,
+          ...unit,
           note: '평지붕 서까래',
         }),
       );
@@ -94,6 +108,7 @@ export function generateRoofFraming(
         axis: normalizeSloped(dirCross, spec.pitch),
         faceNormal: ridgeAlongX ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 },
         storey: ctx.storey,
+        ...unit,
         note: '외쪽지붕 서까래',
       });
     }
@@ -132,6 +147,7 @@ export function generateRoofFraming(
         axis: normalizeSloped(dirCross, spec.pitch),
         faceNormal: ridgeAlongX ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 },
         storey: ctx.storey,
+        ...unit,
         note: `맞배지붕 서까래 (경사길이 ${Math.round(slopeLen)}mm)`,
       });
     }
@@ -151,6 +167,7 @@ export function generateRoofFraming(
       axis: ridgeAlongX ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 },
       faceNormal: ridgeAlongX ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 },
       storey: ctx.storey,
+      ...unit,
       note: '용마루판',
     });
   }
@@ -167,6 +184,7 @@ export function generateRoofFraming(
         length: fullSpan,
         z: zEave + SECTIONS[spec.rafterSection]!.d / 2,
         faceNormal: UP3,
+        ...unit,
         note: '천장장선 — 서까래 수평추력 저항',
       }),
     );
@@ -190,6 +208,7 @@ export function generateRoofFraming(
         length,
         z: collarZ,
         faceNormal: ridgeAlongX ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 },
+        ...unit,
         note: '칼라타이',
       }),
     );
