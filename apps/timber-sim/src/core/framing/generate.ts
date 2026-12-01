@@ -1,0 +1,174 @@
+/**
+ * 건물 전체 골조 자동 생성
+ *
+ * 처리 순서
+ *   1) 평면 검증
+ *   2) 층별: 접합부 판별 → 접합부 상세 결정 → 벽체 골조 → 래더 블로킹 → 바닥 골조
+ *   3) 최상층 위에 지붕 골조
+ */
+
+import type {
+  BuildingSpec,
+  FramingResult,
+  Junction,
+  Member,
+  WallSpec,
+} from '../model/types';
+import { detectJunctions, validatePlan } from '../model/plan';
+import { wallDirection, dot, sub } from '../model/geometry';
+import { IdGen, type FramingContext } from './common';
+import { buildLadderBlocks, planJunctions } from './junction';
+import { generateWallFraming } from './wall';
+import { generateFloorFraming } from './floor';
+import { generateRoofFraming } from './roof';
+
+export interface StoreyFraming {
+  index: number;
+  name: string;
+  zBase: number;
+  wallHeight: number;
+  junctions: Junction[];
+  memberIds: string[];
+  maxFloorSpan: number;
+}
+
+export interface BuildingFraming extends FramingResult {
+  storeys: StoreyFraming[];
+  ridgeLevel: number;
+  /** 평면 검증 결과 (오류가 있으면 골조가 불완전할 수 있다) */
+  planIssues: { severity: 'error' | 'warning'; message: string; wallIds: string[] }[];
+}
+
+/** 수직 부재인지 */
+function isVertical(m: Member): boolean {
+  return Math.abs(m.axis.z) > 0.99;
+}
+
+/** 벽별 수직부재 중심선 station 목록 */
+function verticalStations(members: Member[], walls: WallSpec[]): Map<string, number[]> {
+  const byId = new Map(walls.map((w) => [w.id, w]));
+  const out = new Map<string, number[]>();
+  for (const w of walls) out.set(w.id, []);
+  for (const m of members) {
+    if (!m.wallId || !isVertical(m)) continue;
+    const w = byId.get(m.wallId);
+    if (!w) continue;
+    const d = wallDirection(w);
+    const s = dot(sub({ x: m.origin.x, y: m.origin.y }, w.start), d);
+    out.get(w.id)?.push(s);
+  }
+  for (const [k, v] of out) out.set(k, v.sort((a, b) => a - b));
+  return out;
+}
+
+export function generateBuilding(spec: BuildingSpec): BuildingFraming {
+  const ids = new IdGen();
+  const allMembers: Member[] = [];
+  const allJunctions: Junction[] = [];
+  const warnings: string[] = [];
+  const planIssues: BuildingFraming['planIssues'] = [];
+  const storeys: StoreyFraming[] = [];
+
+  const ordered = [...spec.storeys].sort((a, b) => a.index - b.index);
+
+  for (const st of ordered) {
+    planIssues.push(...validatePlan(st.walls));
+
+    const ctx: FramingContext = {
+      storey: st.index,
+      zBase: st.elevation,
+      wallHeight: st.wallHeight,
+      material: spec.material,
+      ids,
+    };
+
+    const before = allMembers.length;
+
+    // 1) 접합부 판별 + 상세 결정
+    const junctions = detectJunctions(st.walls, st.index);
+    const jp = planJunctions({
+      walls: st.walls,
+      junctions,
+      prefs: spec.junctions,
+      ctx,
+    });
+    allMembers.push(...jp.members);
+    warnings.push(...jp.warnings);
+    allJunctions.push(...junctions);
+
+    // 2) 벽체 골조
+    const storeyWallMembers: Member[] = [...jp.members];
+    for (const w of st.walls) {
+      const res = generateWallFraming(
+        w,
+        ctx,
+        jp.reserved.get(w.id) ?? [],
+        jp.endAdjust.get(w.id) ?? {
+          start: { bottom: 0, top: [0, 0] },
+          end: { bottom: 0, top: [0, 0] },
+        },
+      );
+      allMembers.push(...res.members);
+      storeyWallMembers.push(...res.members);
+      warnings.push(...res.warnings);
+    }
+
+    // 3) 래더 블로킹 (스터드 배치 확정 후)
+    if (jp.ladderRequests.length > 0) {
+      const lb = buildLadderBlocks({
+        requests: jp.ladderRequests,
+        walls: st.walls,
+        studStations: verticalStations(storeyWallMembers, st.walls),
+        ctx,
+      });
+      allMembers.push(...lb.members);
+      warnings.push(...lb.warnings);
+    }
+
+    // 4) 바닥 골조 (해당 층 바닥 = 벽체 하단)
+    let maxFloorSpan = 0;
+    if (st.floor) {
+      const ff = generateFloorFraming(st.walls, st.floor, ctx, st.elevation);
+      allMembers.push(...ff.members);
+      warnings.push(...ff.warnings.map((m) => `[${st.name}] ${m}`));
+      maxFloorSpan = ff.maxSpan;
+    }
+
+    storeys.push({
+      index: st.index,
+      name: st.name,
+      zBase: st.elevation,
+      wallHeight: st.wallHeight,
+      junctions,
+      memberIds: allMembers.slice(before).map((m) => m.id),
+      maxFloorSpan,
+    });
+  }
+
+  // 5) 지붕
+  let ridgeLevel = 0;
+  const top = ordered[ordered.length - 1];
+  if (top) {
+    const ctx: FramingContext = {
+      storey: top.index,
+      zBase: top.elevation,
+      wallHeight: top.wallHeight,
+      material: spec.material,
+      ids,
+    };
+    const zEave = top.elevation + top.wallHeight;
+    const rf = generateRoofFraming(top.walls, spec.roof, ctx, zEave);
+    allMembers.push(...rf.members);
+    warnings.push(...rf.warnings);
+    ridgeLevel = rf.ridgeLevel;
+  }
+
+  return {
+    members: allMembers,
+    junctions: allJunctions,
+    warnings,
+    storeys,
+    ridgeLevel,
+    planIssues,
+  };
+}

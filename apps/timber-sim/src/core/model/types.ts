@@ -1,0 +1,337 @@
+/**
+ * 설계 모델 타입 정의
+ *
+ * 좌표계: 평면 x(동) / y(북) / z(상). 단위 mm.
+ * 벽은 중심선(centerline)으로 입력하고, 두께는 스터드 단면에서 유도한다.
+ */
+
+import type { SectionId, SpeciesGroup, Grade } from '../lumber';
+import type { CornerDetail, TeeDetail } from '../kds/code-data';
+
+// ─────────────────────────────────────────────────────────────
+// 기하 기본형
+// ─────────────────────────────────────────────────────────────
+
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export const pt = (x: number, y: number): Pt => ({ x, y });
+export const vec3 = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
+
+// ─────────────────────────────────────────────────────────────
+// 벽체
+// ─────────────────────────────────────────────────────────────
+
+export type WallRole =
+  /** 외벽 내력벽 */
+  | 'EXTERIOR_BEARING'
+  /** 내부 내력벽 */
+  | 'INTERIOR_BEARING'
+  /** 비내력 칸막이벽 */
+  | 'PARTITION';
+
+export type OpeningKind = 'DOOR' | 'WINDOW';
+
+export interface Opening {
+  id: string;
+  kind: OpeningKind;
+  /** 벽 시작점으로부터 개구부 좌측까지의 거리 mm (중심선 따라) */
+  offset: number;
+  width: number;
+  /** 바닥(벽 하단)에서 개구부 하단까지 mm. 문은 0 */
+  sillHeight: number;
+  height: number;
+}
+
+export interface SheathingSpec {
+  /** 구조용 목질판재 두께 mm */
+  thickness: number;
+  material: 'PLYWOOD' | 'OSB';
+  /** 덮개 설치 면 */
+  sides: 'ONE' | 'BOTH';
+  /** 가장자리 못박기 간격 mm */
+  edgeNailSpacing: number;
+  /** 내부 못박기 간격 mm */
+  fieldNailSpacing: number;
+  /** 못 규격 (예: '8d') */
+  nail: string;
+  /** 판재 가장자리 중깃(블로킹) 보강 유무 */
+  blocked: boolean;
+}
+
+export interface WallSpec {
+  id: string;
+  /** 중심선 시작점 */
+  start: Pt;
+  /** 중심선 끝점 */
+  end: Pt;
+  role: WallRole;
+  studSection: SectionId;
+  /** 스터드 간격 mm */
+  studSpacing: number;
+  /** 전단벽으로 산정할지 여부 */
+  isShearWall: boolean;
+  sheathing?: SheathingSpec;
+  openings: Opening[];
+  /** 모듈러 유닛 식별자 (모듈러 모드에서 채워짐) */
+  unitId?: string;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 층 · 건물
+// ─────────────────────────────────────────────────────────────
+
+export interface StoreySpec {
+  index: number;
+  name: string;
+  /** 해당 층 바닥 상단 레벨 mm */
+  elevation: number;
+  /** 벽 높이 (하부 깔도리 하단 ~ 상부 깔도리 상단) mm */
+  wallHeight: number;
+  walls: WallSpec[];
+  floor?: FloorSpec;
+}
+
+export type JoistDirection = 'X' | 'Y';
+
+export interface FloorSpec {
+  joistSection: SectionId;
+  joistSpacing: number;
+  /** 장선이 걸쳐지는 방향 (장선 길이방향) */
+  direction: JoistDirection;
+  /** 바닥 덮개 두께 mm */
+  sheathingThickness: number;
+}
+
+export type RoofKind = 'GABLE' | 'FLAT' | 'SHED';
+
+export interface RoofSpec {
+  kind: RoofKind;
+  /** 물매 (수직/수평) */
+  pitch: number;
+  rafterSection: SectionId;
+  rafterSpacing: number;
+  /** 처마 내밀기 mm */
+  overhang: number;
+  /** 용마루 방향 */
+  ridgeDirection: JoistDirection;
+  sheathingThickness: number;
+}
+
+export interface MaterialSpec {
+  species: SpeciesGroup;
+  grade: Grade;
+}
+
+export interface JunctionPreferences {
+  corner: CornerDetail;
+  tee: TeeDetail;
+}
+
+export interface LoadSpec {
+  /** 바닥 고정하중 kN/m^2 */
+  floorDead: number;
+  /** 바닥 활하중 kN/m^2 */
+  floorLive: number;
+  /** 지붕 고정하중 kN/m^2 */
+  roofDead: number;
+  /** 지붕 활하중(적설 포함) kN/m^2 */
+  roofLive: number;
+  /** 기본풍속 m/s (KDS 41 12 00) */
+  basicWindSpeed: number;
+  /** 지반가속도계수 S (KDS 41 17 00) */
+  seismicS: number;
+  /** 지반종류 */
+  siteClass: 'S1' | 'S2' | 'S3' | 'S4' | 'S5';
+  /** 중요도계수 */
+  importanceFactor: number;
+}
+
+export interface BuildingSpec {
+  name: string;
+  storeys: StoreySpec[];
+  roof: RoofSpec;
+  material: MaterialSpec;
+  junctions: JunctionPreferences;
+  loads: LoadSpec;
+  /** 모듈러 설계 모드 */
+  modular?: ModularSpec;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 모듈러
+// ─────────────────────────────────────────────────────────────
+
+export interface TransportLimits {
+  /** 운송 가능 최대 폭 mm */
+  maxWidth: number;
+  /** 최대 길이 mm */
+  maxLength: number;
+  /** 최대 높이 mm */
+  maxHeight: number;
+  /** 최대 중량 N */
+  maxWeight: number;
+}
+
+export type ModuleJoinMethod =
+  /** 볼트 체결판 */
+  | 'BOLTED_PLATE'
+  /** 인장스트랩 */
+  | 'STRAP'
+  /** 목재나사 */
+  | 'SCREW';
+
+export interface ModularSpec {
+  enabled: boolean;
+  /** 유닛 분할선 — x 좌표 목록 (y축 방향 분할) */
+  splitX: number[];
+  /** 유닛 분할선 — y 좌표 목록 */
+  splitY: number[];
+  transport: TransportLimits;
+  /** 유닛 간 접합 방식 */
+  joinMethod: ModuleJoinMethod;
+  /** 유닛 간 접합 철물 간격 mm */
+  joinSpacing: number;
+  /** 유닛 경계에서 각 유닛이 독립 벽체를 갖는지(이중벽) */
+  doubleWallAtBoundary: boolean;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 생성된 골조 부재
+// ─────────────────────────────────────────────────────────────
+
+export type MemberKind =
+  | 'STUD'
+  | 'KING_STUD'
+  | 'TRIMMER'
+  | 'CRIPPLE_TOP'
+  | 'CRIPPLE_BOTTOM'
+  | 'CORNER_POST'
+  | 'END_STUD'
+  | 'TOP_PLATE'
+  | 'BOTTOM_PLATE'
+  | 'HEADER'
+  | 'SILL'
+  | 'BLOCKING'
+  | 'LADDER_BLOCK'
+  | 'JOIST'
+  | 'RIM_JOIST'
+  | 'FLOOR_BLOCKING'
+  | 'RAFTER'
+  | 'RIDGE_BOARD'
+  | 'CEILING_JOIST'
+  | 'COLLAR_TIE';
+
+export const MEMBER_LABEL: Record<MemberKind, string> = {
+  STUD: '스터드',
+  KING_STUD: '킹스터드',
+  TRIMMER: '트리머',
+  CRIPPLE_TOP: '상부 크리플',
+  CRIPPLE_BOTTOM: '하부 크리플',
+  CORNER_POST: '코너 포스트',
+  END_STUD: '단부 스터드',
+  TOP_PLATE: '상부 깔도리',
+  BOTTOM_PLATE: '하부 깔도리',
+  HEADER: '헤더',
+  SILL: '창대',
+  BLOCKING: '블로킹',
+  LADDER_BLOCK: '래더 블록',
+  JOIST: '장선',
+  RIM_JOIST: '테두리장선',
+  FLOOR_BLOCKING: '바닥 블로킹',
+  RAFTER: '서까래',
+  RIDGE_BOARD: '용마루판',
+  CEILING_JOIST: '천장장선',
+  COLLAR_TIE: '칼라타이',
+};
+
+/**
+ * 3D 공간에 놓인 부재 하나.
+ *
+ * 형상은 축방향 길이 length, faceNormal 방향 두께 b, 나머지 방향 춤 d 의 직육면체.
+ * origin 은 부재 단면 중심의 축방향 시작점.
+ */
+export interface Member {
+  id: string;
+  kind: MemberKind;
+  section: SectionId;
+  length: number;
+  origin: Vec3;
+  /** 길이방향 단위벡터 */
+  axis: Vec3;
+  /** 두께(b)방향 단위벡터. axis 와 직교 */
+  faceNormal: Vec3;
+  storey: number;
+  wallId?: string;
+  junctionId?: string;
+  unitId?: string;
+  /** 설계 의도 메모 (접합부 상세 설명 등) */
+  note?: string;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 접합부
+// ─────────────────────────────────────────────────────────────
+
+export type JunctionKind =
+  /** 두 벽이 단부에서 꺾여 만나는 모서리 */
+  | 'CORNER'
+  /** 한 벽의 단부가 다른 벽의 중간에 붙는 T 교차 */
+  | 'TEE'
+  /** 두 벽이 중간에서 서로 가로지르는 십자 교차 */
+  | 'CROSS'
+  /** 두 벽이 단부에서 일직선으로 이어지는 이음 */
+  | 'SPLICE'
+  /** 3개 이상의 벽이 한 점에 모임 */
+  | 'MULTI';
+
+export const JUNCTION_LABEL: Record<JunctionKind, string> = {
+  CORNER: '모서리(코너)',
+  TEE: 'T 교차',
+  CROSS: '십자 교차',
+  SPLICE: '일직선 이음',
+  MULTI: '다중 교차',
+};
+
+export type WallEndRef = 'START' | 'END' | 'MID';
+
+export interface JunctionMember {
+  wallId: string;
+  /** 이 접합부가 벽의 어느 지점인지 */
+  at: WallEndRef;
+  /** 중심선 상의 위치 (0 ~ 벽길이) */
+  station: number;
+  /** 접합부에서 벽이 뻗어나가는 방향(단위벡터, 평면) */
+  outward: Pt;
+}
+
+export interface Junction {
+  id: string;
+  kind: JunctionKind;
+  position: Pt;
+  storey: number;
+  members: JunctionMember[];
+  /** CORNER 인 경우 두 벽 사이 내각 (deg) */
+  angleDeg?: number;
+  /** 적용된 상세 공법 */
+  detail?: CornerDetail | TeeDetail;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 생성 결과
+// ─────────────────────────────────────────────────────────────
+
+export interface FramingResult {
+  members: Member[];
+  junctions: Junction[];
+  /** 생성 과정에서 기록된 경고 */
+  warnings: string[];
+}

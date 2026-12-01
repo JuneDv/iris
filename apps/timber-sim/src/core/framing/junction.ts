@@ -1,0 +1,563 @@
+/**
+ * 접합부 상세 생성
+ *
+ * 코너·교차부에서 KDS 관점의 핵심 요구는 세 가지다.
+ *   (1) 양방향 벽체의 수평하중 전달 연속성
+ *       → 이중 상부 깔도리를 코너에서 서로 겹쳐 물린다(lapped double top plate).
+ *   (2) 내외부 마감재 못받이 확보
+ *       → 코너 상세(3-스터드 / 캘리포니아 / 2-스터드+클립)로 해결한다.
+ *   (3) 전단벽 단부의 압축·인장 전달
+ *       → 전단벽 단부에 스터드를 겹쳐 세운다(JUNCTION.minEndStudPlies).
+ *
+ * 이 모듈은 2단계로 동작한다.
+ *   planJunctions()     접합부 상세를 결정하고, 위치가 확정되는 부재를 생성하며,
+ *                       벽별 스터드 금지구간(reserved)과 깔도리 연장량(endAdjust)을 돌려준다.
+ *   buildLadderBlocks() 벽 스터드 배치가 확정된 뒤 래더 블로킹을 채운다.
+ */
+import type {
+  CornerDetail,
+  TeeDetail,
+} from '../kds/code-data';
+import { JUNCTION, WALL } from '../kds/code-data';
+import { SECTIONS, type SectionId } from '../lumber';
+import type {
+  Junction,
+  JunctionMember,
+  JunctionPreferences,
+  Member,
+  WallSpec,
+} from '../model/types';
+import {
+  angleBetween,
+  dot,
+  normalize,
+  perp,
+  wallDirection,
+  wallLength,
+  wallThickness,
+} from '../model/geometry';
+import {
+  type FramingContext,
+  type Interval,
+  plateThickness,
+  verticalMember,
+  wallPoint,
+  horizontalMember,
+  UP3,
+} from './common';
+const NAILER_SECTION: SectionId = '2x4';
+
+/** 일직선으로 볼 각도 허용오차 (deg) */
+const angleTolDeg = 3;
+export interface WallEndAdjust {
+  /** 하부 깔도리 연장량 mm (+ 바깥으로 연장, − 안으로 단축) */
+  bottom: number;
+  /** 상부 깔도리 겹별 연장량 mm. index 0 = 아래 겹 */
+  top: number[];
+}
+export interface WallAdjust {
+  start: WallEndAdjust;
+  end: WallEndAdjust;
+}
+export interface LadderRequest {
+  junctionId: string;
+  throughWallId: string;
+  stemWallId: string;
+  /** 관통벽 중심선 상의 교차 위치 */
+  station: number;
+  /** 블록을 붙일 방향(관통벽 법선 기준 부호) — 가지벽이 뻗어나가는 쪽 */
+  towardsSign: number;
+}
+export interface JunctionPlan {
+  members: Member[];
+  reserved: Map<string, Interval[]>;
+  endAdjust: Map<string, WallAdjust>;
+  ladderRequests: LadderRequest[];
+  warnings: string[];
+}
+function emptyAdjust(topPlies: number): WallAdjust {
+  return {
+    start: { bottom: 0, top: Array.from({ length: topPlies }, () => 0) },
+    end: { bottom: 0, top: Array.from({ length: topPlies }, () => 0) },
+  };
+}
+/** 길이가 긴 벽을 관통(primary)으로 삼는다. 같으면 id 순. */
+function pickPrimary(a: WallSpec, b: WallSpec): [WallSpec, WallSpec] {
+  const la = wallLength(a);
+  const lb = wallLength(b);
+  if (la > lb) return [a, b];
+  if (lb > la) return [b, a];
+  return a.id <= b.id ? [a, b] : [b, a];
+}
+/** 벽 단부(at)에서 안쪽을 향하는 부호: START 는 +1, END 는 −1 */
+const inwardSign = (at: 'START' | 'END'): number => (at === 'START' ? 1 : -1);
+/** 벽 단부의 기준 station */
+function endStation(w: WallSpec, at: 'START' | 'END'): number {
+  return at === 'START' ? 0 : wallLength(w);
+}
+type EndRef = JunctionMember & { at: 'START' | 'END' };
+
+/**
+ * 한 점에 모인 단부들 중 서로 일직선으로 이어지는 쌍을 찾는다.
+ * 분할된 벽 조각 2개가 원래 한 벽이었음을 복원하는 데 쓴다.
+ * 여러 쌍이 있으면 두 벽 길이의 합이 가장 큰 쌍을 고른다.
+ */
+function collinearPair(
+  ends: EndRef[],
+  byId: Map<string, WallSpec>,
+  tolDeg: number,
+): [EndRef, EndRef] | null {
+  let best: { pair: [EndRef, EndRef]; score: number } | null = null;
+  for (let i = 0; i < ends.length; i++) {
+    for (let k = i + 1; k < ends.length; k++) {
+      const a = ends[i]!;
+      const b = ends[k]!;
+      if (a.wallId === b.wallId) continue;
+      if (Math.abs(angleBetween(a.outward, b.outward) - 180) > tolDeg) continue;
+      const wa = byId.get(a.wallId);
+      const wb = byId.get(b.wallId);
+      if (!wa || !wb) continue;
+      const score = wallLength(wa) + wallLength(wb);
+      if (!best || score > best.score) best = { pair: [a, b], score };
+    }
+  }
+  return best ? best.pair : null;
+}
+
+export interface PlanJunctionsInput {
+  walls: WallSpec[];
+  junctions: Junction[];
+  prefs: JunctionPreferences;
+  ctx: FramingContext;
+}
+export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
+  const { walls, junctions, prefs, ctx } = input;
+  const topPlies = WALL.topPlatePlies.value;
+  const byId = new Map(walls.map((w) => [w.id, w]));
+  const members: Member[] = [];
+  const reserved = new Map<string, Interval[]>();
+  const endAdjust = new Map<string, WallAdjust>();
+  const ladderRequests: LadderRequest[] = [];
+  const warnings: string[] = [];
+  for (const w of walls) {
+    reserved.set(w.id, []);
+    endAdjust.set(w.id, emptyAdjust(topPlies));
+  }
+  const reserve = (wallId: string, iv: Interval): void => {
+    reserved.get(wallId)?.push(iv);
+  };
+  const adjustOf = (wallId: string, at: 'START' | 'END'): WallEndAdjust => {
+    const a = endAdjust.get(wallId)!;
+    return at === 'START' ? a.start : a.end;
+  };
+  /**
+   * 벽 단부에 단부 스터드를 세운다.
+   * @param clearance 이웃 벽 때문에 비워야 하는 거리(단부 기준, 바깥 +)
+   */
+  function placeEndStuds(
+    w: WallSpec,
+    at: 'START' | 'END',
+    outerExt: number,
+    junctionId: string,
+    plies: number,
+  ): void {
+    const dir = wallDirection(w);
+    const b = SECTIONS[w.studSection]!.b;
+    const s0 = endStation(w, at);
+    const sgn = inwardSign(at);
+    const plateB = plateThickness(w.studSection);
+    const zBottom = ctx.zBase + plateB * WALL.bottomPlatePlies.value;
+    const studLen = ctx.wallHeight - plateB * (WALL.bottomPlatePlies.value + topPlies);
+    // 단부 스터드의 바깥면을 깔도리 끝면에 맞춘다
+    const outerFace = s0 - sgn * outerExt;
+    for (let i = 0; i < plies; i++) {
+      const center = outerFace + sgn * (b / 2 + i * b);
+      members.push(
+        verticalMember(ctx, {
+          kind: 'END_STUD',
+          section: w.studSection,
+          at: wallPoint(w.start, dir, center, 0),
+          zBottom,
+          length: studLen,
+          faceDir: dir,
+          wallId: w.id,
+          junctionId,
+          ...(w.unitId ? { unitId: w.unitId } : {}),
+          note:
+            plies > 1
+              ? `접합부 단부 스터드 ${i + 1}/${plies}겹 — 전단벽 단부 압축·인장 전달`
+              : '접합부 단부 스터드',
+        }),
+      );
+    }
+    const lo = Math.min(outerFace, outerFace + sgn * b * plies);
+    const hi = Math.max(outerFace, outerFace + sgn * b * plies);
+    reserve(w.id, [lo - 1, hi + 1]);
+  }
+  /** 전단벽이면 단부 겹수를 기준 최소값까지 올린다 */
+  function endStudPlies(w: WallSpec): number {
+    return w.isShearWall ? Math.max(1, JUNCTION.minEndStudPlies.value) : 1;
+  }
+  // ── 접합부별 처리 ─────────────────────────────────────────
+  for (const j of junctions) {
+    const ends = j.members.filter((m) => m.at !== 'MID') as EndRef[];
+    const mids = j.members.filter((m) => m.at === 'MID');
+    /** 관통벽(중복 제거) */
+    const midWallIds = [...new Set(mids.map((m) => m.wallId))];
+    switch (j.kind) {
+      // ── 모서리 ──────────────────────────────────────────
+      case 'CORNER': {
+        if (ends.length !== 2) break;
+        const wA = byId.get(ends[0]!.wallId);
+        const wB = byId.get(ends[1]!.wallId);
+        if (!wA || !wB) break;
+        const [P, S] = pickPrimary(wA, wB);
+        const endP = ends.find((e) => e.wallId === P.id)!;
+        const endS = ends.find((e) => e.wallId === S.id)!;
+        const thP = wallThickness(P);
+        const thS = wallThickness(S);
+        // 깔도리: 하부 + 상부 아래겹은 P 가 관통, S 가 맞댐.
+        //         상부 위겹은 반대로 겹쳐 물려 수평 연속성을 만든다.
+        const aP = adjustOf(P.id, endP.at);
+        const aS = adjustOf(S.id, endS.at);
+        aP.bottom = thS / 2;
+        aS.bottom = -thP / 2;
+        for (let ply = 0; ply < topPlies; ply++) {
+          const pRunsThrough = ply % 2 === 0;
+          aP.top[ply] = pRunsThrough ? thS / 2 : -thS / 2;
+          aS.top[ply] = pRunsThrough ? -thP / 2 : thP / 2;
+        }
+        const detail: CornerDetail = prefs.corner;
+        j.detail = detail;
+        placeEndStuds(P, endP.at, thS / 2, j.id, endStudPlies(P));
+        placeEndStuds(S, endS.at, -thP / 2, j.id, endStudPlies(S));
+        // 못받이 부재 — P 벽 안쪽, S 벽 내부 마감면을 받친다
+        if (detail !== 'TWO_STUD_CLIP') {
+          const dirP = wallDirection(P);
+          const sgnP = inwardSign(endP.at);
+          const s0P = endStation(P, endP.at);
+          const nailerSection = detail === 'THREE_STUD' ? P.studSection : NAILER_SECTION;
+          const nb = SECTIONS[nailerSection]!.b;
+          const nd = SECTIONS[nailerSection]!.d;
+          // S 벽 내부면 평면에 바깥면을 맞춘다
+          const station = s0P - sgnP * (thS / 2) + sgnP * (nb / 2);
+          // 횡방향 오프셋: 캘리포니아 코너는 P 벽 외부면에 붙인다
+          let offset = 0;
+          if (detail === 'CALIFORNIA') {
+            const outwardS = normalize(endS.outward);
+            const sign = Math.sign(dot(outwardS, perp(dirP))) || 1;
+            offset = -sign * (thP / 2 - nd / 2);
+          }
+          const plateB = plateThickness(P.studSection);
+          members.push(
+            verticalMember(ctx, {
+              kind: 'CORNER_POST',
+              section: nailerSection,
+              at: wallPoint(P.start, dirP, station, offset),
+              zBottom: ctx.zBase + plateB * WALL.bottomPlatePlies.value,
+              length:
+                ctx.wallHeight - plateB * (WALL.bottomPlatePlies.value + topPlies),
+              faceDir: dirP,
+              wallId: P.id,
+              junctionId: j.id,
+              ...(P.unitId ? { unitId: P.unitId } : {}),
+              note:
+                detail === 'THREE_STUD'
+                  ? '3-스터드 코너의 세 번째 스터드 — 교차벽 내부 마감 못받이'
+                  : '캘리포니아 코너 못받이 — 단열 연속성 확보를 위해 2×4 사용',
+            }),
+          );
+          reserve(P.id, [
+            Math.min(station - nb / 2, station + nb / 2) - 1,
+            Math.max(station - nb / 2, station + nb / 2) + 1,
+          ]);
+        } else {
+          warnings.push(
+            `${j.id} 모서리: 2-스터드 코너를 선택했으므로 내부 마감재 지지를 위한 ` +
+              `석고보드 클립(또는 동등 철물)을 별도로 명기해야 한다.`,
+          );
+        }
+        if (j.angleDeg !== undefined && Math.abs(j.angleDeg - 90) > 5) {
+          warnings.push(
+            `${j.id} 모서리의 내각이 ${j.angleDeg.toFixed(1)}° 로 직각이 아니다. ` +
+              `사재 코너의 깔도리 겹침과 전단력 전달은 별도 상세 검토가 필요하다.`,
+          );
+        }
+        break;
+      }
+      // ── T 교차 ──────────────────────────────────────────
+      case 'TEE': {
+        if (ends.length !== 1 || midWallIds.length !== 1) break;
+        const S = byId.get(ends[0]!.wallId);
+        const T = byId.get(midWallIds[0]!);
+        if (!S || !T) break;
+        const endS = ends[0]!;
+        const thT = wallThickness(T);
+        const midS = mids.find((m) => m.wallId === T.id)!;
+        // 가지벽 깔도리는 관통벽에 맞댄다
+        const aS = adjustOf(S.id, endS.at);
+        aS.bottom = -thT / 2;
+        for (let ply = 0; ply < topPlies; ply++) aS.top[ply] = -thT / 2;
+        const detail: TeeDetail = prefs.tee;
+        j.detail = detail;
+        placeEndStuds(S, endS.at, -thT / 2, j.id, endStudPlies(S));
+        const dirT = wallDirection(T);
+        const thS = wallThickness(S);
+        const plateB = plateThickness(T.studSection);
+        const zBottom = ctx.zBase + plateB * WALL.bottomPlatePlies.value;
+        const studLen =
+          ctx.wallHeight - plateB * (WALL.bottomPlatePlies.value + topPlies);
+        if (detail === 'DOUBLE_STUD') {
+          const b = SECTIONS[T.studSection]!.b;
+          for (const sign of [-1, 1]) {
+            const station = midS.station + sign * (thS / 2 + b / 2);
+            members.push(
+              verticalMember(ctx, {
+                kind: 'STUD',
+                section: T.studSection,
+                at: wallPoint(T.start, dirT, station, 0),
+                zBottom,
+                length: studLen,
+                faceDir: dirT,
+                wallId: T.id,
+                junctionId: j.id,
+                ...(T.unitId ? { unitId: T.unitId } : {}),
+                note: 'T 교차 이중 스터드 — 가지벽 내부 마감 못받이',
+              }),
+            );
+          }
+          reserve(T.id, [
+            midS.station - thS / 2 - b - 1,
+            midS.station + thS / 2 + b + 1,
+          ]);
+        } else {
+          // 래더 블로킹 — 스터드 배치 확정 후 채운다
+          const outwardS = normalize(endS.outward);
+          // 가지벽은 접합부에서 멀어지는 방향(outward)의 반대쪽으로 뻗는다
+          const stemDir = { x: -outwardS.x, y: -outwardS.y };
+          const sign = Math.sign(dot(stemDir, perp(dirT))) || 1;
+          ladderRequests.push({
+            junctionId: j.id,
+            throughWallId: T.id,
+            stemWallId: S.id,
+            station: midS.station,
+            towardsSign: sign,
+          });
+        }
+        break;
+      }
+      // ── 일직선 이음 ─────────────────────────────────────
+      case 'SPLICE': {
+        if (ends.length !== 2) break;
+        const wA = byId.get(ends[0]!.wallId);
+        const wB = byId.get(ends[1]!.wallId);
+        if (!wA || !wB) break;
+        const [P, S] = pickPrimary(wA, wB);
+        const endP = ends.find((e) => e.wallId === P.id)!;
+        const endS = ends.find((e) => e.wallId === S.id)!;
+        const required = WALL.topPlateSpliceOffset.value;
+        const lap = Math.min(required, 0.4 * wallLength(S));
+        const aP = adjustOf(P.id, endP.at);
+        const aS = adjustOf(S.id, endS.at);
+        aP.bottom = 0;
+        aS.bottom = 0;
+        for (let ply = 0; ply < topPlies; ply++) {
+          if (ply === 0) {
+            aP.top[ply] = 0;
+            aS.top[ply] = 0;
+          } else {
+            aP.top[ply] = lap;
+            aS.top[ply] = -lap;
+          }
+        }
+        placeEndStuds(P, endP.at, 0, j.id, endStudPlies(P));
+        placeEndStuds(S, endS.at, 0, j.id, endStudPlies(S));
+        if (lap < required - 1) {
+          warnings.push(
+            `${j.id} 일직선 이음: 상부 깔도리 이음 엇갈림을 ${Math.round(lap)}mm 밖에 ` +
+              `확보하지 못했다(요구 ${required}mm). 인접 벽 길이가 짧다. ` +
+              `이음 위치를 옮기거나 이음판으로 보강해야 한다.`,
+          );
+        }
+        break;
+      }
+      // ── 십자 교차 ───────────────────────────────────────
+      case 'CROSS': {
+        warnings.push(
+          `${j.id} 십자 교차: 두 벽이 서로의 중간을 가로지른다. ` +
+            `한쪽 벽을 교차점에서 두 개로 분할해 T 교차 2개로 모델링해야 ` +
+            `깔도리 연속성과 못받이를 정확히 산정할 수 있다.`,
+        );
+        break;
+      }
+      // ── 다중 교차 ───────────────────────────────────────
+      case 'MULTI': {
+        // 긴 벽을 분할선에서 자르면 "일직선 2조각 + 가지벽" 형태의 다중 교차가 생긴다.
+        // 이 경우 두 조각을 하나의 관통선으로 보고 T 교차와 동일하게 상세를 확정할 수 있다.
+        const pair = collinearPair(ends, byId, angleTolDeg);
+
+        if (pair && ends.length >= 3) {
+          const [cA, cB] = pair;
+          const wA = byId.get(cA.wallId)!;
+          const wB = byId.get(cB.wallId)!;
+          const thThrough = Math.max(wallThickness(wA), wallThickness(wB));
+          const stems = ends.filter((e) => e !== cA && e !== cB);
+
+          // 관통선 두 조각: 아래겹은 맞댐, 위겹은 엇갈려 겹친다
+          const [pLong, pShort] = pickPrimary(wA, wB);
+          const eLong = pLong.id === wA.id ? cA : cB;
+          const eShort = pShort.id === wA.id ? cA : cB;
+          const required = WALL.topPlateSpliceOffset.value;
+          const lap = Math.min(required, 0.4 * wallLength(pShort));
+          const aL = adjustOf(pLong.id, eLong.at);
+          const aS2 = adjustOf(pShort.id, eShort.at);
+          aL.bottom = 0;
+          aS2.bottom = 0;
+          for (let ply = 0; ply < topPlies; ply++) {
+            aL.top[ply] = ply === 0 ? 0 : lap;
+            aS2.top[ply] = ply === 0 ? 0 : -lap;
+          }
+
+          // 가지벽은 관통선에 맞댄다
+          const thStem = Math.max(
+            ...stems.map((e) => {
+              const w = byId.get(e.wallId);
+              return w ? wallThickness(w) : 0;
+            }),
+            0,
+          );
+          for (const e of stems) {
+            const w = byId.get(e.wallId);
+            if (!w) continue;
+            const a = adjustOf(w.id, e.at);
+            a.bottom = -thThrough / 2;
+            for (let ply = 0; ply < topPlies; ply++) a.top[ply] = -thThrough / 2;
+            placeEndStuds(w, e.at, -thThrough / 2, j.id, endStudPlies(w));
+          }
+
+          // 관통선 두 조각의 단부 스터드가 가지벽 양옆을 감싸 못받이가 된다
+          for (const e of [cA, cB]) {
+            const w = byId.get(e.wallId);
+            if (!w) continue;
+            placeEndStuds(w, e.at, -thStem / 2, j.id, Math.max(1, endStudPlies(w)));
+          }
+
+          j.detail = 'DOUBLE_STUD';
+          if (lap < required - 1) {
+            warnings.push(
+              `${j.id}: 관통선 상부 깔도리 이음 엇갈림을 ${Math.round(lap)}mm 밖에 ` +
+                `확보하지 못했다(요구 ${required}mm). 이음판 보강을 검토해야 한다.`,
+            );
+          }
+          break;
+        }
+
+        const names = [...new Set(j.members.map((m) => m.wallId))].join(', ');
+        warnings.push(
+          `${j.id} 다중 교차(${names}): 일직선으로 이어지는 벽 쌍을 찾지 못했다. ` +
+            `깔도리 겹침 순서와 못받이 배치를 수동으로 확정해야 한다.`,
+        );
+        for (const e of ends) {
+          const w = byId.get(e.wallId);
+          if (!w) continue;
+          placeEndStuds(w, e.at, 0, j.id, endStudPlies(w));
+          const a = adjustOf(w.id, e.at);
+          a.bottom = 0;
+          for (let ply = 0; ply < topPlies; ply++) a.top[ply] = 0;
+        }
+        break;
+      }
+    }
+  }
+  return { members, reserved, endAdjust, ladderRequests, warnings };
+}
+// ─────────────────────────────────────────────────────────────
+// 래더 블로킹
+// ─────────────────────────────────────────────────────────────
+export interface LadderInput {
+  requests: LadderRequest[];
+  walls: WallSpec[];
+  /** 벽별 스터드 중심 station 목록 (정렬됨) */
+  studStations: Map<string, number[]>;
+  ctx: FramingContext;
+}
+/**
+ * 관통벽 스터드 사이에 수평 블록을 사다리처럼 배치한다.
+ * 블록의 넓은 면을 관통벽 내부 마감면에 맞춰 가지벽 내부 코너 못받이를 만든다.
+ */
+export function buildLadderBlocks(input: LadderInput): {
+  members: Member[];
+  warnings: string[];
+} {
+  const { requests, walls, studStations, ctx } = input;
+  const byId = new Map(walls.map((w) => [w.id, w]));
+  const members: Member[] = [];
+  const warnings: string[] = [];
+  const spacing = JUNCTION.ladderBlockingSpacing.value;
+  const topPlies = WALL.topPlatePlies.value;
+  for (const req of requests) {
+    const T = byId.get(req.throughWallId);
+    if (!T) continue;
+    const dirT = wallDirection(T);
+    const thT = wallThickness(T);
+    const plateB = plateThickness(T.studSection);
+    const studB = SECTIONS[T.studSection]!.b;
+    const stations = (studStations.get(T.id) ?? []).slice().sort((a, b) => a - b);
+    // 교차 위치를 품는 스터드 간 구간(bay)을 찾는다
+    let lo: number | null = null;
+    let hi: number | null = null;
+    for (let i = 0; i < stations.length - 1; i++) {
+      const a = stations[i]!;
+      const b = stations[i + 1]!;
+      if (req.station >= a && req.station <= b) {
+        lo = a;
+        hi = b;
+        break;
+      }
+    }
+    if (lo === null || hi === null) {
+      warnings.push(
+        `${req.junctionId} 래더 블로킹: 관통벽 ${T.id} 에서 교차위치를 품는 ` +
+          `스터드 구간을 찾지 못했다. 교차부에 스터드가 직접 놓여 있을 수 있으므로 ` +
+          `이중 스터드 상세로 전환해 검토해야 한다.`,
+      );
+      continue;
+    }
+    const clearStart = lo + studB / 2;
+    const clearSpan = hi - lo - studB;
+    if (clearSpan <= 0) continue;
+    const blockSection: SectionId = NAILER_SECTION;
+    const bd = SECTIONS[blockSection]!.d;
+    const bb = SECTIONS[blockSection]!.b;
+    // 가지벽 쪽 내부 마감면에 넓은 면을 맞춘다
+    const offset = req.towardsSign * (thT / 2 - bd / 2);
+    const zBottom = ctx.zBase + plateB * WALL.bottomPlatePlies.value;
+    const zTop = ctx.zBase + ctx.wallHeight - plateB * topPlies;
+    let n = 0;
+    for (let z = zBottom + spacing; z < zTop - 1; z += spacing) {
+      members.push(
+        horizontalMember(ctx, {
+          kind: 'LADDER_BLOCK',
+          section: blockSection,
+          from: wallPoint(T.start, dirT, clearStart, offset),
+          dir: dirT,
+          length: clearSpan,
+          z: z + bb / 2,
+          faceNormal: UP3,
+          wallId: T.id,
+          junctionId: req.junctionId,
+          ...(T.unitId ? { unitId: T.unitId } : {}),
+          note: `T 교차 래더 블로킹 — 가지벽 ${req.stemWallId} 내부 마감 못받이, 단열 연속성 확보`,
+        }),
+      );
+      n++;
+    }
+    if (n === 0) {
+      warnings.push(
+        `${req.junctionId} 래더 블로킹: 벽 높이가 블록 간격(${spacing}mm)보다 작아 ` +
+          `블록이 배치되지 않았다.`,
+      );
+    }
+  }
+  return { members, warnings };
+}
