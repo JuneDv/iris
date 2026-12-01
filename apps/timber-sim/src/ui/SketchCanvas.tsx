@@ -16,8 +16,8 @@ import {
 } from '../core/sketch/sketch';
 import { SECTIONS, type SectionId } from '../core/lumber';
 import type { Opening, Pt, WallRole } from '../core/model/types';
-import { dist } from '../core/model/geometry';
-import { Check, Field, Num, Select } from './Controls';
+import { dist, projectOnSegment } from '../core/model/geometry';
+import { Field, Num, Select } from './Controls';
 import { useApp } from './store';
 import { palette } from './theme';
 
@@ -31,13 +31,29 @@ const TOOL_LABEL: Record<Tool, string> = {
 
 const GRIDS = [50, 100, 200, 300, 406, 500, 610];
 
-interface DragState {
-  kind: 'NODE' | 'EDGE';
-  id: string;
-  /** EDGE 이동용 시작 좌표 */
-  start?: Pt;
-  origin?: { a: Pt; b: Pt };
+/** 화면 영역 — 세계좌표 mm, y 는 화면 아래쪽이 +(내부 g 가 뒤집음) */
+interface ViewBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
+
+type Drag =
+  | { kind: 'NODE'; id: string }
+  /** 벽을 수직방향으로만 밀어 직각을 유지한다 */
+  | {
+      kind: 'WALL';
+      id: string;
+      start: Pt;
+      a0: Pt;
+      b0: Pt;
+      n: Pt;
+      /** 이 벽 위에 끝점을 얹고 있던 다른 벽의 절점 (T 교차) — 같이 끌고 간다 */
+      riders: { id: string; p0: Pt }[];
+    }
+  | { kind: 'PAN'; sx: number; sy: number; vb: ViewBox }
+  | null;
 
 export function SketchCanvas(): JSX.Element {
   const {
@@ -54,40 +70,78 @@ export function SketchCanvas(): JSX.Element {
     setSketchTool,
     sketchGrid,
     setSketchGrid,
-    sketchOrtho,
-    setSketchOrtho,
   } = useApp();
   const p = palette(theme);
   const gRef = useRef<SVGGElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const sketch = settings.sketch;
 
-  /** 그리는 중인 폴리라인의 마지막 점 */
   const [pen, setPen] = useState<Pt | null>(null);
   const [hover, setHover] = useState<SnapResult | null>(null);
-  const [drag, setDrag] = useState<DragState | null>(null);
-  const [frozenVb, setFrozenVb] = useState<string | null>(null);
+  const [hoverEdge, setHoverEdge] = useState<string | null>(null);
+  const [drag, setDrag] = useState<Drag>(null);
   const [typed, setTyped] = useState('');
+  const [view, setView] = useState<ViewBox | null>(null);
 
   const ext = useMemo(() => exteriorEdgeIds(sketch), [sketch]);
   const issues = useMemo(() => validateSketch(sketch), [sketch]);
+  const segs = useMemo(() => segments(sketch), [sketch]);
 
-  // ── 화면 범위 ────────────────────────────────────────────
-  const bounds = useMemo(() => {
+  // ── 화면 맞춤 ────────────────────────────────────────────
+  const fitView = useCallback((): ViewBox => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const aspect = rect && rect.height > 4 ? rect.width / rect.height : 1.4;
+
     const ns = sketch.nodes;
-    if (ns.length === 0) return { x0: -2000, y0: -2000, x1: 12000, y1: 10000 };
-    return {
-      x0: Math.min(...ns.map((n) => n.x)),
-      y0: Math.min(...ns.map((n) => n.y)),
-      x1: Math.max(...ns.map((n) => n.x)),
-      y1: Math.max(...ns.map((n) => n.y)),
-    };
+    let x0 = 0;
+    let x1 = 12000;
+    let y0 = 0;
+    let y1 = 9000;
+    if (ns.length > 0) {
+      x0 = Math.min(...ns.map((n) => n.x));
+      x1 = Math.max(...ns.map((n) => n.x));
+      y0 = Math.min(...ns.map((n) => n.y));
+      y1 = Math.max(...ns.map((n) => n.y));
+    }
+    const pad = Math.max(900, (x1 - x0 + y1 - y0) * 0.08);
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+
+    // 내용이 다 들어오면서 화면 비율과 같은 상자를 만든다 (여백 최소화)
+    let w = x1 - x0 + 2 * pad;
+    let h = y1 - y0 + 2 * pad;
+    if (w / h > aspect) h = w / aspect;
+    else w = h * aspect;
+
+    return { x: cx - w / 2, y: -(cy + h / 2), w, h };
   }, [sketch]);
 
-  const pad = 2500;
-  const vbW = Math.max(12000, bounds.x1 - bounds.x0 + 2 * pad);
-  const vbH = Math.max(10000, bounds.y1 - bounds.y0 + 2 * pad);
-  const autoVb = `${bounds.x0 - pad} ${-(bounds.y1 + pad)} ${vbW} ${vbH}`;
-  const vb = frozenVb ?? autoVb;
+  useEffect(() => {
+    if (view !== null) return;
+    // 첫 렌더에서는 svg 크기를 아직 모르므로 레이아웃 후 한 번 더 맞춘다
+    setView(fitView());
+    const t = window.setTimeout(() => setView(fitView()), 0);
+    return () => window.clearTimeout(t);
+  }, [view, fitView]);
+
+  // 창 크기가 바뀌면 비율이 어긋나므로 다시 맞춘다
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      if (first) {
+        first = false;
+        return;
+      }
+      setView(fitView());
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fitView]);
+
+  const vb = view ?? fitView();
+  const vbStr = `${vb.x} ${vb.y} ${vb.w} ${vb.h}`;
 
   const toWorld = useCallback((e: { clientX: number; clientY: number }): Pt => {
     const g = gRef.current;
@@ -102,15 +156,52 @@ export function SketchCanvas(): JSX.Element {
     return { x: q.x, y: q.y };
   }, []);
 
+  /** 화면 좌표(뒤집기 전) */
+  const toView = useCallback((e: { clientX: number; clientY: number }): Pt => {
+    const svg = svgRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const m = svg.getScreenCTM();
+    if (!m) return { x: 0, y: 0 };
+    const q = pt.matrixTransform(m.inverse());
+    return { x: q.x, y: q.y };
+  }, []);
+
+  // ── 휠 줌 ────────────────────────────────────────────────
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const cur = view ?? fitView();
+      const at = toView(e);
+      const k = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+      const w = Math.min(400000, Math.max(1200, cur.w * k));
+      const h = (w / cur.w) * cur.h;
+      // 커서 아래 점이 제자리에 남도록
+      setView({
+        x: at.x - ((at.x - cur.x) * w) / cur.w,
+        y: at.y - ((at.y - cur.y) * h) / cur.h,
+        w,
+        h,
+      });
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, [view, fitView, toView]);
+
   const snapOpts = useMemo(
     () => ({
       grid: sketchGrid,
       from: pen,
-      ortho: sketchOrtho,
+      // 벽 각도는 직각으로 고정한다
+      ortho: true,
       nodeTol: Math.max(120, sketchGrid * 0.6),
       edgeTol: Math.max(80, sketchGrid * 0.4),
     }),
-    [sketchGrid, pen, sketchOrtho],
+    [sketchGrid, pen],
   );
 
   // ── 키보드 ───────────────────────────────────────────────
@@ -125,7 +216,7 @@ export function SketchCanvas(): JSX.Element {
         selectEdge(null);
         return;
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdgeId) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdgeId && !pen) {
         e.preventDefault();
         setSketch(removeEdge(sketch, selectedEdgeId));
         selectEdge(null);
@@ -145,24 +236,24 @@ export function SketchCanvas(): JSX.Element {
         setTyped((v) => v.slice(0, -1));
         return;
       }
-      if (pen && e.key === 'Enter' && typed && hover) {
-        // 입력한 길이만큼 현재 방향으로 선을 놓는다
-        const L = Number(typed);
-        const d = { x: hover.point.x - pen.x, y: hover.point.y - pen.y };
-        const n = Math.hypot(d.x, d.y);
-        if (L > 0 && n > 1) {
-          const to = { x: pen.x + (d.x / n) * L, y: pen.y + (d.y / n) * L };
-          setSketch(addEdge(sketch, pen, to, snapOpts.nodeTol));
-          setPen(to);
+      if (pen && e.key === 'Enter') {
+        if (typed && hover) {
+          const L = Number(typed);
+          const d = { x: hover.point.x - pen.x, y: hover.point.y - pen.y };
+          const n = Math.hypot(d.x, d.y);
+          if (L > 0 && n > 1) {
+            const to = { x: pen.x + (d.x / n) * L, y: pen.y + (d.y / n) * L };
+            setSketch(addEdge(sketch, pen, to, snapOpts.nodeTol));
+            setPen(to);
+            setTyped('');
+            return;
+          }
         }
+        setPen(null);
         setTyped('');
         return;
       }
-      if (e.key === 'Enter' && pen) {
-        setPen(null);
-        setTyped('');
-      }
-      if (e.key.toLowerCase() === 'o') setSketchOrtho(!sketchOrtho);
+      if (e.key === 'f' || e.key === 'F') setView(fitView());
       if (e.key === '1') setSketchTool('DRAW');
       if (e.key === '2') setSketchTool('SELECT');
       if (e.key === '3') setSketchTool('ERASE');
@@ -170,12 +261,23 @@ export function SketchCanvas(): JSX.Element {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    sketch, pen, typed, hover, selectedEdgeId, sketchOrtho,
-    setSketch, selectEdge, undoSketch, redoSketch, setSketchOrtho, setSketchTool, snapOpts.nodeTol,
+    sketch, pen, typed, hover, selectedEdgeId,
+    setSketch, selectEdge, undoSketch, redoSketch, setSketchTool, snapOpts.nodeTol, fitView,
   ]);
 
   // ── 포인터 ───────────────────────────────────────────────
   const onMove = (e: React.PointerEvent): void => {
+    if (drag?.kind === 'PAN') {
+      const v = toView(e);
+      setView({
+        x: drag.vb.x - (v.x - drag.sx),
+        y: drag.vb.y - (v.y - drag.sy),
+        w: drag.vb.w,
+        h: drag.vb.h,
+      });
+      return;
+    }
+
     const raw = toWorld(e);
     const sr = snap(sketch, raw, snapOpts);
     setHover(sr);
@@ -185,46 +287,56 @@ export function SketchCanvas(): JSX.Element {
       setSketch(moveNode(sketch, drag.id, sr.point));
       return;
     }
-    if (drag.kind === 'EDGE' && drag.start && drag.origin) {
-      const dx = sr.point.x - drag.start.x;
-      const dy = sr.point.y - drag.start.y;
+    if (drag.kind === 'WALL') {
+      // 법선 성분만 반영해 벽이 늘 축에 나란하도록 유지한다
+      const dx = raw.x - drag.start.x;
+      const dy = raw.y - drag.start.y;
+      const t = dx * drag.n.x + dy * drag.n.y;
+      const g = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
       const e2 = sketch.edges.find((x) => x.id === drag.id);
       if (!e2) return;
       let next = moveNode(sketch, e2.a, {
-        x: drag.origin.a.x + dx,
-        y: drag.origin.a.y + dy,
+        x: drag.a0.x + drag.n.x * g,
+        y: drag.a0.y + drag.n.y * g,
       });
       next = moveNode(next, e2.b, {
-        x: drag.origin.b.x + dx,
-        y: drag.origin.b.y + dy,
+        x: drag.b0.x + drag.n.x * g,
+        y: drag.b0.y + drag.n.y * g,
       });
+      // 이 벽에 닿아 있던 벽들이 떨어지지 않도록 끝점을 같이 민다
+      for (const r of drag.riders) {
+        next = moveNode(next, r.id, {
+          x: r.p0.x + drag.n.x * g,
+          y: r.p0.y + drag.n.y * g,
+        });
+      }
       setSketch(next);
     }
   };
 
   const onDown = (e: React.PointerEvent): void => {
-    const raw = toWorld(e);
-    const sr = snap(sketch, raw, snapOpts);
-
-    if (sketchTool === 'DRAW') {
-      setFrozenVb(autoVb);
-      if (!pen) {
-        setPen(sr.point);
-      } else {
-        if (dist(pen, sr.point) > 1) {
-          setSketch(addEdge(sketch, pen, sr.point, snapOpts.nodeTol));
-          // 기존 절점에 닿으면 고리가 닫힌 것으로 보고 펜을 든다
-          if (sr.kind === 'NODE') setPen(null);
-          else setPen(sr.point);
-        }
-      }
-      setTyped('');
+    // 가운데 버튼, 또는 선택 도구로 빈 곳을 끌면 화면 이동
+    if (e.button === 1 || (sketchTool !== 'DRAW' && e.button === 0)) {
+      const v = toView(e);
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      setDrag({ kind: 'PAN', sx: v.x, sy: v.y, vb: vb });
+      if (sketchTool === 'SELECT') selectEdge(null);
+      return;
     }
+    if (sketchTool !== 'DRAW' || e.button !== 0) return;
+
+    const sr = snap(sketch, toWorld(e), snapOpts);
+    if (!pen) {
+      setPen(sr.point);
+    } else if (dist(pen, sr.point) > 1) {
+      setSketch(addEdge(sketch, pen, sr.point, snapOpts.nodeTol));
+      setPen(sr.kind === 'NODE' ? null : sr.point);
+    }
+    setTyped('');
   };
 
   const onUp = (): void => {
     if (drag?.kind === 'NODE') {
-      // 다른 절점 위에 놓았으면 합친다
       const moved = sketch.nodes.find((n) => n.id === drag.id);
       if (moved) {
         const other = sketch.nodes.find(
@@ -234,14 +346,12 @@ export function SketchCanvas(): JSX.Element {
       }
     }
     setDrag(null);
-    setFrozenVb(null);
   };
 
   const startNodeDrag = (e: React.PointerEvent, id: string): void => {
-    if (sketchTool !== 'SELECT') return;
+    if (sketchTool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
     (e.target as Element).setPointerCapture(e.pointerId);
-    setFrozenVb(autoVb);
     setDrag({ kind: 'NODE', id });
   };
 
@@ -252,7 +362,7 @@ export function SketchCanvas(): JSX.Element {
       selectEdge(null);
       return;
     }
-    if (sketchTool !== 'SELECT') return;
+    if (sketchTool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
     (e.target as Element).setPointerCapture(e.pointerId);
     selectEdge(id);
@@ -260,36 +370,76 @@ export function SketchCanvas(): JSX.Element {
     const a = edge ? nodePt(sketch, edge.a) : null;
     const b = edge ? nodePt(sketch, edge.b) : null;
     if (!a || !b) return;
-    setFrozenVb(autoVb);
-    setDrag({ kind: 'EDGE', id, start: toWorld(e), origin: { a, b } });
+    const L = dist(a, b);
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const own = new Set([edge!.a, edge!.b]);
+    const riders = sketch.nodes
+      .filter((n) => {
+        if (own.has(n.id)) return false;
+        const pr = projectOnSegment({ x: n.x, y: n.y }, a, b, 1);
+        return pr.distance <= 2 && pr.interior;
+      })
+      .map((n) => ({ id: n.id, p0: { x: n.x, y: n.y } }));
+    setDrag({
+      kind: 'WALL',
+      id,
+      start: toWorld(e),
+      a0: a,
+      b0: b,
+      n: { x: -u.y, y: u.x },
+      riders,
+    });
   };
 
-  // ── 그리기 ───────────────────────────────────────────────
-  const segs = segments(sketch);
-  const gridStep = sketchGrid >= 300 ? sketchGrid : sketchGrid * 4;
+  // ── 격자 ─────────────────────────────────────────────────
+  const gridStep = useMemo(() => {
+    // 화면에서 8px 보다 촘촘해지지 않게 단계를 올린다
+    let g = sketchGrid;
+    const pxPerMm = 900 / vb.w;
+    while (g * pxPerMm < 6) g *= 5;
+    return g;
+  }, [sketchGrid, vb.w]);
+
   const gridLines: JSX.Element[] = [];
   {
-    const gx0 = Math.floor((bounds.x0 - pad) / gridStep) * gridStep;
-    const gx1 = bounds.x1 + pad;
-    const gy0 = Math.floor((bounds.y0 - pad) / gridStep) * gridStep;
-    const gy1 = bounds.y1 + pad;
-    for (let x = gx0; x <= gx1; x += gridStep) {
+    const x0 = Math.floor(vb.x / gridStep) * gridStep;
+    const x1 = vb.x + vb.w;
+    const yTop = -(vb.y + vb.h);
+    const yBot = -vb.y;
+    const gy0 = Math.floor(yTop / gridStep) * gridStep;
+    const sw = vb.w / 900;
+    for (let x = x0; x <= x1; x += gridStep) {
+      const major = Math.abs(x % (gridStep * 5)) < 1;
       gridLines.push(
-        <line key={`gx${x}`} x1={x} y1={gy0} x2={x} y2={gy1} stroke={p.border} strokeWidth={8} />,
+        <line
+          key={`gx${x}`}
+          x1={x}
+          y1={gy0}
+          x2={x}
+          y2={yBot}
+          stroke={p.border}
+          strokeWidth={sw * (major ? 1.6 : 0.8)}
+        />,
       );
     }
-    for (let y = gy0; y <= gy1; y += gridStep) {
+    for (let y = gy0; y <= yBot; y += gridStep) {
+      const major = Math.abs(y % (gridStep * 5)) < 1;
       gridLines.push(
-        <line key={`gy${y}`} x1={gx0} y1={y} x2={gx1} y2={y} stroke={p.border} strokeWidth={8} />,
+        <line
+          key={`gy${y}`}
+          x1={x0}
+          y1={y}
+          x2={x1}
+          y2={y}
+          stroke={p.border}
+          strokeWidth={sw * (major ? 1.6 : 0.8)}
+        />,
       );
     }
   }
 
   const preview = pen && hover ? { a: pen, b: hover.point } : null;
   const previewLen = preview ? dist(preview.a, preview.b) : 0;
-  const previewAng = preview
-    ? ((Math.atan2(preview.b.y - preview.a.y, preview.b.x - preview.a.x) * 180) / Math.PI + 360) % 360
-    : 0;
 
   const errorEdges = new Set(
     issues.filter((i) => i.severity === 'error').flatMap((i) => i.edgeIds),
@@ -297,6 +447,10 @@ export function SketchCanvas(): JSX.Element {
   const warnEdges = new Set(
     issues.filter((i) => i.severity === 'warning').flatMap((i) => i.edgeIds),
   );
+
+  /** 화면 배율에 맞춘 글자·선 크기 */
+  const k = vb.w / 1000;
+  const fs = (v: number): number => v * k;
 
   return (
     <div className="plan">
@@ -324,12 +478,14 @@ export function SketchCanvas(): JSX.Element {
           <button type="button" onClick={redoSketch} disabled={!canRedo}>
             다시
           </button>
-          <Check checked={sketchOrtho} onChange={setSketchOrtho} label="직각 고정 (O)" />
+          <button type="button" onClick={() => setView(fitView())}>
+            화면 맞춤 <em className="kbd">F</em>
+          </button>
           <label className="check">
             <span>격자</span>
             <select
               value={sketchGrid}
-              onChange={(e) => setSketchGrid(Number(e.target.value))}
+              onChange={(ev) => setSketchGrid(Number(ev.target.value))}
               style={{ maxWidth: 90 }}
             >
               {GRIDS.map((g) => (
@@ -339,38 +495,48 @@ export function SketchCanvas(): JSX.Element {
               ))}
             </select>
           </label>
+          <span className="muted">벽 각도는 직각 고정</span>
         </div>
         <span className="muted">
           {sketchTool === 'DRAW'
-            ? '클릭으로 점을 찍어 선을 잇습니다 · 숫자를 입력하고 Enter 로 길이 지정 · Esc 로 끊기 · 기존 점에 닿으면 자동으로 닫힘'
+            ? '클릭으로 점을 찍어 잇습니다 · 숫자 입력 후 Enter 로 길이 지정 · Esc 로 끊기 · 휠 확대, 가운데 버튼 드래그로 이동'
             : sketchTool === 'SELECT'
-              ? '벽을 클릭해 고르고 끌어 옮깁니다 · 점을 끌면 붙은 벽이 따라옵니다 · Delete 로 삭제'
+              ? '벽을 끌면 직각을 유지한 채 수직으로 밀립니다 · 점을 끌면 붙은 벽이 따라옵니다 · 빈 곳을 끌면 화면 이동 · Delete 로 삭제'
               : '벽을 클릭하면 지워집니다'}
         </span>
       </div>
 
       <svg
-        viewBox={vb}
+        ref={svgRef}
+        viewBox={vbStr}
         className="plan-svg"
-        style={{ cursor: sketchTool === 'DRAW' ? 'crosshair' : 'default' }}
+        style={{
+          cursor:
+            drag?.kind === 'PAN'
+              ? 'grabbing'
+              : sketchTool === 'DRAW'
+                ? 'crosshair'
+                : 'default',
+          background: p.surface,
+        }}
         onPointerMove={onMove}
         onPointerDown={onDown}
         onPointerUp={onUp}
-        onPointerLeave={() => {
-          setDrag(null);
-          setFrozenVb(null);
-        }}
+        onPointerLeave={() => setDrag(null)}
         onDoubleClick={() => setPen(null)}
+        onContextMenu={(e) => e.preventDefault()}
       >
         <g ref={gRef} transform="scale(1,-1)">
-          <g opacity={0.5}>{gridLines}</g>
+          <g opacity={0.65}>{gridLines}</g>
 
           {/* 벽 */}
           {segs.map((seg) => {
             const edge = sketch.edges.find((e) => e.id === seg.id)!;
             const role: WallRole = edge.role ?? (ext.has(seg.id) ? 'EXTERIOR_BEARING' : 'PARTITION');
-            const th = SECTIONS[edge.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4')]!.d;
+            const sect = edge.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4');
+            const th = SECTIONS[sect]!.d;
             const active = selectedEdgeId === seg.id;
+            const hot = hoverEdge === seg.id;
             const color = errorEdges.has(seg.id)
               ? p.status.critical
               : active
@@ -380,8 +546,26 @@ export function SketchCanvas(): JSX.Element {
                   : role === 'INTERIOR_BEARING'
                     ? p.series[1]
                     : p.neutral;
+            const u = {
+              x: (seg.b.x - seg.a.x) / dist(seg.a, seg.b),
+              y: (seg.b.y - seg.a.y) / dist(seg.a, seg.b),
+            };
+            const n = { x: -u.y, y: u.x };
+            const lx = (seg.a.x + seg.b.x) / 2 + n.x * (th / 2 + fs(9));
+            const ly = (seg.a.y + seg.b.y) / 2 + n.y * (th / 2 + fs(9));
             return (
               <g key={seg.id}>
+                {(active || hot) && (
+                  <line
+                    x1={seg.a.x}
+                    y1={seg.a.y}
+                    x2={seg.b.x}
+                    y2={seg.b.y}
+                    stroke={active ? p.selection : p.textSecondary}
+                    strokeWidth={th + fs(7)}
+                    opacity={active ? 0.3 : 0.18}
+                  />
+                )}
                 <line
                   x1={seg.a.x}
                   y1={seg.a.y}
@@ -390,7 +574,6 @@ export function SketchCanvas(): JSX.Element {
                   stroke={color}
                   strokeWidth={th}
                   strokeLinecap="butt"
-                  opacity={active ? 0.95 : 0.75}
                 />
                 {warnEdges.has(seg.id) && (
                   <line
@@ -399,29 +582,50 @@ export function SketchCanvas(): JSX.Element {
                     x2={seg.b.x}
                     y2={seg.b.y}
                     stroke={p.status.warning}
-                    strokeWidth={th * 0.3}
-                    strokeDasharray="300 200"
+                    strokeWidth={th * 0.28}
+                    strokeDasharray={`${fs(12)} ${fs(8)}`}
                   />
                 )}
-                {/* 클릭 판정용 굵은 투명선 */}
+                {/* 개구부 */}
+                {edge.openings.map((o) => {
+                  const oa = { x: seg.a.x + u.x * o.offset, y: seg.a.y + u.y * o.offset };
+                  const ob = {
+                    x: seg.a.x + u.x * (o.offset + o.width),
+                    y: seg.a.y + u.y * (o.offset + o.width),
+                  };
+                  return (
+                    <line
+                      key={o.id}
+                      x1={oa.x}
+                      y1={oa.y}
+                      x2={ob.x}
+                      y2={ob.y}
+                      stroke={p.surface}
+                      strokeWidth={th * 0.62}
+                    />
+                  );
+                })}
                 <line
                   x1={seg.a.x}
                   y1={seg.a.y}
                   x2={seg.b.x}
                   y2={seg.b.y}
                   stroke="transparent"
-                  strokeWidth={Math.max(th, 260)}
+                  strokeWidth={Math.max(th, fs(14))}
                   style={{ cursor: sketchTool === 'ERASE' ? 'not-allowed' : 'move' }}
                   onPointerDown={(e) => onEdgeDown(e, seg.id)}
+                  onPointerEnter={() => setHoverEdge(seg.id)}
+                  onPointerLeave={() => setHoverEdge(null)}
                 />
-                {/* 길이 */}
                 <text
-                  x={(seg.a.x + seg.b.x) / 2}
-                  y={(seg.a.y + seg.b.y) / 2}
-                  fontSize={230}
-                  fill={p.textPrimary}
+                  x={lx}
+                  y={ly}
+                  fontSize={fs(14)}
+                  fill={active ? p.selection : p.textPrimary}
+                  fontWeight={active ? 700 : 400}
                   textAnchor="middle"
-                  transform={`scale(1,-1) translate(0,${-(seg.a.y + seg.b.y)})`}
+                  dominantBaseline="middle"
+                  transform={`scale(1,-1) translate(0,${-2 * ly})`}
                   style={{ pointerEvents: 'none' }}
                 >
                   {Math.round(dist(seg.a, seg.b))}
@@ -436,16 +640,16 @@ export function SketchCanvas(): JSX.Element {
               key={n.id}
               cx={n.x}
               cy={n.y}
-              r={sketchTool === 'SELECT' ? 130 : 90}
+              r={fs(sketchTool === 'SELECT' ? 6 : 4)}
               fill={p.surface}
               stroke={p.textSecondary}
-              strokeWidth={30}
+              strokeWidth={fs(1.4)}
               style={{ cursor: sketchTool === 'SELECT' ? 'grab' : 'default' }}
               onPointerDown={(e) => startNodeDrag(e, n.id)}
             />
           ))}
 
-          {/* 그리는 중 미리보기 */}
+          {/* 미리보기 */}
           {preview && (
             <>
               <line
@@ -454,44 +658,45 @@ export function SketchCanvas(): JSX.Element {
                 x2={preview.b.x}
                 y2={preview.b.y}
                 stroke={p.selection}
-                strokeWidth={60}
-                strokeDasharray="300 180"
+                strokeWidth={fs(3)}
+                strokeDasharray={`${fs(14)} ${fs(8)}`}
               />
               <text
                 x={(preview.a.x + preview.b.x) / 2}
-                y={(preview.a.y + preview.b.y) / 2 + 300}
-                fontSize={280}
+                y={(preview.a.y + preview.b.y) / 2 + fs(14)}
+                fontSize={fs(13)}
                 fill={p.selection}
                 fontWeight={700}
                 textAnchor="middle"
-                transform={`scale(1,-1) translate(0,${-(preview.a.y + preview.b.y + 600)})`}
+                transform={`scale(1,-1) translate(0,${-(preview.a.y + preview.b.y + fs(28))})`}
                 style={{ pointerEvents: 'none' }}
               >
-                {typed ? `${typed} ⏎` : `${Math.round(previewLen)} · ${previewAng.toFixed(0)}°`}
+                {typed ? `${typed} ⏎` : `${Math.round(previewLen)}`}
               </text>
             </>
           )}
 
           {/* 스냅 표시 */}
-          {hover && (
+          {hover && sketchTool === 'DRAW' && (
             <g style={{ pointerEvents: 'none' }}>
               <circle
                 cx={hover.point.x}
                 cy={hover.point.y}
-                r={160}
+                r={fs(7)}
                 fill="none"
                 stroke={hover.kind === 'NODE' ? p.status.good : p.selection}
-                strokeWidth={40}
+                strokeWidth={fs(1.8)}
               />
-              {hover.kind !== 'GRID' && hover.kind !== 'FREE' && (
+              {(hover.kind === 'NODE' || hover.kind === 'EDGE') && (
                 <text
-                  x={hover.point.x + 260}
+                  x={hover.point.x + fs(11)}
                   y={hover.point.y}
-                  fontSize={200}
+                  fontSize={fs(9)}
                   fill={p.textSecondary}
+                  dominantBaseline="middle"
                   transform={`scale(1,-1) translate(0,${-2 * hover.point.y})`}
                 >
-                  {hover.kind === 'NODE' ? '점' : hover.kind === 'EDGE' ? '선 위' : '직각'}
+                  {hover.kind === 'NODE' ? '점' : '선 위'}
                 </text>
               )}
             </g>
@@ -529,7 +734,6 @@ export function SketchInspector(): JSX.Element {
   const p = palette(theme);
   const sketch = settings.sketch;
   const edge = sketch.edges.find((e) => e.id === selectedEdgeId);
-
   const issues = useMemo(() => validateSketch(sketch), [sketch]);
 
   if (!edge) {
@@ -556,9 +760,7 @@ export function SketchInspector(): JSX.Element {
   const auto = autoRole(sketch, edge);
   const role = edge.role ?? auto;
 
-  const patch = (q: Partial<typeof edge>): void =>
-    setSketch(updateEdge(sketch, edge.id, q));
-
+  const patch = (q: Partial<typeof edge>): void => setSketch(updateEdge(sketch, edge.id, q));
   const setOpening = (id: string, q: Partial<Opening>): void =>
     patch({ openings: edge.openings.map((o) => (o.id === id ? { ...o, ...q } : o)) });
 
@@ -629,12 +831,7 @@ export function SketchInspector(): JSX.Element {
           <Num value={o.width} step={100} onChange={(v) => setOpening(o.id, { width: v })} suffix="폭" />
           <Num value={o.height} step={100} onChange={(v) => setOpening(o.id, { height: v })} suffix="높이" />
           {o.kind === 'WINDOW' && (
-            <Num
-              value={o.sillHeight}
-              step={50}
-              onChange={(v) => setOpening(o.id, { sillHeight: v })}
-              suffix="창대"
-            />
+            <Num value={o.sillHeight} step={50} onChange={(v) => setOpening(o.id, { sillHeight: v })} suffix="창대" />
           )}
           <button
             type="button"
@@ -645,11 +842,7 @@ export function SketchInspector(): JSX.Element {
         </div>
       ))}
 
-      <button
-        type="button"
-        style={{ marginTop: 6 }}
-        onClick={() => setSketch(removeEdge(sketch, edge.id))}
-      >
+      <button type="button" style={{ marginTop: 6 }} onClick={() => setSketch(removeEdge(sketch, edge.id))}>
         이 벽 삭제
       </button>
     </>

@@ -23,6 +23,18 @@ function download(filename: string, text: string, mime: string): void {
 
 const safeName = (s: string): string => s.replace(/[\\/:*?"<>|\s]+/g, '_');
 
+/**
+ * 아티팩트 같은 샌드박스 프레임 안에서는 브라우저가 페이지가 시작한 다운로드와
+ * window.open 을 막는다. 버튼이 조용히 실패하지 않도록 미리 알린다.
+ */
+function isEmbedded(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function ExportPanel(): JSX.Element {
   const { design, theme } = useApp();
   const p = palette(theme);
@@ -34,6 +46,7 @@ export function ExportPanel(): JSX.Element {
   const ifcSum = useMemo(() => ifcSummary(design.framing.members), [design]);
 
   const sheet = sheets[Math.min(current, sheets.length - 1)];
+  const embedded = useMemo(() => isEmbedded(), []);
   const base = safeName(design.spec.name);
 
   const doIfc = (): void => {
@@ -76,6 +89,14 @@ export function ExportPanel(): JSX.Element {
     <div className="panel-body">
       <section>
         <h3>내보내기</h3>
+        {embedded && (
+          <p className="note" style={{ color: p.status.warning }}>
+            ! 지금은 내장 뷰어 안에서 보고 있습니다. 브라우저가 페이지에서 시작한 파일
+            저장을 막기 때문에 아래 버튼이 동작하지 않을 수 있습니다. 파일이 필요하면
+            저장소를 받아 <code>npm run dev</code> 로 실행하거나, 이 페이지를 새 탭에서
+            열어 주세요.
+          </p>
+        )}
         <div className="canvas-tools">
           <button type="button" onClick={doIfc} disabled={busy !== null}>
             BIM 모델 (.ifc)

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Canvas, type ThreeEvent } from '@react-three/fiber';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 
@@ -76,7 +76,8 @@ function Bucket({ members, color, opacity, onPick }: BucketProps): JSX.Element |
       ref={ref}
       args={[undefined, undefined, members.length]}
       onClick={handle}
-      castShadow={false}
+      castShadow
+      receiveShadow
     >
       <boxGeometry args={[1, 1, 1]} />
       <meshStandardMaterial
@@ -157,6 +158,63 @@ function JunctionMarkers({
   );
 }
 
+type ViewKey = 'ISO' | 'TOP' | 'FRONT' | 'SIDE';
+
+const VIEW_DIR: Record<ViewKey, [number, number, number]> = {
+  ISO: [1, -1.15, 0.78],
+  TOP: [0, -0.001, 1],
+  FRONT: [0, -1, 0.16],
+  SIDE: [1, 0, 0.16],
+};
+
+const VIEW_LABEL: Record<ViewKey, string> = {
+  ISO: '등각',
+  TOP: '평면',
+  FRONT: '정면',
+  SIDE: '측면',
+};
+
+interface Box {
+  min: THREE.Vector3;
+  max: THREE.Vector3;
+}
+
+/** 요청이 들어오면 카메라를 모델에 맞춰 옮긴다 */
+function ViewController({
+  request,
+  box,
+}: {
+  request: { key: ViewKey; n: number } | null;
+  box: Box | null;
+}): null {
+  const { camera, controls } = useThree();
+
+  useEffect(() => {
+    if (!request || !box) return;
+    const center = new THREE.Vector3().addVectors(box.min, box.max).multiplyScalar(0.5);
+    const size = new THREE.Vector3().subVectors(box.max, box.min);
+    const radius = Math.max(size.length() / 2, 2);
+    const dir = new THREE.Vector3(...VIEW_DIR[request.key]).normalize();
+    // 세로·가로 화각 중 좁은 쪽에 맞춰야 모델이 화면 밖으로 나가지 않는다
+    const cam = camera as THREE.PerspectiveCamera;
+    const vFov = ((cam.fov ?? 45) * Math.PI) / 180;
+    const aspect = cam.aspect || 1;
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+    const d = (radius / Math.sin(Math.min(vFov, hFov) / 2)) * 1.08;
+    camera.position.copy(center.clone().addScaledVector(dir, d));
+    camera.up.set(0, 0, 1);
+    camera.lookAt(center);
+    camera.updateProjectionMatrix();
+    const c = controls as unknown as { target: THREE.Vector3; update: () => void } | null;
+    if (c && c.target) {
+      c.target.copy(center);
+      c.update();
+    }
+  }, [request, box, camera, controls]);
+
+  return null;
+}
+
 export function Viewer3D(): JSX.Element {
   const {
     design,
@@ -167,8 +225,18 @@ export function Viewer3D(): JSX.Element {
     visibleStoreys,
     selectedMemberId,
     selectMember,
+    toggleGroup,
   } = useApp();
   const p = palette(theme);
+  const [request, setRequest] = useState<{ key: ViewKey; n: number } | null>({
+    key: 'ISO',
+    n: 0,
+  });
+  const seqRef = useRef(0);
+  const setView = (key: ViewKey): void => {
+    seqRef.current += 1;
+    setRequest({ key, n: seqRef.current });
+  };
 
   const visible = useMemo(
     () =>
@@ -216,17 +284,74 @@ export function Viewer3D(): JSX.Element {
     [design, visibleStoreys],
   );
 
+  const box = useMemo<Box | null>(() => {
+    if (visible.length === 0) return null;
+    const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    for (const m of visible) {
+      for (const q of [
+        m.origin,
+        {
+          x: m.origin.x + m.axis.x * m.length,
+          y: m.origin.y + m.axis.y * m.length,
+          z: m.origin.z + m.axis.z * m.length,
+        },
+      ]) {
+        min.x = Math.min(min.x, q.x * S);
+        min.y = Math.min(min.y, q.y * S);
+        min.z = Math.min(min.z, q.z * S);
+        max.x = Math.max(max.x, q.x * S);
+        max.y = Math.max(max.y, q.y * S);
+        max.z = Math.max(max.z, q.z * S);
+      }
+    }
+    return { min, max };
+  }, [visible]);
+
+  // 모델이 바뀌면 한 번 맞춘다
+  const sizeKey = box ? `${box.min.toArray().join()}|${box.max.toArray().join()}` : '';
+  const lastFit = useRef('');
+  useEffect(() => {
+    if (!box || sizeKey === lastFit.current) return;
+    lastFit.current = sizeKey;
+    seqRef.current += 1;
+    setRequest((r) => ({ key: r?.key ?? 'ISO', n: seqRef.current }));
+  }, [sizeKey, box]);
+
+  const roofOn = visibleGroups.includes('ROOF');
+
   return (
     <div className="viewer">
       <Canvas
-        camera={{ position: [14, -16, 11], up: [0, 0, 1], fov: 42, far: 500 }}
+        camera={{ position: [14, -16, 11], up: [0, 0, 1], fov: 42, far: 800 }}
         onPointerMissed={() => selectMember(null)}
         dpr={[1, 2]}
+        shadows
       >
         <color attach="background" args={[p.surface2]} />
-        <ambientLight intensity={0.7} />
-        <directionalLight position={[10, -12, 20]} intensity={1.1} />
-        <directionalLight position={[-14, 10, 8]} intensity={0.4} />
+        <hemisphereLight args={[0xffffff, 0x8a8578, 0.55]} />
+        <ambientLight intensity={0.35} />
+        <directionalLight
+          position={[16, -20, 26]}
+          intensity={1.15}
+          castShadow
+          shadow-mapSize-width={2048}
+          shadow-mapSize-height={2048}
+          shadow-camera-left={-30}
+          shadow-camera-right={30}
+          shadow-camera-top={30}
+          shadow-camera-bottom={-30}
+          shadow-camera-near={1}
+          shadow-camera-far={120}
+          shadow-bias={-0.0008}
+        />
+        <directionalLight position={[-18, 14, 10]} intensity={0.32} />
+
+        {/* 그림자 받을 바닥 */}
+        <mesh position={[4, 3, -0.01]} receiveShadow>
+          <planeGeometry args={[80, 80]} />
+          <shadowMaterial opacity={0.17} />
+        </mesh>
 
         <gridHelper
           args={[40, 40, p.border, p.border]}
@@ -248,8 +373,34 @@ export function Viewer3D(): JSX.Element {
 
         <JunctionMarkers junctions={junctions} storeyBase={storeyBase} />
 
-        <OrbitControls target={[4, 3, 1.5]} makeDefault enableDamping dampingFactor={0.1} />
+        <ViewController request={request} box={box} />
+        <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
       </Canvas>
+
+      <div className="view-tools">
+        <div className="seg">
+          {(['ISO', 'TOP', 'FRONT', 'SIDE'] as ViewKey[]).map((v) => (
+            <button
+              key={v}
+              type="button"
+              className={request?.key === v ? 'on' : ''}
+              onClick={() => setView(v)}
+            >
+              {VIEW_LABEL[v]}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={() => setView(request?.key ?? 'ISO')}>
+          화면 맞춤
+        </button>
+        <button
+          type="button"
+          className={roofOn ? '' : 'on'}
+          onClick={() => toggleGroup('ROOF')}
+        >
+          {roofOn ? '지붕 숨기기' : '지붕 보이기'}
+        </button>
+      </div>
 
       <Legend />
     </div>
