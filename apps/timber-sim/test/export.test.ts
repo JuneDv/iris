@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { runDesign } from '../src/core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS } from '../src/data/settings';
 import { exportIfc, ifcGuid, ifcSummary } from '../src/core/export/ifc';
-import { buildDrawingSet, cutList, drawingsHtml } from '../src/core/export/drawings';
+import { buildDrawingSet, cutList, drawingsHtml, SCALES } from '../src/core/export/drawings';
 
 const moduleDesign = () =>
   runDesign(buildSpec({ ...DEFAULT_SETTINGS, designMode: 'MODULE' }));
@@ -113,7 +113,7 @@ describe('도면 출력', () => {
   });
 
   it('축척이 기준 축척 목록에서 선택된다', () => {
-    const allowed = new Set([10, 15, 20, 25, 30, 40, 50, 60, 75, 100, 125, 150, 200, 250, 500]);
+    const allowed = new Set(SCALES);
     for (const s of sheets) expect(allowed.has(s.scale)).toBe(true);
   });
 
@@ -135,5 +135,79 @@ describe('도면 출력', () => {
     bad.spec.name = 'A & B <test>';
     const out = buildDrawingSet(bad);
     expect(out[0]!.svg).toContain('A &amp; B &lt;test&gt;');
+  });
+});
+
+describe('접합부·개구부 상세도', () => {
+  const d = runDesign(buildSpec(DEFAULT_SETTINGS));
+  const sheets = buildDrawingSet(d);
+  const details = sheets.filter((s) => s.id.startsWith('detail-'));
+
+  it('쓰인 접합부 공법마다 상세도가 한 장씩 나온다', () => {
+    const kinds = new Set(
+      d.framing.junctions
+        .filter((j) => j.kind === 'CORNER' || j.kind === 'TEE')
+        .map((j) => `${j.kind}|${j.detail ?? '-'}`),
+    );
+    const junctionSheets = details.filter((s) => /^detail-J/.test(s.id));
+    expect(junctionSheets.length).toBe(kinds.size);
+  });
+
+  it('문과 창 상세가 각각 나온다', () => {
+    expect(details.some((s) => s.title.includes('문 개구부'))).toBe(true);
+    expect(details.some((s) => s.title.includes('창 개구부'))).toBe(true);
+  });
+
+  it('전단벽·깔도리·벽체구성 상세가 들어간다', () => {
+    expect(details.some((s) => s.title === '전단벽 상세')).toBe(true);
+    expect(details.some((s) => s.title.includes('깔도리'))).toBe(true);
+    expect(details.some((s) => s.title === '벽체 구성 상세')).toBe(true);
+  });
+
+  it('상세도에 표준상세 출처가 적힌다', () => {
+    const corner = details.find((s) => s.title.includes('코너'))!;
+    expect(corner.svg).toContain('D830.08');
+    expect(corner.svg).toContain('2차출처');
+  });
+
+  it('상세도는 1:20 보다 크게 그린다', () => {
+    for (const s of details.filter((x) => /^detail-(J|ws|topplate)/.test(x.id))) {
+      expect(s.scale).toBeLessThanOrEqual(20);
+    }
+  });
+
+  it('평면도가 상세도를 번호로 호출한다', () => {
+    const plan = sheets.find((s) => s.id.startsWith('plan-'))!;
+    expect(plan.svg).toContain('상세도 호출');
+    expect(plan.svg).toMatch(/DT-\d/);
+    expect(plan.svg).toMatch(/A-D\d\d/);
+  });
+
+  it('상세도의 치수는 실제 부재에서 나온다', () => {
+    // 2×6 외벽이면 벽체 구성 상세의 총두께가 140 + 덮개 + 석고
+    const ws = details.find((s) => s.id === 'detail-ws-w3_1F')!;
+    expect(ws.subtitle).toContain('2×6');
+    expect(ws.subtitle).toContain('164'); // 140 + 11 + 12.5 → 반올림
+  });
+});
+
+describe('도면번호', () => {
+  const d = runDesign(buildSpec(DEFAULT_SETTINGS));
+  const sheets = buildDrawingSet(d);
+
+  it('상세도는 A-D 계열, 나머지는 A- 계열로 따로 센다', () => {
+    const details = sheets.filter((s) => s.id.startsWith('detail-'));
+    const rest = sheets.filter((s) => !s.id.startsWith('detail-'));
+    expect(details.every((s) => /^A-D\d\d$/.test(s.sheetNo))).toBe(true);
+    expect(rest.every((s) => /^A-\d{3}$/.test(s.sheetNo))).toBe(true);
+  });
+
+  it('도면번호가 겹치지 않는다', () => {
+    const nos = sheets.map((s) => s.sheetNo);
+    expect(new Set(nos).size).toBe(nos.length);
+  });
+
+  it('표제란의 도면번호와 목록의 도면번호가 같다', () => {
+    for (const s of sheets) expect(s.svg).toContain(`도면번호 ${s.sheetNo}`);
   });
 });

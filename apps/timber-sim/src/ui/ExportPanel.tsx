@@ -129,7 +129,7 @@ export function ExportPanel(): JSX.Element {
           >
             {sheets.map((s, i) => (
               <option key={s.id} value={i}>
-                {`A-${String(i + 1).padStart(3, '0')} ${s.title} · ${s.subtitle}`}
+                {`${s.sheetNo} ${s.title} · ${s.subtitle}`}
               </option>
             ))}
           </select>

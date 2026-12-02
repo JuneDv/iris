@@ -21,6 +21,7 @@ import {
 import { dot, perp, sub, wallDirection, wallLength, wallThickness } from '../model/geometry';
 import { planBounds } from '../model/plan';
 import type { DesignResult } from '../pipeline';
+import { buildDetailSheets, detailCallouts, type DetailIndexEntry } from './details';
 
 // ─────────────────────────────────────────────────────────────
 // 용지
@@ -33,35 +34,40 @@ const TITLE_H = 34;
 const TITLE_W = 190;
 
 /** 그림이 들어갈 영역 (용지 mm) */
-const AREA = {
+export const AREA = {
   x: MARGIN,
   y: MARGIN + 8,
   w: SHEET_W - 2 * MARGIN,
   h: SHEET_H - 2 * MARGIN - TITLE_H - 8,
 };
 
-const SCALES = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100, 125, 150, 200, 250, 500];
+/** 제도 관용 축척. 상세도는 1:1~1:10, 평면·전개도는 그보다 작게 쓴다. */
+export const SCALES = [
+  1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 100, 125, 150, 200, 250, 500,
+];
 
 /** 내용이 영역에 들어가는 가장 큰 축척(= 가장 작은 분모)을 고른다 */
-function pickScale(wMm: number, hMm: number): number {
+export function pickScale(wMm: number, hMm: number): number {
   for (const s of SCALES) {
     if (wMm / s <= AREA.w && hMm / s <= AREA.h) return s;
   }
   return SCALES[SCALES.length - 1]!;
 }
 
-const esc = (s: string): string =>
+export const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export interface Sheet {
   id: string;
   title: string;
   subtitle: string;
+  /** 표제란에 찍힌 도면번호. 상세도는 A-D01 처럼 따로 간다. */
+  sheetNo: string;
   scale: number;
   svg: string;
 }
 
-interface FrameOpts {
+export interface FrameOpts {
   title: string;
   subtitle: string;
   projectName: string;
@@ -69,7 +75,7 @@ interface FrameOpts {
   sheetNo: string;
 }
 
-function frame(content: string, o: FrameOpts): string {
+export function frame(content: string, o: FrameOpts): string {
   const tx = SHEET_W - MARGIN - TITLE_W;
   const ty = SHEET_H - MARGIN - TITLE_H;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${SHEET_W}mm" height="${SHEET_H}mm" viewBox="0 0 ${SHEET_W} ${SHEET_H}">
@@ -112,14 +118,14 @@ ${content}
 // 작도 헬퍼 (모델 mm → 용지 mm)
 // ─────────────────────────────────────────────────────────────
 
-interface Tx {
+export interface Tx {
   /** 모델 x,y → 용지 x,y */
   p: (x: number, y: number) => [number, number];
   scale: number;
 }
 
 /** y축을 위로 뒤집어 용지 좌표계로 */
-function makeTx(
+export function makeTx(
   bx0: number,
   by0: number,
   bx1: number,
@@ -145,7 +151,7 @@ function rectPath(tx: Tx, x0: number, y0: number, x1: number, y1: number): strin
 }
 
 /** 가로 치수선 */
-function dimH(
+export function dimH(
   tx: Tx,
   x0: number,
   x1: number,
@@ -177,7 +183,7 @@ function dimH(
 }
 
 /** 세로 치수선 */
-function dimV(
+export function dimV(
   tx: Tx,
   y0: number,
   y1: number,
@@ -210,7 +216,12 @@ function dimV(
 // 1. 골조 평면도
 // ─────────────────────────────────────────────────────────────
 
-function planSheet(d: DesignResult, storeyIndex: number, sheetNo: string): Sheet | null {
+function planSheet(
+  d: DesignResult,
+  storeyIndex: number,
+  sheetNo: string,
+  details: DetailIndexEntry[] = [],
+): Sheet | null {
   const st = d.spec.storeys.find((x) => x.index === storeyIndex);
   if (!st) return null;
   const b = planBounds(st.walls);
@@ -331,10 +342,33 @@ function planSheet(d: DesignResult, storeyIndex: number, sheetNo: string): Sheet
     }" class="t25" text-anchor="middle">N</text></g>`,
   );
 
+  // 상세 호출 기호 — 어느 자리에 어느 상세도가 붙는지 평면에 찍는다
+  if (details.length > 0) {
+    parts.push(detailCallouts(tx, details, storeyIndex));
+    const used = details.filter((e) => e.at.some((a) => a.storey === storeyIndex));
+    if (used.length > 0) {
+      const lx = AREA.x + 2;
+      const ly = AREA.y + 4;
+      parts.push(
+        `<g><text x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" class="t3">상세도 호출</text>` +
+          used
+            .map(
+              (e, i) =>
+                `<text x="${(lx + 2).toFixed(2)}" y="${(ly + 4 + i * 3.4).toFixed(
+                  2,
+                )}" class="t25">${esc(e.dtNo)} (${esc(e.sheetNo)}) ${esc(e.title)}</text>`,
+            )
+            .join('') +
+          `</g>`,
+      );
+    }
+  }
+
   return {
     id: `plan-${storeyIndex}`,
     title: '골조 평면도',
     subtitle: `${st.name} · 벽 ${st.walls.length}매`,
+    sheetNo,
     scale,
     svg: frame(parts.join('\n'), {
       title: '골조 평면도',
@@ -350,7 +384,7 @@ function planSheet(d: DesignResult, storeyIndex: number, sheetNo: string): Sheet
 // 2. 벽체 전개도
 // ─────────────────────────────────────────────────────────────
 
-interface ElevRect {
+export interface ElevRect {
   s0: number;
   s1: number;
   z0: number;
@@ -525,6 +559,7 @@ function wallElevationSheet(
     id: `elev-${wall.id}`,
     title: '벽체 전개도',
     subtitle: sub,
+    sheetNo,
     scale,
     svg: frame(parts.join('\n'), {
       title: '벽체 전개도',
@@ -621,6 +656,7 @@ function framingPlanSheet(
     id: `${title}-${storeyIndex}`,
     title,
     subtitle: sub,
+    sheetNo,
     scale,
     svg: frame(parts.join('\n'), {
       title,
@@ -679,8 +715,14 @@ export function buildDrawingSet(d: DesignResult): Sheet[] {
   let n = 0;
   const no = (): string => `A-${String(++n).padStart(3, '0')}`;
 
+  // 상세도를 먼저 만들어 번호를 받아 둔다. 평면도가 그 번호를 호출한다.
+  // 상세도 자체는 평면·전개도 뒤에 끼워 넣는다.
+  let detailNo = 0;
+  const detailSheetNo = (): string => `A-D${String(++detailNo).padStart(2, '0')}`;
+  const details = buildDetailSheets(d, detailSheetNo);
+
   for (const st of [...d.spec.storeys].sort((a, b) => a.index - b.index)) {
-    const p = planSheet(d, st.index, no());
+    const p = planSheet(d, st.index, no(), details.index);
     if (p) sheets.push(p);
 
     const f = framingPlanSheet(
@@ -704,6 +746,9 @@ export function buildDrawingSet(d: DesignResult): Sheet[] {
     );
     if (r) sheets.push(r);
   }
+
+  // 접합부·개구부 상세 — 평면 다음, 전개도 앞
+  sheets.push(...details.sheets);
 
   for (const st of [...d.spec.storeys].sort((a, b) => a.index - b.index)) {
     for (const w of st.walls) {
