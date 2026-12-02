@@ -30,6 +30,8 @@ const DETAIL_LABEL: Record<string, string> = {
   THREE_STUD: '3-스터드 코너',
   CALIFORNIA: '캘리포니아 코너',
   TWO_STUD_CLIP: '2-스터드 + 석고보드 클립',
+  TWO_STUD_BLOCKING: '2-스터드 + 블록킹 (D830.08 ③)',
+  NAILER: '네일러 (D712 / D731)',
   DOUBLE_STUD: '이중 스터드',
   LADDER_BLOCKING: '래더 블로킹',
 };

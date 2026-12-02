@@ -497,3 +497,32 @@ em.kbd {
   color: var(--text-secondary);
   pointer-events: none;
 }
+
+/* 3D 안에서 평면이 필요할 때 띄우는 안내 — 자동으로 화면을 바꾸지 않고 물어본다 */
+.pane-cta {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 14px;
+  background: var(--surface-1);
+  border: 1px solid var(--warning);
+  border-left-width: 3px;
+  border-radius: 8px;
+  font-size: 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+.pane-cta button {
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pane-cta button:hover { border-color: var(--text-secondary); }

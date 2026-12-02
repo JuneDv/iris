@@ -19,11 +19,13 @@ const CORNER_OPTS: { value: CornerDetail; label: string }[] = [
   { value: 'CALIFORNIA', label: '캘리포니아 코너 (단열 연속성 우수)' },
   { value: 'THREE_STUD', label: '3-스터드 코너 (전통 상세)' },
   { value: 'TWO_STUD_CLIP', label: '2-스터드 + 석고보드 클립' },
+  { value: 'TWO_STUD_BLOCKING', label: '2-스터드 + 블록킹 (표준상세 D830.08 ③)' },
 ];
 
 const TEE_OPTS: { value: TeeDetail; label: string }[] = [
   { value: 'LADDER_BLOCKING', label: '래더 블로킹 (단열 연속성 우수)' },
   { value: 'DOUBLE_STUD', label: '이중 스터드' },
+  { value: 'NAILER', label: '네일러 (표준상세 D712 · D731)' },
 ];
 
 export function SettingsPanel(): JSX.Element {

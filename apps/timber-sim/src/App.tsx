@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
@@ -59,13 +59,10 @@ export default function App(): JSX.Element {
 
   const canvas = isSketch ? <SketchCanvas /> : <ModuleCanvas />;
 
-  // 그리기 도구를 고르면 평면이 화면에 있어야 한다.
-  // 3D 만 보는 중에 벽 도구를 누르면 그릴 곳이 없어 "안 된다"고 느끼게 된다.
+  // 화면 구성은 사용자가 고른 대로 둔다. 도구를 바꿨다고 자동으로 바꾸지 않는다.
+  // 3D 만 보는 중에 그리기 도구를 고르면 3D 안에 안내와 '평면 열기' 단추를 띄운다.
   const activeTool = useApp((st) => st.tool);
-  useEffect(() => {
-    if (!isSketch || activeTool === 'SELECT') return;
-    setView((v) => (v === '3D' ? 'SPLIT' : v));
-  }, [isSketch, activeTool]);
+  const needsPlan = isSketch && activeTool !== 'SELECT' && effectiveView === '3D';
 
 
   return (
@@ -85,10 +82,7 @@ export default function App(): JSX.Element {
                 key={m}
                 type="button"
                 className={mode === m ? 'on' : ''}
-                onClick={() => {
-                  patch({ designMode: m });
-                  setView('SPLIT');
-                }}
+                onClick={() => patch({ designMode: m })}
               >
                 {MODE_LABEL[m]}
               </button>
@@ -135,6 +129,17 @@ export default function App(): JSX.Element {
         {effectiveView !== 'PLAN' && effectiveView !== 'LAYOUT' && (
           <div className="pane">
             <Viewer3D />
+            {needsPlan && (
+              <div className="pane-cta">
+                <span>
+                  3D 에서는 벽을 <strong>밀 수만</strong> 있습니다. 벽·문·창을 그리려면
+                  평면이 필요합니다.
+                </span>
+                <button type="button" onClick={() => setView('SPLIT')}>
+                  평면 열기
+                </button>
+              </div>
+            )}
           </div>
         )}
         {effectiveView === 'LAYOUT' && <div className="pane">{canvas}</div>}

@@ -25,6 +25,8 @@ const CORNER_DETAIL_LABEL: Record<string, string> = {
   THREE_STUD: '3-스터드 코너',
   CALIFORNIA: '캘리포니아 코너',
   TWO_STUD_CLIP: '2-스터드 + 클립',
+  TWO_STUD_BLOCKING: '2-스터드 + 블록킹',
+  NAILER: '네일러',
   DOUBLE_STUD: '이중 스터드',
   LADDER_BLOCKING: '래더 블로킹',
 };
@@ -221,8 +223,13 @@ function ViewController({
   box: Box | null;
 }): null {
   const { camera, controls } = useThree();
+  // 형상이 바뀔 때마다 시점이 따라 움직이면 조작 중에 화면이 튄다.
+  // box 는 ref 로만 읽고, 시점은 '화면 맞춤' 같은 명시적 요청에만 다시 잡는다.
+  const boxRef = useRef<Box | null>(box);
+  boxRef.current = box;
 
   useEffect(() => {
+    const box = boxRef.current;
     if (!request || !box) return;
     const center = new THREE.Vector3().addVectors(box.min, box.max).multiplyScalar(0.5);
     const size = new THREE.Vector3().subVectors(box.max, box.min);
@@ -243,7 +250,7 @@ function ViewController({
       c.target.copy(center);
       c.update();
     }
-  }, [request, box, camera, controls]);
+  }, [request, camera, controls]);
 
   return null;
 }

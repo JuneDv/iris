@@ -5,6 +5,8 @@ import { IdGen, type FramingContext } from '../src/core/framing/common';
 import { JUNCTION } from '../src/core/kds/code-data';
 import type { JunctionPreferences, WallSpec } from '../src/core/model/types';
 import { wall, SHEATHING } from './helpers';
+import { runDesign } from '../src/core/pipeline';
+import { buildSpec, DEFAULT_SETTINGS } from '../src/data/settings';
 
 const ctx = (): FramingContext => ({
   storey: 0,
@@ -144,5 +146,58 @@ describe('분할된 벽의 다중 교차', () => {
       wall('C', 3000, 0, 5000, 2000),
     ]);
     expect(r.warnings.some((w) => w.includes('수동으로 확정'))).toBe(true);
+  });
+});
+
+describe('표준상세에서 가져온 접합부 공법', () => {
+  const build = (p: Partial<typeof DEFAULT_SETTINGS>) =>
+    runDesign(buildSpec({ ...structuredClone(DEFAULT_SETTINGS), ...p }));
+
+  it('2-스터드 + 블록킹은 세 번째 스터드 대신 블록을 넣는다 (D830.08 ③)', () => {
+    const base = build({ corner: 'CALIFORNIA' });
+    const blk = build({ corner: 'TWO_STUD_BLOCKING' });
+    const posts = (d: typeof base) =>
+      d.framing.members.filter((m) => m.kind === 'CORNER_POST').length;
+    const blocks = (d: typeof base) =>
+      d.framing.members.filter((m) => m.kind === 'LADDER_BLOCK').length;
+    expect(posts(base)).toBeGreaterThan(0);
+    expect(posts(blk)).toBe(0);
+    expect(blocks(blk)).toBeGreaterThan(blocks(base));
+    // 클립 상세와 달리 못받이가 있으므로 경고가 없다
+    expect(blk.framing.warnings).toHaveLength(0);
+  });
+
+  it('2-스터드 + 클립만 못받이 경고를 낸다', () => {
+    expect(build({ corner: 'TWO_STUD_CLIP' }).framing.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('네일러 T 교차는 받침재 1본으로 끝낸다 (D712 · D731)', () => {
+    const dbl = build({ tee: 'DOUBLE_STUD' });
+    const nail = build({ tee: 'NAILER' });
+    const atTee = (d: typeof dbl) =>
+      d.framing.members.filter(
+        (m) => m.junctionId && d.framing.junctions.some((j) => j.id === m.junctionId && j.kind === 'TEE'),
+      );
+    // 이중 스터드는 교차마다 2본, 네일러는 1본
+    expect(atTee(nail).length).toBeLessThan(atTee(dbl).length);
+    expect(nail.framing.members.some((m) => (m.note ?? '').includes('네일러'))).toBe(true);
+    expect(nail.framing.warnings).toHaveLength(0);
+  });
+
+  it('네일러는 넓은 면이 관통벽을 따라 눕는다', () => {
+    const d = build({ tee: 'NAILER' });
+    const n = d.framing.members.find((m) => (m.note ?? '').includes('네일러'))!;
+    const j = d.framing.junctions.find((x) => x.id === n.junctionId)!;
+    const through = d.spec.storeys[0]!.walls.find((w) =>
+      j.members.some((jm) => jm.wallId === w.id && jm.at === 'MID'),
+    )!;
+    const dir = {
+      x: through.end.x - through.start.x,
+      y: through.end.y - through.start.y,
+    };
+    const L = Math.hypot(dir.x, dir.y);
+    // faceNormal(두께 b 방향)이 벽 방향과 직교해야 넓은 면이 벽을 따라 눕는다
+    const along = Math.abs((n.faceNormal.x * dir.x + n.faceNormal.y * dir.y) / L);
+    expect(along).toBeLessThan(0.01);
   });
 });

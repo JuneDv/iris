@@ -67,6 +67,12 @@ export interface LadderRequest {
   station: number;
   /** 블록을 붙일 방향(관통벽 법선 기준 부호) — 가지벽이 뻗어나가는 쪽 */
   towardsSign: number;
+  /**
+   * 벽 끝(모서리)에 붙이는 블록이면 그 끝을 적는다.
+   * T 교차 블록은 교차 위치를 품는 구간을 찾지만, 모서리 블록은
+   * 벽의 첫(또는 마지막) 스터드 구간에 바로 넣는다.
+   */
+  atEnd?: 'START' | 'END';
 }
 export interface JunctionPlan {
   members: Member[];
@@ -232,7 +238,20 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
         placeEndStuds(P, endP.at, thS / 2, j.id, endStudPlies(P));
         placeEndStuds(S, endS.at, -thP / 2, j.id, endStudPlies(S));
         // 못받이 부재 — P 벽 안쪽, S 벽 내부 마감면을 받친다
-        if (detail !== 'TWO_STUD_CLIP') {
+        if (detail === 'TWO_STUD_BLOCKING') {
+          // D830.08 ③ — 세 번째 스터드 대신 수평 블록으로 마감 못받이를 만든다
+          const dirP0 = wallDirection(P);
+          const outwardS0 = normalize(endS.outward);
+          const sign0 = Math.sign(dot(outwardS0, perp(dirP0))) || 1;
+          ladderRequests.push({
+            junctionId: j.id,
+            throughWallId: P.id,
+            stemWallId: S.id,
+            station: endStation(P, endP.at),
+            towardsSign: sign0,
+            atEnd: endP.at === 'START' ? 'START' : 'END',
+          });
+        } else if (detail !== 'TWO_STUD_CLIP') {
           const dirP = wallDirection(P);
           const sgnP = inwardSign(endP.at);
           const s0P = endStation(P, endP.at);
@@ -330,6 +349,29 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
             midS.station - thS / 2 - b - 1,
             midS.station + thS / 2 + b + 1,
           ]);
+        } else if (detail === 'NAILER') {
+          // D712 / D731 — 관통벽 안쪽 면에 넓은 면을 맞춘 받침재 1본
+          const outwardS = normalize(endS.outward);
+          const stemDir = { x: -outwardS.x, y: -outwardS.y };
+          const sign = Math.sign(dot(stemDir, perp(dirT))) || 1;
+          const nb = SECTIONS[NAILER_SECTION]!.b;
+          const nd = SECTIONS[NAILER_SECTION]!.d;
+          members.push(
+            verticalMember(ctx, {
+              kind: 'CORNER_POST',
+              section: NAILER_SECTION,
+              // 넓은 면(d)이 관통벽을 따라 눕도록 faceDir 을 벽 법선으로 돌린다
+              at: wallPoint(T.start, dirT, midS.station, sign * (thT / 2 - nb / 2)),
+              zBottom,
+              length: studLen,
+              faceDir: perp(dirT),
+              wallId: T.id,
+              junctionId: j.id,
+              ...(T.unitId ? { unitId: T.unitId } : {}),
+              note: '네일러 — 가지벽 마감 못받이 (D712 / D731)',
+            }),
+          );
+          reserve(T.id, [midS.station - nd / 2 - 1, midS.station + nd / 2 + 1]);
         } else {
           // 래더 블로킹 — 스터드 배치 확정 후 채운다
           const outwardS = normalize(endS.outward);
@@ -503,16 +545,34 @@ export function buildLadderBlocks(input: LadderInput): {
     const plateB = plateThickness(T.studSection);
     const studB = SECTIONS[T.studSection]!.b;
     const stations = (studStations.get(T.id) ?? []).slice().sort((a, b) => a - b);
-    // 교차 위치를 품는 스터드 간 구간(bay)을 찾는다
+    // 교차 위치를 품는 스터드 간 구간(bay)을 찾는다.
+    // 모서리 블록은 벽의 첫(또는 마지막) 구간에 바로 넣는다.
     let lo: number | null = null;
     let hi: number | null = null;
-    for (let i = 0; i < stations.length - 1; i++) {
-      const a = stations[i]!;
-      const b = stations[i + 1]!;
-      if (req.station >= a && req.station <= b) {
-        lo = a;
-        hi = b;
-        break;
+    if (req.atEnd && stations.length >= 2) {
+      // 단부 스터드는 여러 겹이라 간격이 거의 0 인 쌍이 생긴다.
+      // 끝에서부터 훑어 블록이 들어갈 만한 첫 구간을 고른다.
+      const MIN_BAY = 150;
+      const idx = [...stations.keys()].slice(0, -1);
+      const order = req.atEnd === 'START' ? idx : idx.slice().reverse();
+      for (const i of order) {
+        const a = stations[i]!;
+        const b = stations[i + 1]!;
+        if (b - a - studB >= MIN_BAY) {
+          lo = a;
+          hi = b;
+          break;
+        }
+      }
+    } else {
+      for (let i = 0; i < stations.length - 1; i++) {
+        const a = stations[i]!;
+        const b = stations[i + 1]!;
+        if (req.station >= a && req.station <= b) {
+          lo = a;
+          hi = b;
+          break;
+        }
       }
     }
     if (lo === null || hi === null) {
