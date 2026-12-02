@@ -11,7 +11,10 @@ import {
   snap,
   updateEdge,
   validateSketch,
+  minWallLength,
+  tooShortWalls,
   type SnapResult,
+  type Sketch,
 } from '../core/sketch/sketch';
 import { autoName, detectRooms, roomAt, type Room } from '../core/sketch/rooms';
 import { SECTIONS } from '../core/lumber';
@@ -37,10 +40,8 @@ type DragInfo =
       kind: 'WALL';
       id: string;
       start: Pt;
-      a0: Pt;
-      b0: Pt;
       n: Pt;
-      riders: { id: string; p0: Pt }[];
+      base: Sketch;
     }
   /** 개구부를 벽 위에서 미끄러뜨린다 */
   | { kind: 'OPENING'; wallId: string; id: string; grab: number }
@@ -250,6 +251,8 @@ export function SketchCanvas(): JSX.Element {
 
   const placing = tool === 'DOOR' || tool === 'WINDOW';
   // 문을 놓은 뒤 마우스로 개방방향을 정하는 단계
+  // 개구부 때문에 더 줄일 수 없을 때, 걸린 벽
+  const [blocked, setBlocked] = useState<string | null>(null);
   const [orient, setOrient] = useState<{
     wallId: string; id: string; c: Pt; u: Pt; n: Pt;
   } | null>(null);
@@ -623,7 +626,14 @@ export function SketchCanvas(): JSX.Element {
     const info = d.info;
 
     if (info.kind === 'NODE') {
-      setSketchLive(moveNode(sketch, info.id, sr.point));
+      const next = moveNode(sketch, info.id, sr.point);
+      const bad = tooShortWalls(next);
+      if (bad.length > 0) {
+        setBlocked(bad[0]!.id);
+        return; // 개구부가 들어갈 자리가 없다 — 여기서 멈춘다
+      }
+      setBlocked(null);
+      setSketchLive(next);
       return;
     }
 
@@ -636,8 +646,15 @@ export function SketchCanvas(): JSX.Element {
       const L = dist(seg.a, seg.b) || 1;
       const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
       const t = (raw.x - other.x) * u.x + (raw.y - other.y) * u.y;
-      const g = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
-      if (Math.abs(g) < 300) return;
+      let g = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
+      const lmin = minWallLength(edge);
+      const sgn = g < 0 ? -1 : 1;
+      if (Math.abs(g) < lmin) {
+        g = sgn * (sketchGrid > 0 ? Math.ceil(lmin / sketchGrid) * sketchGrid : lmin);
+        setBlocked(edge.id);
+      } else {
+        setBlocked(null);
+      }
       setSketchLive(
         moveNode(sketch, info.nodeId, { x: other.x + u.x * g, y: other.y + u.y * g }),
       );
@@ -666,24 +683,16 @@ export function SketchCanvas(): JSX.Element {
       const dx = raw.x - info.start.x;
       const dy = raw.y - info.start.y;
       const t = dx * info.n.x + dy * info.n.y;
-      const g = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
-      const e2 = sketch.edges.find((x) => x.id === info.id);
-      if (!e2) return;
-      let next = moveNode(sketch, e2.a, {
-        x: info.a0.x + info.n.x * g,
-        y: info.a0.y + info.n.y * g,
-      });
-      next = moveNode(next, e2.b, {
-        x: info.b0.x + info.n.x * g,
-        y: info.b0.y + info.n.y * g,
-      });
-      for (const r of info.riders) {
-        next = moveNode(next, r.id, {
-          x: r.p0.x + info.n.x * g,
-          y: r.p0.y + info.n.y * g,
-        });
-      }
+      const next = pushWall(info.base, info.id, t, sketchGrid);
       setSketchLive(next);
+      // 커서가 가자는 만큼 못 갔으면 한계에 걸린 것이다
+      const e0 = info.base.edges.find((x) => x.id === info.id);
+      const q0 = e0 ? nodePt(info.base, e0.a) : null;
+      const q1 = e0 ? nodePt(next, e0.a) : null;
+      const applied =
+        q0 && q1 ? (q1.x - q0.x) * info.n.x + (q1.y - q0.y) * info.n.y : 0;
+      const want = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
+      setBlocked(Math.abs(want - applied) > 1 ? info.id : null);
     }
   };
 
@@ -757,6 +766,7 @@ export function SketchCanvas(): JSX.Element {
   };
 
   const onUp = (e: React.PointerEvent): void => {
+    setBlocked(null);
     // 벽 도구: 눌러끌기로도 한 구간이 그어진다
     if (tool === 'WALL' && pen && penDownRef.current) {
       const moved = Math.hypot(
@@ -884,15 +894,13 @@ export function SketchCanvas(): JSX.Element {
     if (!a || !b || !edge) return;
     const L = dist(a, b);
     const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
-    const own = new Set([edge.a, edge.b]);
-    const riders = sketch.nodes
-      .filter((n) => {
-        if (own.has(n.id)) return false;
-        const pr = projectOnSegment({ x: n.x, y: n.y }, a, b, 1);
-        return pr.distance <= 2 && pr.interior;
-      })
-      .map((n) => ({ id: n.id, p0: { x: n.x, y: n.y } }));
-    beginDrag(e, { kind: 'WALL', id, start: toWorld(e), a0: a, b0: b, n: { x: -u.y, y: u.x }, riders });
+    beginDrag(e, {
+      kind: 'WALL',
+      id,
+      start: toWorld(e),
+      n: { x: -u.y, y: u.x },
+      base: sketch,
+    });
   };
 
   const onOpeningDown = (e: React.PointerEvent, wallId: string, o: Opening): void => {
@@ -1037,7 +1045,9 @@ export function SketchCanvas(): JSX.Element {
             const th = thicknessOf(seg.id);
             const active = selWalls.has(seg.id);
             const hot = hoverId === seg.id;
-            const color = errorEdges.has(seg.id)
+            const color = blocked === seg.id
+              ? p.status.warning
+              : errorEdges.has(seg.id)
               ? p.status.critical
               : active
                 ? p.selection
@@ -1418,7 +1428,9 @@ export function SketchCanvas(): JSX.Element {
                       : '선택'}
         </span>
         <span className="cs-step">
-          {orient
+          {blocked
+            ? '개구부가 들어갈 자리가 없습니다 — 여기까지만 줄어듭니다'
+            : orient
             ? '마우스를 움직여 경첩·열림 방향을 고르고 다시 클릭하세요'
             : tool === 'WALL'
             ? pen

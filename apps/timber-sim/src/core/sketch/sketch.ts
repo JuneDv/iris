@@ -12,6 +12,7 @@
 import type { Opening, Pt, WallRole, WallSpec } from '../model/types';
 import type { SectionId } from '../lumber';
 import { dist, projectOnSegment } from '../model/geometry';
+import { OPENING } from '../kds/code-data';
 
 export interface SketchNode {
   id: string;
@@ -134,6 +135,74 @@ export function removeEdge(s: Sketch, edgeId: string): Sketch {
  * 기준 스케치에 대해 절대값으로 동작하므로, 끌기 중에는 시작 시점의
  * 스케치를 넘기면서 누적 거리를 주면 된다.
  */
+/** 벽을 더 줄일 수 없는 한계 — 개구부와 그 양옆 골조가 들어갈 자리 */
+export const MIN_WALL_LENGTH = 300;
+
+/**
+ * 이 벽이 가질 수 있는 최소 길이.
+ * 개구부가 있으면 가장 먼 개구부의 끝에 단부 여유를 더한 값까지만 줄일 수 있다.
+ * 개구부 위치(offset)는 벽 시작점에서 재므로, 어느 쪽 끝을 당기든 같은 식이 된다.
+ */
+export function minWallLength(e: SketchEdge): number {
+  let need = MIN_WALL_LENGTH;
+  for (const o of e.openings) {
+    need = Math.max(need, o.offset + o.width + OPENING.endClearance.value);
+  }
+  return need;
+}
+
+/** 지금 길이가 한계에 걸린 벽들 */
+export function tooShortWalls(s: Sketch): SketchEdge[] {
+  return s.edges.filter((e) => {
+    const a = nodePt(s, e.a);
+    const b = nodePt(s, e.b);
+    if (!a || !b) return false;
+    return dist(a, b) < minWallLength(e) - 0.5;
+  });
+}
+
+/**
+ * 어떤 절점들이 n 방향으로 d 만큼 움직일 때, 개구부 때문에 못 가는 만큼을 잘라낸다.
+ * 한쪽 끝만 움직이는 벽은 길이가 |v + n·d| 로 바뀌므로
+ *   d² + 2(v·n)d + (|v|² − Lmin²) ≥ 0
+ * 를 풀어 금지 구간을 구하고, d 가 그 안에 들어오면 경계에서 멈춘다.
+ */
+function clampByOpenings(
+  s: Sketch,
+  moving: Set<string>,
+  n: Pt,
+  d: number,
+): number {
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (const e of s.edges) {
+    const ma = moving.has(e.a);
+    const mb = moving.has(e.b);
+    if (ma === mb) continue; // 둘 다 움직이거나 둘 다 가만히 → 길이 안 변함
+    const fixed = nodePt(s, ma ? e.b : e.a);
+    const mover = nodePt(s, ma ? e.a : e.b);
+    if (!fixed || !mover) continue;
+    const v = { x: mover.x - fixed.x, y: mover.y - fixed.y };
+    const lmin = minWallLength(e);
+    const vn = v.x * n.x + v.y * n.y;
+    const disc = vn * vn - (v.x * v.x + v.y * v.y) + lmin * lmin;
+    if (disc <= 0) continue; // 어느 d 로도 한계 아래로 내려가지 않는다
+    const root = Math.sqrt(disc);
+    const r1 = -vn - root;
+    const r2 = -vn + root;
+    // d = 0 은 이미 성립하므로 금지 구간 [r1, r2] 바깥에 있다
+    if (r2 < 0) lo = Math.max(lo, r2);
+    else if (r1 > 0) hi = Math.min(hi, r1);
+  }
+  return Math.min(hi, Math.max(lo, d));
+}
+
+/**
+ * 벽을 제 법선 방향으로 민다. 직각이 유지된다.
+ * 그 벽 위에 끝점을 얹고 있던 다른 벽(T 교차)의 절점도 함께 끌고 간다.
+ * 기준 스케치에 대해 절대값으로 동작한다.
+ * 개구부가 있는 벽을 한계 아래로 줄이게 되면 거기서 멈춘다.
+ */
 export function pushWall(s: Sketch, edgeId: string, distance: number, grid = 0): Sketch {
   const e = s.edges.find((x) => x.id === edgeId);
   if (!e) return s;
@@ -144,18 +213,29 @@ export function pushWall(s: Sketch, edgeId: string, distance: number, grid = 0):
   if (L < 1) return s;
   const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
   const n = { x: -u.y, y: u.x };
-  const d = grid > 0 ? Math.round(distance / grid) * grid : distance;
+  let d = grid > 0 ? Math.round(distance / grid) * grid : distance;
+
+  const moving = new Set([e.a, e.b]);
+  for (const nd of s.nodes) {
+    if (moving.has(nd.id)) continue;
+    const pr = projectOnSegment({ x: nd.x, y: nd.y }, a, b, 1);
+    if (pr.distance <= 2 && pr.interior) moving.add(nd.id);
+  }
+
+  const limited = clampByOpenings(s, moving, n, d);
+  if (limited !== d) {
+    // 한계에 걸리면 격자에 맞춰 안쪽으로 떨어뜨린다
+    d = grid > 0
+      ? (limited >= 0 ? Math.floor(limited / grid) : Math.ceil(limited / grid)) * grid
+      : limited;
+  }
   if (Math.abs(d) < 1e-9) return s;
 
-  const own = new Set([e.a, e.b]);
-  let next = moveNode(s, e.a, { x: a.x + n.x * d, y: a.y + n.y * d });
-  next = moveNode(next, e.b, { x: b.x + n.x * d, y: b.y + n.y * d });
-  for (const nd of s.nodes) {
-    if (own.has(nd.id)) continue;
-    const pr = projectOnSegment({ x: nd.x, y: nd.y }, a, b, 1);
-    if (pr.distance <= 2 && pr.interior) {
-      next = moveNode(next, nd.id, { x: nd.x + n.x * d, y: nd.y + n.y * d });
-    }
+  let next = s;
+  for (const id of moving) {
+    const q = nodePt(s, id);
+    if (!q) continue;
+    next = moveNode(next, id, { x: q.x + n.x * d, y: q.y + n.y * d });
   }
   return next;
 }

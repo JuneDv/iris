@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { pushWall, type Sketch } from '../core/sketch/sketch';
+import { nodePt, pushWall, type Sketch } from '../core/sketch/sketch';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -319,6 +319,8 @@ export function Viewer3D(): JSX.Element {
   const draggedRef = useRef(false);
   const [hoverWall, setHoverWall] = useState<string | null>(null);
   /** 3D 에서 벽을 법선 방향으로 미는 중 */
+  // 개구부 때문에 커서만큼 못 밀었을 때
+  const [pushBlocked, setPushBlocked] = useState(false);
   const [wallDrag, setWallDrag] = useState<{
     wallId: string;
     nx: number;
@@ -546,11 +548,24 @@ export function Viewer3D(): JSX.Element {
               const px = e.point.x / S;
               const py = e.point.y / S;
               const proj = px * wallDrag.nx + py * wallDrag.ny;
-              setSketchLive(
-                pushWall(wallDrag.base, wallDrag.wallId, proj - wallDrag.start, grid),
-              );
+              const want = proj - wallDrag.start;
+              const next = pushWall(wallDrag.base, wallDrag.wallId, want, grid);
+              setSketchLive(next);
+              // 커서가 가자는 만큼 못 갔으면 개구부 한계에 걸린 것이다
+              const e0 = wallDrag.base.edges.find((x) => x.id === wallDrag.wallId);
+              const q0 = e0 ? nodePt(wallDrag.base, e0.a) : null;
+              const q1 = e0 ? nodePt(next, e0.a) : null;
+              const applied =
+                q0 && q1
+                  ? (q1.x - q0.x) * wallDrag.nx + (q1.y - q0.y) * wallDrag.ny
+                  : 0;
+              const snapped = grid > 0 ? Math.round(want / grid) * grid : want;
+              setPushBlocked(Math.abs(snapped - applied) > 1);
             }}
-            onPointerUp={() => setWallDrag(null)}
+            onPointerUp={() => {
+              setWallDrag(null);
+              setPushBlocked(false);
+            }}
           >
             <planeGeometry args={[400, 400]} />
             <meshBasicMaterial visible={false} side={THREE.DoubleSide} />
@@ -624,7 +639,13 @@ export function Viewer3D(): JSX.Element {
         </button>
       </div>
 
-      {drawing && (
+      {pushBlocked && (
+        <div className="view-note">
+          <strong>개구부</strong>가 들어갈 자리가 없습니다 — 여기까지만 줄어듭니다
+        </div>
+      )}
+
+      {drawing && !pushBlocked && (
         <div className="view-note">
           여기는 <strong>보기 전용</strong>입니다 — 벽·문·창은 오른쪽 <strong>평면</strong>에
           그립니다

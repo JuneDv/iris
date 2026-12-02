@@ -12,9 +12,16 @@ import {
   segments,
   sketchToWalls,
   snap,
+  updateEdge,
   validateSketch,
+  minWallLength,
+  tooShortWalls,
+  pushWall,
+  nodePt,
+  MIN_WALL_LENGTH,
   type Sketch,
 } from '../src/core/sketch/sketch';
+import { OPENING } from '../src/core/kds/code-data';
 import { SHEATHING } from './helpers';
 
 const OPTS = {
@@ -262,5 +269,67 @@ describe('T 교차 끝점', () => {
     const walls = sketchToWalls(s, OPTS);
     expect(walls).toHaveLength(7);
     expect(walls.every((w) => w.role === 'EXTERIOR_BEARING')).toBe(true);
+  });
+});
+
+describe('개구부가 있는 벽은 더 줄지 않는다', () => {
+  /** 사각형의 동쪽 벽(x=8000)에 문을 달고, 남쪽 벽을 북으로 밀어 동쪽 벽을 줄여본다 */
+  const withDoor = (offset: number, width: number): Sketch => {
+    const s = rectSketch(8000, 6000);
+    const east = segments(s).find(
+      (g) => Math.abs(g.a.x - 8000) < 1 && Math.abs(g.b.x - 8000) < 1,
+    )!;
+    return updateEdge(s, east.id, {
+      openings: [
+        { id: 'o1', kind: 'DOOR', offset, width, sillHeight: 0, height: 2100 },
+      ],
+    });
+  };
+
+  it('최소길이 = 개구부 끝 + 단부 여유', () => {
+    const s = withDoor(1000, 900);
+    const east = s.edges.find((e) => e.openings.length > 0)!;
+    expect(minWallLength(east)).toBe(1000 + 900 + OPENING.endClearance.value);
+  });
+
+  it('개구부가 없으면 기본 한계만 걸린다', () => {
+    const s = rectSketch(8000, 6000);
+    expect(minWallLength(s.edges[0]!)).toBe(MIN_WALL_LENGTH);
+  });
+
+  it('남쪽 벽을 북으로 밀면 한계에서 멈춘다', () => {
+    const s = withDoor(1000, 900); // 동쪽 벽 최소 2050
+    const south = segments(s).find(
+      (g) => Math.abs(g.a.y) < 1 && Math.abs(g.b.y) < 1,
+    )!;
+    // 6000 → 1000 로 줄이려 해도 2050 아래로는 못 간다
+    const pushed = pushWall(s, south.id, 5000, 100);
+    const east = pushed.edges.find((e) => e.openings.length > 0)!;
+    const L = edgeLength(pushed, east);
+    expect(L).toBeGreaterThanOrEqual(2050);
+    expect(L).toBeLessThan(2200); // 한계 바로 위에서 멈춘다
+    expect(tooShortWalls(pushed)).toHaveLength(0);
+  });
+
+  it('늘리는 쪽은 막지 않는다', () => {
+    const s = withDoor(1000, 900);
+    const south = segments(s).find(
+      (g) => Math.abs(g.a.y) < 1 && Math.abs(g.b.y) < 1,
+    )!;
+    const pushed = pushWall(s, south.id, -2000, 100);
+    const east = pushed.edges.find((e) => e.openings.length > 0)!;
+    expect(edgeLength(pushed, east)).toBe(8000);
+  });
+
+  it('개구부가 없으면 한참 줄어든다', () => {
+    const s = rectSketch(8000, 6000);
+    const south = segments(s).find(
+      (g) => Math.abs(g.a.y) < 1 && Math.abs(g.b.y) < 1,
+    )!;
+    const pushed = pushWall(s, south.id, 5000, 100);
+    const east = pushed.edges.find(
+      (e) => Math.abs(nodePt(pushed, e.a)!.x - 8000) < 1 && Math.abs(nodePt(pushed, e.b)!.x - 8000) < 1,
+    )!;
+    expect(edgeLength(pushed, east)).toBe(1000);
   });
 });
