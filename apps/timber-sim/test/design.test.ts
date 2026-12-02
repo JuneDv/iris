@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { runDesign } from '../src/core/pipeline';
 import { sampleBuilding } from '../src/data/sample';
+import { buildSpec, DEFAULT_SETTINGS } from '../src/data/settings';
+import { updateEdge } from '../src/core/sketch/sketch';
+import { audit } from '../src/core/kds/code-data';
 import type { BuildingSpec } from '../src/core/model/types';
 
 function modularSpec(): BuildingSpec {
@@ -169,5 +172,36 @@ describe('모듈러', () => {
       (i) => i.severity === 'error' && i.message.includes('분할선'),
     );
     expect(errs.length).toBeGreaterThan(0);
+  });
+});
+
+describe('표준상세에서 가져온 검토', () => {
+  it('좁은 개구부 옆 벽은 포털 프레임 경고를 낸다', () => {
+    const s = structuredClone(DEFAULT_SETTINGS);
+    // 남쪽 벽(8000)에 벽 끝에서 300 떨어진 2400 개구부 → 옆 구간 300mm
+    s.sketch = updateEdge(s.sketch, s.sketch.edges[0]!.id, {
+      openings: [
+        { id: 'big', kind: 'WINDOW', offset: 300, width: 2400, sillHeight: 900, height: 1200 },
+      ],
+    });
+    const r = runDesign(buildSpec(s));
+    const c = r.review.checks.find((x) => x.id.startsWith('detail.portal.'));
+    expect(c, '포털 프레임 검토가 나와야 한다').toBeTruthy();
+    expect(c!.status).toBe('WARN');
+    expect(c!.message).toContain('포털 프레임');
+  });
+
+  it('기본 평면에는 포털 프레임 경고가 없다', () => {
+    const r = runDesign(buildSpec(DEFAULT_SETTINGS));
+    expect(r.review.checks.filter((x) => x.id.startsWith('detail.portal.'))).toHaveLength(0);
+  });
+
+  it('표준상세 수치가 출처와 함께 장부에 올라간다', () => {
+    const a = audit();
+    const cwd = a.entries.filter((e) => e.code === '캐나다우드 한국 표준상세');
+    expect(cwd.length).toBeGreaterThan(20);
+    expect(cwd.every((e) => e.verification === 'secondary-source')).toBe(true);
+    // 도면번호가 남아 있어야 역추적할 수 있다
+    expect(cwd.every((e) => /^D\d{3}\.\d{2}/.test(e.clause ?? ''))).toBe(true);
   });
 });

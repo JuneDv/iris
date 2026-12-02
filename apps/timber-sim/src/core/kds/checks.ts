@@ -12,6 +12,7 @@
 
 import {
   ANCHORAGE,
+  DETAIL,
   JUNCTION,
   SCOPE,
   SHEAR_WALL,
@@ -182,6 +183,92 @@ export function reviewBuilding(
       `⚠ 기준의 각종 계수를 생략한 개략식이므로 정식 하중산정으로 교체해야 한다.`,
     citations: loads.citations,
   });
+
+  // ── 좁은 전단벽 구간 (캐나다우드 D830.02 / D830.03) ───────
+  //    개구부 사이 구간(pier)이 좁으면 그냥 전단벽으로 셀 수 없다.
+  //    표준상세는 그 경우 대체전단벽(ABW)이나 포털 프레임으로 가도록 한다.
+  {
+    const table = DETAIL.alternateBracedWall.value;
+    const storeyCount = ordered.length;
+    const maxPier =
+      storeyCount >= 2
+        ? DETAIL.portalFrame.maxPierWidth2F.value
+        : DETAIL.portalFrame.maxPierWidth1F.value;
+
+    for (const st of ordered) {
+      // 벽 높이에 해당하는 ABW 최소 나비 (표의 가장 가까운 윗 단계)
+      const row =
+        table.find((r) => st.wallHeight <= r.height) ?? table[table.length - 1]!;
+      const narrow: { id: string; width: number }[] = [];
+      const portal: { id: string; width: number }[] = [];
+
+      for (const w of st.walls) {
+        if (!w.isShearWall || w.openings.length === 0) continue;
+        const L = wallLength(w);
+        const sorted = [...w.openings].sort((a, b) => a.offset - b.offset);
+        let cursor = 0;
+        const piers: number[] = [];
+        for (const o of sorted) {
+          piers.push(o.offset - cursor);
+          cursor = o.offset + o.width;
+        }
+        piers.push(L - cursor);
+        for (const width of piers) {
+          if (width <= 1) continue;
+          if (width <= maxPier) portal.push({ id: w.id, width });
+          else if (width < row.minWidth) narrow.push({ id: w.id, width });
+        }
+      }
+
+      if (portal.length > 0) {
+        push({
+          id: `detail.portal.${st.index}`,
+          category: '전단벽',
+          title: `${st.name} 포털 프레임 필요 구간`,
+          status: 'WARN',
+          message:
+            `개구부 옆 벽 나비가 ${maxPier}mm 이하인 구간이 ${portal.length}곳 있다 ` +
+            `(${portal.map((x) => `${x.id} ${Math.round(x.width)}mm`).join(', ')}). ` +
+            `표준상세는 이 경우 포털 프레임으로 짜도록 한다 — ` +
+            `헤더 ${DETAIL.portalFrame.minHeaderSection.value.b}×` +
+            `${DETAIL.portalFrame.minHeaderSection.value.d} 이상, ` +
+            `조립기둥 ${DETAIL.portalFrame.postPlies.value}겹, ` +
+            `스트랩 ${DETAIL.portalFrame.strapForce.value}N, ` +
+            `홀드다운 ${DETAIL.portalFrame.holdDownForce.value}N 이상.`,
+          storey: st.index,
+          wallIds: [...new Set(portal.map((x) => x.id))],
+          citations: [
+            cite(DETAIL.portalFrame.maxPierWidth1F),
+            cite(DETAIL.portalFrame.minHeaderSection),
+          ],
+        });
+      }
+
+      if (narrow.length > 0) {
+        push({
+          id: `detail.abw.${st.index}`,
+          category: '전단벽',
+          title: `${st.name} 좁은 전단벽 구간`,
+          status: 'WARN',
+          message:
+            `벽 높이 ${st.wallHeight}mm 에서 표준상세가 요구하는 대체전단벽 최소 나비는 ` +
+            `${row.minWidth}mm 다 (표 기준 높이 ${row.height}mm). ` +
+            `그보다 좁은 구간이 ${narrow.length}곳 있다 ` +
+            `(${narrow.map((x) => `${x.id} ${Math.round(x.width)}mm`).join(', ')}). ` +
+            `대체전단벽으로 쓰려면 홀드다운 ` +
+            `${storeyCount >= 2 ? row.holdDown2F : row.holdDown1F}N 이상과 ` +
+            `앵커볼트 ⌀${DETAIL.abwDetail.anchorBoltDiameter.value}mm ` +
+            `${DETAIL.abwDetail.anchorBoltCount.value}개가 필요하다.`,
+          demand: Math.min(...narrow.map((x) => x.width)),
+          capacity: row.minWidth,
+          unit: 'mm',
+          storey: st.index,
+          wallIds: [...new Set(narrow.map((x) => x.id))],
+          citations: [cite(DETAIL.alternateBracedWall)],
+        });
+      }
+    }
+  }
 
   // ── 전단벽 계수 균일성 ────────────────────────────────────
   {

@@ -38,6 +38,18 @@ function sec<T>(value: T, code: string, clause: string, note?: string): Sourced<
   return sourced(value, code, 'secondary-source', { clause, note });
 }
 
+/** 캐나다우드 한국 표준상세 도면에서 직접 읽은 값 */
+const C_CWD = '캐나다우드 한국 표준상세';
+function cwd<T>(value: T, detail: string, note?: string): Sourced<T> {
+  return sourced(value, C_CWD, 'secondary-source', {
+    clause: detail,
+    note:
+      `표준상세 ${detail} 도면에서 직접 읽은 값. ` +
+      '기준 원문이 아니라 업계 표준상세집이므로, 기준 수치와 다를 수 있다.' +
+      (note ? ' ' + note : ''),
+  });
+}
+
 /** 기준에서 확인하지 못한 실무 관행 자리표시값 */
 function def<T>(value: T, code: string, clause: string, note: string): Sourced<T> {
   return sourced(value, code, 'practice-default', { clause, note });
@@ -509,7 +521,7 @@ export const NAILING_SCHEDULE = def(
     {
       joint: 'CORNER_STUD_STITCH',
       nail: '16d',
-      spacing: 600,
+      spacing: 300,
       method: 'FACE',
       description: '코너 스터드 상호 결합',
     },
@@ -667,6 +679,196 @@ export const DIAPHRAGM = {
 // 8. 적용범위 제한
 // ═════════════════════════════════════════════════════════════
 
+
+// ═════════════════════════════════════════════════════════════
+// 9. 캐나다우드 한국 표준상세에서 읽은 값
+//
+//    기준 원문이 아니라 업계 표준상세집이다. 원문검증은 아니지만
+//    실무관행값보다는 근거가 분명하므로 2차출처로 둔다.
+//    도면번호를 그대로 남겨 두어 역추적할 수 있게 한다.
+// ═════════════════════════════════════════════════════════════
+
+export const DETAIL = {
+  /** 전단벽 덮개 (D830.01) */
+  shearPanel: {
+    /** 구조용목질판재 최소 두께 mm */
+    minThickness: cwd(9.5, 'D830.01'),
+    /** 판재 모서리 못 — 6d @150 */
+    edgeNail: cwd({ nail: '6d', spacing: 150 }, 'D830.01'),
+    /** 판재 내부(중간 중깃) 못 — 6d @300 */
+    fieldNail: cwd({ nail: '6d', spacing: 300 }, 'D830.01'),
+    /** 브레이싱(LIB) 대안 — 19x89 목재 또는 메탈 스트립, 각 스터드·깔도리에 2-8d */
+    letInBracing: cwd(
+      { section: '19x89', nail: '8d', count: 2 },
+      'D830.01',
+      '구조용목질판재 대신 쓰는 대각 브레이싱.',
+    ),
+  },
+
+  /** 모서리벽 (D830.08) — 코너 스터드 상호 결합 */
+  cornerWall: {
+    stitchNail: cwd({ nail: '16d', spacing: 300 }, 'D830.08'),
+    /** 안 모서리에는 석고보드 고정용 블록킹을 둔다 */
+    insideCornerBlocking: cwd(true, 'D830.08'),
+  },
+
+  /** 전단벽 ↔ 바닥·천장 장선 접합 (D830.09, D830.10) */
+  shearWallToJoist: {
+    /** 덮개 → 끝막이/옆막이 장선 */
+    sheathingToRim: cwd({ nail: '8d', spacing: 150 }, 'D830.09'),
+    /** 깔도리 → 장선·블록킹 */
+    plateToJoist: cwd({ nail: '16d', count: 3, spacing: 400 }, 'D830.09'),
+    /** 장선이 전단벽과 나란할 때 전단벽을 따라 블록킹을 넣는다 */
+    blockingAlongWall: cwd(true, 'D830.09'),
+    /** 장선이 전단벽과 직각일 때 블록킹 간격 */
+    blockingSpacing: cwd(400, 'D830.10'),
+  },
+
+  /**
+   * 대체전단벽 (ABW) 최소 나비 (D830.02)
+   * 내진설계범주 A·B·C, 풍속 35m/s 기준. 벽 높이별 최소 나비와 홀드다운 강도.
+   */
+  alternateBracedWall: cwd(
+    [
+      { height: 2440, minWidth: 710, holdDown1F: 8010, holdDown2F: 13350 },
+      { height: 2740, minWidth: 810, holdDown1F: 8010, holdDown2F: 13350 },
+      { height: 3050, minWidth: 860, holdDown1F: 8010, holdDown2F: 13350 },
+      { height: 3350, minWidth: 970, holdDown1F: 8900, holdDown2F: 14680 },
+      { height: 3660, minWidth: 1070, holdDown1F: 9790, holdDown2F: 16010 },
+    ],
+    'D830.02',
+    '1층 건물의 1층 / 2층 건물의 1층 홀드다운 강도(N).',
+  ),
+
+  /** 대체전단벽 시공 조건 (D830.02) */
+  abwDetail: {
+    minStudCount: cwd(2, 'D830.02', '38x89 이상 스터드 2개 이상.'),
+    edgeNail1F: cwd({ nail: '8d', spacing: 150 }, 'D830.02', '1층 건물의 1층.'),
+    edgeNail2F: cwd({ nail: '8d', spacing: 100 }, 'D830.02', '2층 건물의 1층.'),
+    fieldNail: cwd({ nail: '8d', spacing: 150 }, 'D830.02'),
+    anchorBoltDiameter: cwd(12, 'D830.02'),
+    anchorBoltCount: cwd(2, 'D830.02'),
+    anchorFromEndMin: cwd(150, 'D830.02'),
+    anchorFromEndMax: cwd(300, 'D830.02'),
+  },
+
+  /** 포털 프레임 (D830.03 ~ D830.05) — 아주 큰 개구부 주변 골조 */
+  portalFrame: {
+    /** 개구부 옆 벽 나비 상한 — 이보다 좁으면 포털 프레임으로 가야 한다 */
+    maxPierWidth1F: cwd(400, 'D830.03', '1층 건물의 1층.'),
+    maxPierWidth2F: cwd(600, 'D830.03', '2층 건물의 1층.'),
+    minHeaderSection: cwd({ b: 76, d: 286 }, 'D830.03'),
+    strapForce: cwd(4450, 'D830.03', '구조용목질판재 반대편에 거는 스트랩.'),
+    holdDownForce: cwd(18680, 'D830.03'),
+    anchorBoltDiameter: cwd(16, 'D830.03'),
+    sheathingNail: cwd({ nail: '8d', grid: 76 }, 'D830.03', '헤더 위로 연장된 판재를 모눈형태로 고정.'),
+    postPlies: cwd(2, 'D830.03', '조립 기둥 2-38x89 이상.'),
+    headerToKingStud: cwd({ nail: '16d', count: 6 }, 'D830.05'),
+  },
+
+  /** 홀드다운 배치 (D830.12) */
+  holdDown: {
+    /** 전단벽 끝면·덮개 모서리·홀드다운을 일직선으로 맞춘다 */
+    alignWithPanelEdge: cwd(true, 'D830.12'),
+    /** 위아래 층의 홀드다운을 같은 기둥에 맞춘다 */
+    stackAcrossStoreys: cwd(true, 'D830.12'),
+  },
+
+  /** 연속적 하중 전달 경로에 쓰는 연결철물 (D831.01 ~ D831.04) */
+  connectors: cwd(
+    [
+      { joint: 'RAFTER_TO_TOP_PLATE', hardware: '허리케인 타이', detail: 'D831.02' },
+      { joint: 'TOP_PLATE_TO_STUD', hardware: '스터드 플레이트 타이', detail: 'D831.02' },
+      { joint: 'STOREY_TO_STOREY', hardware: '스트랩 타이 / 트위스티드 스트랩 / 플로어 타이 앵커', detail: 'D831.03' },
+      { joint: 'TOP_PLATE_TO_RIM_JOIST', hardware: '전단 플레이트', detail: 'D831.03' },
+      { joint: 'STUD_TO_SILL', hardware: '스터드 플레이트 타이', detail: 'D831.04' },
+      { joint: 'SILL_TO_FOUNDATION', hardware: '토대 앵커', detail: 'D831.04' },
+      { joint: 'SHEAR_WALL_END', hardware: '홀드다운 / 스트랩 타이 홀드다운', detail: 'D831.04' },
+    ],
+    'D831.01',
+    '지붕에서 기초까지 끊기지 않는 하중 전달 경로를 만드는 철물 목록.',
+  ),
+
+  /**
+   * 내화·차음 벽체 구성 (D710.01 ~ D710.03)
+   * 한국건설기술연구원 인정구조. 인정번호와 유효기간은 도면 작성 시점 기준이므로
+   * 실제 적용 전에 현행 인정 여부를 확인해야 한다.
+   */
+  ratedWalls: cwd(
+    [
+      {
+        kind: 'SINGLE' as const,
+        label: '일반벽체 (내력벽)',
+        detail: 'D710.01',
+        fireRating: '1시간',
+        soundGrade: 3,
+        fireCert: 'WS11-0719-2 / L-W12DI-1',
+        soundCert: 'AS09-0515-1c / L-W12DIA',
+        studSection: '38x89',
+        maxStudSpacing: 600,
+        boardThickness: 12.5,
+        boardLayersPerSide: 2,
+        insulationThickness: 89,
+        resilientChannelSpacing: 600,
+      },
+      {
+        kind: 'STAGGERED' as const,
+        label: '엇갈린 벽체 (내력벽)',
+        detail: 'D710.02',
+        fireRating: '1시간',
+        soundGrade: 1,
+        fireCert: 'WS11-0719-3 / L-W12DSSI-1',
+        soundCert: 'AS09-0515-2c / L-W12DSSIA',
+        studSection: '38x89',
+        maxStudSpacing: 600,
+        boardThickness: 12.5,
+        boardLayersPerSide: 2,
+        insulationThickness: 89,
+        resilientChannelSpacing: 600,
+      },
+      {
+        kind: 'DOUBLE' as const,
+        label: '이중벽체 (내력벽)',
+        detail: 'D710.03',
+        fireRating: '1시간',
+        soundGrade: 1,
+        fireCert: 'WS11-0719-4 / L-W12DDSI-1',
+        soundCert: 'AS09-0515-3c / L-W12DDSIA',
+        studSection: '38x89',
+        maxStudSpacing: 600,
+        boardThickness: 12.5,
+        boardLayersPerSide: 2,
+        insulationThickness: 89,
+        /** 두 벽체 사이 띄움 mm */
+        wytheGap: 25,
+      },
+    ],
+    'D710.01',
+    '인정번호·유효기간은 도면 작성 시점의 것이다. 현행 인정 여부를 반드시 다시 확인해야 한다.',
+  ),
+
+  /** 문 개구부 (D640.01) — 문짝과 R.O. 는 다르다 */
+  doorOpening: {
+    /** 문짝 양옆 사이드 잼 두께 mm */
+    jambThickness: cwd(19, 'D640.01'),
+    /** 잼과 골조 사이 쐐기 여유 mm (한쪽) */
+    shimGap: cwd(10, 'D640.01'),
+  },
+
+  /** 목조바닥 온돌 구성 (D621.01) */
+  ondolOnTimberFloor: cwd(
+    [
+      { layer: '마감재 (온돌마루 / 장판 / 타일)', thickness: 0 },
+      { layer: '시멘트 레벨링 몰탈', thickness: 56 },
+      { layer: '난방관', thickness: 0 },
+      { layer: '압축 스티로폼 w/ 와이어 메시', thickness: 20 },
+      { layer: '바닥덮개', thickness: 0 },
+    ],
+    'D621.01',
+    '습식 온돌. 바닥 고정하중 산정에 쓴다.',
+  ),
+} as const;
+
 export const SCOPE = {
   /** 간이설계법(소규모건축구조기준) 적용 최대 층수 */
   maxStoreys: def(
@@ -775,6 +977,7 @@ export function audit(): {
     WALL,
     JUNCTION,
     OPENING,
+    DETAIL,
     SHEAR_WALL,
     NAILS,
     NAILING_SCHEDULE,

@@ -127,14 +127,6 @@ export function removeEdge(s: Sketch, edgeId: string): Sketch {
   return { nodes: s.nodes.filter((n) => used.has(n.id)), edges };
 }
 
-/**
- * 벽을 제 법선 방향으로 민다. 직각이 유지된다.
- * 그 벽 위에 끝점을 얹고 있던 다른 벽(T 교차)의 절점도 함께 끌고 가서
- * 접합이 떨어지지 않게 한다.
- *
- * 기준 스케치에 대해 절대값으로 동작하므로, 끌기 중에는 시작 시점의
- * 스케치를 넘기면서 누적 거리를 주면 된다.
- */
 /** 벽을 더 줄일 수 없는 한계 — 개구부와 그 양옆 골조가 들어갈 자리 */
 export const MIN_WALL_LENGTH = 300;
 
@@ -157,46 +149,75 @@ export function tooShortWalls(s: Sketch): SketchEdge[] {
     const a = nodePt(s, e.a);
     const b = nodePt(s, e.b);
     if (!a || !b) return false;
-    return dist(a, b) < minWallLength(e) - 0.5;
+    if (dist(a, b) < minWallLength(e) - 0.5) return true;
+    // 개구부가 벽 밖으로 밀려났거나 끝에 너무 붙었으면 그것도 한계 위반
+    const clear = OPENING.endClearance.value;
+    return e.openings.some((o) => o.offset < clear - 0.5);
   });
 }
 
 /**
- * 어떤 절점들이 n 방향으로 d 만큼 움직일 때, 개구부 때문에 못 가는 만큼을 잘라낸다.
- * 한쪽 끝만 움직이는 벽은 길이가 |v + n·d| 로 바뀌므로
- *   d² + 2(v·n)d + (|v|² − Lmin²) ≥ 0
- * 를 풀어 금지 구간을 구하고, d 가 그 안에 들어오면 경계에서 멈춘다.
+ * 절점들이 n 방향으로 d 만큼 움직일 때, 개구부 때문에 못 가는 만큼을 잘라낸다.
+ *
+ * 한쪽 끝만 움직이는 벽은 축방향으로 늘거나 줄어든다. 축방향 성분을 k = n·u 라 하면
+ * 그 끝이 축을 따라 간 거리는 k·d 다.
+ *   - 끝점(b)이 움직이면: 개구부는 그대로. 길이가 L + k·d 이므로
+ *     L + k·d >= (가장 먼 개구부 끝 + 여유)
+ *   - 시작점(a)이 움직이면: 개구부는 제자리에 남고 offset 이 k·d 만큼 줄어든다.
+ *     k·d <= (가장 가까운 개구부 옆선 − 여유), 그리고 k·d <= L − 최소길이
+ * k 가 0 에 가까우면 그 벽은 회전할 뿐 짧아지지 않으므로 건너뛴다.
  */
-function clampByOpenings(
-  s: Sketch,
-  moving: Set<string>,
-  n: Pt,
-  d: number,
-): number {
+function clampByOpenings(s: Sketch, moving: Set<string>, n: Pt, d: number): number {
+  const clear = OPENING.endClearance.value;
   let lo = -Infinity;
   let hi = Infinity;
   for (const e of s.edges) {
     const ma = moving.has(e.a);
     const mb = moving.has(e.b);
     if (ma === mb) continue; // 둘 다 움직이거나 둘 다 가만히 → 길이 안 변함
-    const fixed = nodePt(s, ma ? e.b : e.a);
-    const mover = nodePt(s, ma ? e.a : e.b);
-    if (!fixed || !mover) continue;
-    const v = { x: mover.x - fixed.x, y: mover.y - fixed.y };
-    const lmin = minWallLength(e);
-    const vn = v.x * n.x + v.y * n.y;
-    const disc = vn * vn - (v.x * v.x + v.y * v.y) + lmin * lmin;
-    if (disc <= 0) continue; // 어느 d 로도 한계 아래로 내려가지 않는다
-    const root = Math.sqrt(disc);
-    const r1 = -vn - root;
-    const r2 = -vn + root;
-    // d = 0 은 이미 성립하므로 금지 구간 [r1, r2] 바깥에 있다
-    if (r2 < 0) lo = Math.max(lo, r2);
-    else if (r1 > 0) hi = Math.min(hi, r1);
+    const a = nodePt(s, e.a);
+    const b = nodePt(s, e.b);
+    if (!a || !b) continue;
+    const L = dist(a, b);
+    if (L < 1) continue;
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const k = n.x * u.x + n.y * u.y;
+    if (Math.abs(k) < 0.5) continue; // 축방향으로 미끄러지지 않는다
+
+    // k·d 에 걸리는 하한/상한을 모은다
+    let kdMin = -Infinity;
+    let kdMax = Infinity;
+    if (mb) {
+      let lmin = MIN_WALL_LENGTH;
+      for (const o of e.openings) lmin = Math.max(lmin, o.offset + o.width + clear);
+      kdMin = lmin - L;
+    } else {
+      kdMax = L - MIN_WALL_LENGTH;
+      for (const o of e.openings) kdMax = Math.min(kdMax, o.offset - clear);
+    }
+
+    // k·d >= kdMin, k·d <= kdMax  →  d 의 구간으로 옮긴다
+    if (k > 0) {
+      if (kdMin > -Infinity) lo = Math.max(lo, kdMin / k);
+      if (kdMax < Infinity) hi = Math.min(hi, kdMax / k);
+    } else {
+      if (kdMin > -Infinity) hi = Math.min(hi, kdMin / k);
+      if (kdMax < Infinity) lo = Math.max(lo, kdMax / k);
+    }
   }
+  if (lo > 0) lo = 0; // 지금 상태(d = 0)는 언제나 허용한다
+  if (hi < 0) hi = 0;
   return Math.min(hi, Math.max(lo, d));
 }
 
+/**
+ * 벽을 제 법선 방향으로 민다. 직각이 유지된다.
+ * 그 벽 위에 끝점을 얹고 있던 다른 벽(T 교차)의 절점도 함께 끌고 가서
+ * 접합이 떨어지지 않게 한다.
+ *
+ * 기준 스케치에 대해 절대값으로 동작하므로, 끌기 중에는 시작 시점의
+ * 스케치를 넘기면서 누적 거리를 주면 된다.
+ */
 /**
  * 벽을 제 법선 방향으로 민다. 직각이 유지된다.
  * 그 벽 위에 끝점을 얹고 있던 다른 벽(T 교차)의 절점도 함께 끌고 간다.
@@ -236,6 +257,25 @@ export function pushWall(s: Sketch, edgeId: string, distance: number, grid = 0):
     const q = nodePt(s, id);
     if (!q) continue;
     next = moveNode(next, id, { x: q.x + n.x * d, y: q.y + n.y * d });
+  }
+
+  // 시작점이 움직인 벽은 개구부가 끌려간다. offset 을 고쳐 제자리에 붙잡는다.
+  for (const e2 of s.edges) {
+    if (e2.openings.length === 0) continue;
+    const ma = moving.has(e2.a);
+    const mb = moving.has(e2.b);
+    if (!ma || mb) continue; // 시작점만 움직인 경우에만
+    const a2 = nodePt(s, e2.a);
+    const b2 = nodePt(s, e2.b);
+    if (!a2 || !b2) continue;
+    const l2 = dist(a2, b2);
+    if (l2 < 1) continue;
+    const u2 = { x: (b2.x - a2.x) / l2, y: (b2.y - a2.y) / l2 };
+    const shift = (n.x * d) * u2.x + (n.y * d) * u2.y; // 시작점이 축방향으로 간 거리
+    if (Math.abs(shift) < 1e-9) continue;
+    next = updateEdge(next, e2.id, {
+      openings: e2.openings.map((o) => ({ ...o, offset: o.offset - shift })),
+    });
   }
   return next;
 }

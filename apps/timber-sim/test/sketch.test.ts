@@ -297,17 +297,28 @@ describe('개구부가 있는 벽은 더 줄지 않는다', () => {
     expect(minWallLength(s.edges[0]!)).toBe(MIN_WALL_LENGTH);
   });
 
-  it('남쪽 벽을 북으로 밀면 한계에서 멈춘다', () => {
-    const s = withDoor(1000, 900); // 동쪽 벽 최소 2050
+  it('남쪽 벽을 북으로 밀면 개구부 앞에서 멈추고, 개구부는 제자리에 남는다', () => {
+    const s = withDoor(1000, 900); // 동쪽 벽 남단에서 1000 떨어진 곳에 문
     const south = segments(s).find(
       (g) => Math.abs(g.a.y) < 1 && Math.abs(g.b.y) < 1,
     )!;
-    // 6000 → 1000 로 줄이려 해도 2050 아래로는 못 간다
+    const east0 = s.edges.find((e) => e.openings.length > 0)!;
+    const a0 = nodePt(s, east0.a)!;
+    // 문의 세계좌표상 남쪽 옆선
+    const worldBefore = a0.y + east0.openings[0]!.offset;
+
     const pushed = pushWall(s, south.id, 5000, 100);
     const east = pushed.edges.find((e) => e.openings.length > 0)!;
-    const L = edgeLength(pushed, east);
-    expect(L).toBeGreaterThanOrEqual(2050);
-    expect(L).toBeLessThan(2200); // 한계 바로 위에서 멈춘다
+    const a1 = nodePt(pushed, east.a)!;
+    const worldAfter = a1.y + east.openings[0]!.offset;
+
+    // 문은 제자리
+    expect(worldAfter).toBeCloseTo(worldBefore, 6);
+    // 벽 끝이 문 옆선에 단부 여유만 남기고 멈춘다
+    expect(east.openings[0]!.offset).toBeGreaterThanOrEqual(OPENING.endClearance.value);
+    expect(east.openings[0]!.offset).toBeLessThan(
+      OPENING.endClearance.value + 100, // 격자 한 칸 안쪽에서 멈춘다
+    );
     expect(tooShortWalls(pushed)).toHaveLength(0);
   });
 

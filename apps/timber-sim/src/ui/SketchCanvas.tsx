@@ -162,8 +162,9 @@ function capture(el: Element | null, pointerId: number): void {
 
 /**
  * 평면의 문 기호 — 경첩에서 뻗은 문짝과 열림 궤적.
- * 안쪽 g 가 y 를 뒤집으므로 세계좌표의 반시계는 화면에서 시계방향이 된다.
- * 그래서 호의 sweep 값을 뒤집어 준다.
+ * 호는 SVG 의 A 명령 대신 점을 찍어 그린다.
+ * 안쪽 g 가 y 를 뒤집는 탓에 A 의 sweep 값이 반대로 먹어 호가 뒤집혔다.
+ * 점으로 그리면 뒤집힐 여지가 없다.
  */
 function doorSymbol(
   oa: Pt,
@@ -177,18 +178,28 @@ function doorSymbol(
   const other = hinge === 'START' ? ob : oa;
   const sgn = swing === 'POS' ? 1 : -1;
   const tip = { x: hingePt.x + n.x * sgn * width, y: hingePt.y + n.y * sgn * width };
-  const cross =
-    (tip.x - hingePt.x) * (other.y - hingePt.y) - (tip.y - hingePt.y) * (other.x - hingePt.x);
-  const sweep = cross > 0 ? 0 : 1;
+
+  const a0 = Math.atan2(tip.y - hingePt.y, tip.x - hingePt.x);
+  const a1 = Math.atan2(other.y - hingePt.y, other.x - hingePt.x);
+  // 짧은 쪽으로 돈다 (문은 90도를 넘지 않는다)
+  let d = a1 - a0;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+
+  const STEPS = 24;
+  const pts: string[] = [];
+  for (let i = 0; i <= STEPS; i++) {
+    const t = a0 + (d * i) / STEPS;
+    pts.push(`${hingePt.x + Math.cos(t) * width} ${hingePt.y + Math.sin(t) * width}`);
+  }
+
   return {
     hingePt,
     tip,
     other,
-    arc: `M ${tip.x} ${tip.y} A ${width} ${width} 0 0 ${sweep} ${other.x} ${other.y}`,
+    arc: `M ${pts.join(' L ')}`,
     // 열리는 쪽을 한눈에 보이게 하는 부채꼴
-    sector:
-      `M ${hingePt.x} ${hingePt.y} L ${tip.x} ${tip.y} ` +
-      `A ${width} ${width} 0 0 ${sweep} ${other.x} ${other.y} Z`,
+    sector: `M ${hingePt.x} ${hingePt.y} L ${pts.join(' L ')} Z`,
   };
 }
 
@@ -1066,9 +1077,17 @@ export function SketchCanvas(): JSX.Element {
                 {(active || hot) && (
                   <line
                     x1={seg.a.x} y1={seg.a.y} x2={seg.b.x} y2={seg.b.y}
-                    stroke={active ? p.selection : p.textSecondary}
-                    strokeWidth={th + fs(8)}
-                    opacity={active ? 0.32 : 0.16}
+                    stroke={active ? p.pick : p.textSecondary}
+                    strokeWidth={th + fs(active ? 16 : 8)}
+                    opacity={active ? 0.3 : 0.14}
+                  />
+                )}
+                {active && (
+                  <line
+                    x1={seg.a.x} y1={seg.a.y} x2={seg.b.x} y2={seg.b.y}
+                    stroke={p.pick}
+                    strokeWidth={th + fs(4)}
+                    strokeLinecap="butt"
                   />
                 )}
                 <line

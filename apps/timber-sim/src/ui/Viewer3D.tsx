@@ -517,14 +517,15 @@ export function Viewer3D(): JSX.Element {
           />
         ))}
 
-        {selected && <Selected member={selected} color={p.selection} />}
+        {selected && <Selected member={selected} color={p.pick} />}
 
         {wallMembers.length > 0 && (
           <Bucket
             key={`sel-${selectedWallId}-${wallMembers.length}`}
             members={wallMembers}
-            color={p.selection}
+            color={p.pick}
             opacity={1}
+            grow={1.04}
             onPick={pick}
           />
         )}
@@ -533,9 +534,9 @@ export function Viewer3D(): JSX.Element {
           <Bucket
             key={`hov-${hoverWall}-${hoverMembers.length}`}
             members={hoverMembers}
-            color={p.selection}
-            opacity={0.42}
-            grow={1.035}
+            color={p.textSecondary}
+            opacity={0.5}
+            grow={1.025}
             onPick={pick}
           />
         )}

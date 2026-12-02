@@ -32,6 +32,8 @@ export interface Palette {
   bar: string;
   barTrack: string;
   selection: string;
+  /** 고른 것을 3D·평면에서 확실히 구분하는 색. 벽체·바닥·지붕 3색과 겹치지 않는다. */
+  pick: string;
 }
 
 export const LIGHT: Palette = {
@@ -47,6 +49,7 @@ export const LIGHT: Palette = {
   bar: '#257de0',
   barTrack: '#efefef',
   selection: '#6a4ce2',
+  pick: '#d6219e',
 };
 
 export const DARK: Palette = {
@@ -62,6 +65,7 @@ export const DARK: Palette = {
   bar: '#338ced',
   barTrack: '#2e2e2e',
   selection: '#9887ef',
+  pick: '#ff61c3',
 };
 
 export const palette = (mode: ThemeMode): Palette => (mode === 'dark' ? DARK : LIGHT);

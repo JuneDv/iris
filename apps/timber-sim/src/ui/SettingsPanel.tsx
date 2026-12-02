@@ -120,6 +120,15 @@ export function SettingsPanel(): JSX.Element {
 
       <section>
         <h3>바닥 골조</h3>
+        <Check
+          checked={s.includeFloor}
+          onChange={(v) => patch({ includeFloor: v })}
+          label="바닥 골조 생성"
+        />
+        <p className="note">
+          바닥판은 아직 제대로 다듬지 않았습니다. 꺼두면 벽체 골조만 생성되고
+          물량·BIM·도면에서도 빠집니다.
+        </p>
         <Field label="장선 단면">
           <Select value={s.joistSection} options={SECTION_OPTS.slice(2)} onChange={(v) => patch({ joistSection: v })} />
         </Field>

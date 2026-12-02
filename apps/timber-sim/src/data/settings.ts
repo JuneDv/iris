@@ -36,6 +36,8 @@ export type DesignMode = 'PLAN' | 'MODULE' | 'SKETCH';
 export interface Settings {
   /** 평면 모드 / 모듈 조립 모드 */
   designMode: DesignMode;
+  /** 바닥 골조를 생성할지. 나중에 제대로 넣기 전까지는 꺼둔다. */
+  includeFloor: boolean;
   /** 모듈 조립 모드의 모듈 목록 (1층 기준, 상층은 그대로 적층) */
   modules: ModuleBox[];
   /** 선 그리기 모드의 평면 스케치 */
@@ -102,6 +104,7 @@ export function defaultModules(): ModuleBox[] {
 
 export const DEFAULT_SETTINGS: Settings = {
   designMode: 'SKETCH',
+  includeFloor: false,
   modules: defaultModules(),
   sketch: defaultSketch(),
   storeyCount: 1,
@@ -191,12 +194,16 @@ export function buildSpec(s: Settings): BuildingSpec {
           id: `${w.id}_${i + 1}F`,
           openings: w.openings.map((o) => ({ ...o, id: `${o.id}_${i + 1}F` })),
         })),
-        floor: {
-          joistSection: s.joistSection,
-          joistSpacing: s.joistSpacing,
-          direction: s.joistDirection,
-          sheathingThickness: 18,
-        },
+        ...(s.includeFloor
+          ? {
+              floor: {
+                joistSection: s.joistSection,
+                joistSpacing: s.joistSpacing,
+                direction: s.joistDirection,
+                sheathingThickness: 18,
+              },
+            }
+          : {}),
       });
     }
     return {
@@ -231,12 +238,16 @@ export function buildSpec(s: Settings): BuildingSpec {
           ...(isExterior ? { sheathing } : {}),
         };
       }),
-      floor: {
-        joistSection: s.joistSection,
-        joistSpacing: s.joistSpacing,
-        direction: s.joistDirection,
-        sheathingThickness: 18,
-      },
+      ...(s.includeFloor
+        ? {
+            floor: {
+              joistSection: s.joistSection,
+              joistSpacing: s.joistSpacing,
+              direction: s.joistDirection,
+              sheathingThickness: 18,
+            },
+          }
+        : {}),
     });
   }
 
