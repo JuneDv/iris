@@ -195,6 +195,12 @@ export function SketchCanvas(): JSX.Element {
   /** 포인터 처리에서 쓰는 최신 viewBox */
   const vbRef = useRef<ViewBox>({ x: 0, y: 0, w: 12000, h: 9000 });
 
+  // 도구를 바꾸면 그리던 것을 끊는다
+  useEffect(() => {
+    setPen(null);
+    setTyped('');
+  }, [tool]);
+
   const ext = useMemo(() => exteriorEdgeIds(sketch), [sketch]);
   const issues = useMemo(() => validateSketch(sketch), [sketch]);
   const segs = useMemo(() => segments(sketch), [sketch]);
@@ -484,18 +490,7 @@ export function SketchCanvas(): JSX.Element {
           return;
         }
       }
-      // 스케치업 단축키
-      const letter = e.key.toLowerCase();
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (e.code === 'Space') { setTool('SELECT'); setPen(null); return; }
-        if (letter === 'l') { setTool('WALL'); setPen(null); return; }
-        if (letter === 'r') { setTool('RECT'); setPen(null); return; }
-        if (letter === 'd') { setTool('DOOR'); setPen(null); return; }
-        if (letter === 'w') { setTool('WINDOW'); setPen(null); return; }
-        if (letter === 's') { setTool('SPACE'); setPen(null); return; }
-        if (letter === 'e') { setTool('ERASE'); setPen(null); return; }
-      }
-      if (letter === 'f') setView(fitView());
+      if (e.key.toLowerCase() === 'f') setView(fitView());
     };
     const onSpaceDown = (e: KeyboardEvent): void => {
       if (e.key === 'Shift') spaceRef.current = true;

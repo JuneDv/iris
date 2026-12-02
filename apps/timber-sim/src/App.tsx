@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
@@ -58,6 +58,14 @@ export default function App(): JSX.Element {
   ];
 
   const canvas = isSketch ? <SketchCanvas /> : <ModuleCanvas />;
+
+  // 그리기 도구를 고르면 평면이 화면에 있어야 한다.
+  // 3D 만 보는 중에 벽 도구를 누르면 그릴 곳이 없어 "안 된다"고 느끼게 된다.
+  const activeTool = useApp((st) => st.tool);
+  useEffect(() => {
+    if (!isSketch || activeTool === 'SELECT') return;
+    setView((v) => (v === '3D' ? 'SPLIT' : v));
+  }, [isSketch, activeTool]);
 
 
   return (

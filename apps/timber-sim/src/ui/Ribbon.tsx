@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { detectRooms, autoName } from '../core/sketch/rooms';
 import { exteriorEdgeIds, removeEdge, updateEdge } from '../core/sketch/sketch';
 import { SECTIONS, type SectionId } from '../core/lumber';
@@ -59,6 +59,35 @@ export function Ribbon(): JSX.Element {
     theme,
   } = useApp();
   const p = palette(theme);
+
+  /**
+   * 도구 단축키는 리본에 둔다. 캔버스에 두면 3D 만 보는 중에는 캔버스가
+   * 그려져 있지 않아 단축키가 먹지 않는다.
+   */
+  useEffect(() => {
+    const keyToTool: Record<string, BimTool> = {
+      l: 'WALL',
+      r: 'RECT',
+      d: 'DOOR',
+      w: 'WINDOW',
+      s: 'SPACE',
+      e: 'ERASE',
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      const t = ev.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.code === 'Space') {
+        ev.preventDefault();
+        setTool('SELECT');
+        return;
+      }
+      const next = keyToTool[ev.key.toLowerCase()];
+      if (next) setTool(next);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setTool]);
 
   return (
     <div className="ribbon">

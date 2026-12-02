@@ -234,12 +234,16 @@ export function Viewer3D(): JSX.Element {
     toggleGroup,
     showJunctions,
     setShowJunctions,
+    tool,
+    settings,
   } = useApp();
+  const drawing = settings.designMode === 'SKETCH' && tool !== 'SELECT';
   const p = palette(theme);
   const [request, setRequest] = useState<{ key: ViewKey; n: number } | null>({
     key: 'ISO',
     n: 0,
   });
+  const [orbitWithLeft, setOrbitWithLeft] = useState(false);
   const seqRef = useRef(0);
   const setView = (key: ViewKey): void => {
     seqRef.current += 1;
@@ -277,8 +281,13 @@ export function Viewer3D(): JSX.Element {
     }));
   }, [visible, colorMode, highlight, p]);
 
+  /** 끌어서 시점을 움직인 뒤 손을 떼면 선택으로 보지 않는다 */
+  const downRef = useRef<{ x: number; y: number } | null>(null);
+  const draggedRef = useRef(false);
+
   /** 클릭 → 기본은 벽(요소) 선택, 부재 단위 선택을 켜면 그 부재 */
   const pick = (id: string): void => {
+    if (draggedRef.current) return;
     const m = design.framing.members.find((x) => x.id === id);
     if (!m) return;
     if (drillToMember || !m.wallId) {
@@ -357,7 +366,24 @@ export function Viewer3D(): JSX.Element {
     <div className="viewer">
       <Canvas
         camera={{ position: [14, -16, 11], up: [0, 0, 1], fov: 42, far: 800 }}
-        onPointerMissed={() => select(null)}
+        onPointerMissed={() => {
+          if (!draggedRef.current) select(null);
+        }}
+        onPointerDown={(e) => {
+          downRef.current = { x: e.clientX, y: e.clientY };
+          draggedRef.current = false;
+        }}
+        onPointerMove={(e) => {
+          const d = downRef.current;
+          if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) draggedRef.current = true;
+        }}
+        onPointerUp={() => {
+          downRef.current = null;
+          // 클릭 처리가 끝난 뒤에 되돌린다
+          window.setTimeout(() => {
+            draggedRef.current = false;
+          }, 0);
+        }}
         dpr={[1, 2]}
         shadows
       >
@@ -419,7 +445,24 @@ export function Viewer3D(): JSX.Element {
         <JunctionMarkers junctions={junctions} storeyBase={storeyBase} />
 
         <ViewController request={request} box={box} />
-        <OrbitControls makeDefault enableDamping dampingFactor={0.12} />
+        {/*
+          마우스 역할을 나눈다 (스케치업과 같게).
+            왼쪽  = 고르기만. 시점을 돌리지 않는다.
+            가운데 = 궤도 회전
+            오른쪽 = 화면 이동
+          왼쪽이 회전까지 맡으면 살짝 끌 때마다 선택이 틀어진다.
+          가운데 버튼이 없는 환경을 위해 '궤도' 단추로 왼쪽에 회전을 넘길 수 있다.
+        */}
+        <OrbitControls
+          makeDefault
+          enableDamping
+          dampingFactor={0.12}
+          mouseButtons={{
+            LEFT: orbitWithLeft ? THREE.MOUSE.ROTATE : undefined,
+            MIDDLE: THREE.MOUSE.ROTATE,
+            RIGHT: THREE.MOUSE.PAN,
+          }}
+        />
       </Canvas>
 
       <div className="view-tools">
@@ -453,6 +496,26 @@ export function Viewer3D(): JSX.Element {
         >
           접합부
         </button>
+        <button
+          type="button"
+          className={orbitWithLeft ? 'on' : ''}
+          onClick={() => setOrbitWithLeft(!orbitWithLeft)}
+          title="가운데 버튼이 없는 마우스·트랙패드용. 켜면 왼쪽 끌기로 시점을 돌립니다."
+        >
+          궤도
+        </button>
+      </div>
+
+      {drawing && (
+        <div className="view-note">
+          여기는 <strong>보기 전용</strong>입니다 — 벽·문·창은 오른쪽 <strong>평면</strong>에
+          그립니다
+        </div>
+      )}
+
+      <div className="nav-hint">
+        가운데 끌기 회전 · 오른쪽 끌기 이동 · 휠 확대
+        {orbitWithLeft ? ' · 왼쪽 끌기 회전(궤도 켬)' : ''}
       </div>
 
       <Legend />
