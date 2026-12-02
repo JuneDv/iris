@@ -7,6 +7,7 @@ import type { JunctionPreferences, WallSpec } from '../src/core/model/types';
 import { wall, SHEATHING } from './helpers';
 import { runDesign } from '../src/core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS } from '../src/data/settings';
+import { SECTIONS } from '../src/core/lumber';
 
 const ctx = (): FramingContext => ({
   storey: 0,
@@ -199,5 +200,64 @@ describe('표준상세에서 가져온 접합부 공법', () => {
     // faceNormal(두께 b 방향)이 벽 방향과 직교해야 넓은 면이 벽을 따라 눕는다
     const along = Math.abs((n.faceNormal.x * dir.x + n.faceNormal.y * dir.y) / L);
     expect(along).toBeLessThan(0.01);
+  });
+});
+
+describe('못받이(백커)가 제 자리에 제 크기로 들어가는가', () => {
+  const build = (p: Partial<typeof DEFAULT_SETTINGS>) =>
+    runDesign(buildSpec({ ...structuredClone(DEFAULT_SETTINGS), ...p }));
+
+  /** 부재가 벽 중심선에서 실내쪽으로 치우쳤는가 */
+  const towardsInside = (d: ReturnType<typeof build>, kinds: string[]): boolean[] => {
+    const walls = d.spec.storeys[0]!.walls;
+    const pts = walls.flatMap((w) => [w.start, w.end]);
+    const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+    const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+    return d.framing.members
+      .filter((m) => m.junctionId && kinds.includes(m.kind))
+      .map((m) => {
+        const w = walls.find((x) => x.id === m.wallId)!;
+        const dx = w.end.x - w.start.x;
+        const dy = w.end.y - w.start.y;
+        const L = Math.hypot(dx, dy);
+        const n = { x: -dy / L, y: dx / L };
+        const off = (m.origin.x - w.start.x) * n.x + (m.origin.y - w.start.y) * n.y;
+        const mid = { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 };
+        const inward = (cx - mid.x) * n.x + (cy - mid.y) * n.y;
+        return off * inward > 0;
+      });
+  };
+
+  it('캘리포니아 코너 못받이는 실내쪽 면에 붙는다', () => {
+    const r = towardsInside(build({ corner: 'CALIFORNIA', tee: 'DOUBLE_STUD' }), ['CORNER_POST']);
+    expect(r.length).toBeGreaterThan(0);
+    expect(r.every(Boolean)).toBe(true);
+  });
+
+  it('T 교차 백커도 가지벽이 뻗는 쪽(실내)에 붙는다', () => {
+    const d = build({ corner: 'TWO_STUD_CLIP', tee: 'NAILER' });
+    const r = towardsInside(d, ['CORNER_POST']);
+    expect(r.length).toBeGreaterThan(0);
+    expect(r.every(Boolean)).toBe(true);
+  });
+
+  it('래더 블록도 실내쪽 면에 붙는다', () => {
+    const r = towardsInside(build({ corner: 'TWO_STUD_BLOCKING', tee: 'LADDER_BLOCKING' }), [
+      'LADDER_BLOCK',
+    ]);
+    expect(r.length).toBeGreaterThan(0);
+    expect(r.every(Boolean)).toBe(true);
+  });
+
+  it('백커는 가지벽보다 넓어 양쪽에 걸침이 남는다', () => {
+    for (const interiorStudSection of ['2x4', '2x6'] as const) {
+      const d = build({ tee: 'NAILER', interiorStudSection });
+      const backer = d.framing.members.find((m) => (m.note ?? '').includes('백커'));
+      expect(backer, `${interiorStudSection} 에서 백커가 나와야 한다`).toBeTruthy();
+      const stem = SECTIONS[interiorStudSection]!.d;
+      const face = SECTIONS[backer!.section]!.d;
+      // 양쪽에 19mm 이상씩 걸쳐야 마감재가 물린다
+      expect(face - stem).toBeGreaterThanOrEqual(38);
+    }
   });
 });

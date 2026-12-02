@@ -47,6 +47,25 @@ import {
 } from './common';
 const NAILER_SECTION: SectionId = '2x4';
 
+/** 백커가 가지벽 옆으로 물려야 하는 최소 걸침 (한쪽) mm */
+const BACKER_BEARING = 19;
+
+/**
+ * 백커(네일러) 단면 고르기.
+ *
+ * 백커는 가지벽보다 넓어야 한다. 가지벽 두께와 똑같으면 양쪽 마감재가
+ * 걸칠 자리가 0 이 되어 못받이 구실을 못 한다. 양쪽에 최소 걸침을 두고
+ * 그만큼 넓은 것 중 가장 작은 단면을 고른다.
+ */
+function pickBackerSection(stemThickness: number): SectionId {
+  const need = stemThickness + 2 * BACKER_BEARING;
+  const order: SectionId[] = ['2x4', '2x6', '2x8', '2x10', '2x12'];
+  for (const id of order) {
+    if (SECTIONS[id]!.d >= need) return id;
+  }
+  return order[order.length - 1]!;
+}
+
 /** 일직선으로 볼 각도 허용오차 (deg) */
 const angleTolDeg = 3;
 export interface WallEndAdjust {
@@ -263,9 +282,11 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
           // 횡방향 오프셋: 캘리포니아 코너는 P 벽 외부면에 붙인다
           let offset = 0;
           if (detail === 'CALIFORNIA') {
+            // S 벽이 뻗어나가는 쪽이 모서리의 실내쪽이다.
+            // 못받이는 그 면에 붙어야 S 벽 내부 마감이 걸린다.
             const outwardS = normalize(endS.outward);
             const sign = Math.sign(dot(outwardS, perp(dirP))) || 1;
-            offset = -sign * (thP / 2 - nd / 2);
+            offset = sign * (thP / 2 - nd / 2);
           }
           const plateB = plateThickness(P.studSection);
           members.push(
@@ -350,16 +371,17 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
             midS.station + thS / 2 + b + 1,
           ]);
         } else if (detail === 'NAILER') {
-          // D712 / D731 — 관통벽 안쪽 면에 넓은 면을 맞춘 받침재 1본
+          // D712 / D731 — 관통벽 안쪽 면에 넓은 면을 맞춘 백커 1본.
+          // 가지벽이 뻗어나가는 쪽에 붙어야 가지벽 양면 마감이 걸린다.
           const outwardS = normalize(endS.outward);
-          const stemDir = { x: -outwardS.x, y: -outwardS.y };
-          const sign = Math.sign(dot(stemDir, perp(dirT))) || 1;
-          const nb = SECTIONS[NAILER_SECTION]!.b;
-          const nd = SECTIONS[NAILER_SECTION]!.d;
+          const sign = Math.sign(dot(outwardS, perp(dirT))) || 1;
+          const backerSection = pickBackerSection(thS);
+          const nb = SECTIONS[backerSection]!.b;
+          const nd = SECTIONS[backerSection]!.d;
           members.push(
             verticalMember(ctx, {
               kind: 'CORNER_POST',
-              section: NAILER_SECTION,
+              section: backerSection,
               // 넓은 면(d)이 관통벽을 따라 눕도록 faceDir 을 벽 법선으로 돌린다
               at: wallPoint(T.start, dirT, midS.station, sign * (thT / 2 - nb / 2)),
               zBottom,
@@ -368,16 +390,19 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
               wallId: T.id,
               junctionId: j.id,
               ...(T.unitId ? { unitId: T.unitId } : {}),
-              note: '네일러 — 가지벽 마감 못받이 (D712 / D731)',
+              note:
+                `백커(네일러) ${SECTIONS[backerSection]!.nominal} 눕혀댐 — ` +
+                `가지벽(두께 ${Math.round(thS)}) 양면 마감 못받이, ` +
+                `한쪽 걸침 ${Math.round((nd - thS) / 2)}mm (D712 / D731)`,
             }),
           );
           reserve(T.id, [midS.station - nd / 2 - 1, midS.station + nd / 2 + 1]);
         } else {
-          // 래더 블로킹 — 스터드 배치 확정 후 채운다
+          // 래더 블로킹 — 스터드 배치 확정 후 채운다.
+          // outward 는 접합부에서 가지벽이 뻗어나가는 방향이므로,
+          // 블록은 그 쪽 면에 붙어야 가지벽 마감이 걸린다.
           const outwardS = normalize(endS.outward);
-          // 가지벽은 접합부에서 멀어지는 방향(outward)의 반대쪽으로 뻗는다
-          const stemDir = { x: -outwardS.x, y: -outwardS.y };
-          const sign = Math.sign(dot(stemDir, perp(dirT))) || 1;
+          const sign = Math.sign(dot(outwardS, perp(dirT))) || 1;
           ladderRequests.push({
             junctionId: j.id,
             throughWallId: T.id,
