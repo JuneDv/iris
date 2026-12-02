@@ -21,6 +21,18 @@ node docs/read-dwg.mjs
 을 뽑아 `details.json` 으로 떨군다. 치수선과 지시선에 붙은 글자가 그대로
 나오므로, 단면 치수·못 규격·못 간격·인정번호 같은 수치를 전부 읽을 수 있다.
 
+## 도면 그대로 보기
+
+글자만이 아니라 **도면 자체**도 그려낼 수 있다. `docs/render-dwg.mjs` 가
+LINE / ARC / CIRCLE / LWPOLYLINE / SPLINE / SOLID / HATCH / TEXT 를 읽어
+SVG 로 옮긴다. 스플라인은 de Boor 로 표본화한다.
+
+```bash
+node docs/render-dwg.mjs <dwg폴더> <출력폴더>
+```
+
+162장 전부가 치수선·지시선·한글 주기까지 그대로 나온다.
+
 ## 안 되는 방법 (기록용)
 
 - **섬네일 미리보기 추출** — DWG 안에 BMP 미리보기가 들어 있어 꺼낼 수는
