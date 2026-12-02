@@ -122,9 +122,11 @@ function JunctionMarkers({
   junctions: Junction[];
   storeyBase: Map<number, number>;
 }): JSX.Element {
-  const { selection, select, theme, showJunctionLabels } = useApp();
+  const { selection, select, theme, showJunctionLabels, showJunctions } = useApp();
   const selectedJunctionId = selection?.kind === 'JUNCTION' ? selection.id : null;
   const p = palette(theme);
+  if (!showJunctions) return <group />;
+
   return (
     <group>
       {junctions.map((j) => {
@@ -230,6 +232,8 @@ export function Viewer3D(): JSX.Element {
     select,
     drillToMember,
     toggleGroup,
+    showJunctions,
+    setShowJunctions,
   } = useApp();
   const p = palette(theme);
   const [request, setRequest] = useState<{ key: ViewKey; n: number } | null>({
@@ -441,6 +445,14 @@ export function Viewer3D(): JSX.Element {
         >
           {roofOn ? '지붕 숨기기' : '지붕 보이기'}
         </button>
+        <button
+          type="button"
+          className={showJunctions ? 'on' : ''}
+          onClick={() => setShowJunctions(!showJunctions)}
+          title="코너·T교차 위치를 점으로 표시합니다"
+        >
+          접합부
+        </button>
       </div>
 
       <Legend />
@@ -545,10 +557,7 @@ function Legend(): JSX.Element {
         <span className="swatch" style={{ background: p.neutral }} />
         창호
       </span>
-      <span className="legend-item">
-        <span className="swatch swatch-dot" style={{ background: p.status.warning }} />
-        접합부
-      </span>
+
     </div>
   );
 }

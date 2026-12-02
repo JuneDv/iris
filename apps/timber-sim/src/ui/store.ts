@@ -10,11 +10,12 @@ import { DETAIL_GROUPS } from './theme';
 export type ColorMode = 'PART' | 'HIGHLIGHT' | 'MONO';
 
 /** 리본 도구 */
-export type BimTool = 'SELECT' | 'WALL' | 'DOOR' | 'WINDOW' | 'SPACE' | 'ERASE';
+export type BimTool = 'SELECT' | 'WALL' | 'RECT' | 'DOOR' | 'WINDOW' | 'SPACE' | 'ERASE';
 
 export const TOOL_LABEL: Record<BimTool, string> = {
   SELECT: '선택',
   WALL: '벽',
+  RECT: '사각형',
   DOOR: '문',
   WINDOW: '창',
   SPACE: '공간',
@@ -28,6 +29,7 @@ export const TOOL_LABEL: Record<BimTool, string> = {
  */
 export type Selection =
   | { kind: 'WALL'; id: string }
+  | { kind: 'WALLS'; ids: string[] }
   | { kind: 'OPENING'; wallId: string; id: string }
   | { kind: 'SPACE'; id: string }
   | { kind: 'JUNCTION'; id: string }
@@ -47,6 +49,8 @@ export interface AppState {
   /** 켜면 3D·평면에서 스터드 같은 하위 부재를 직접 집는다 */
   drillToMember: boolean;
   showJunctionLabels: boolean;
+  /** 3D 에 접합부 점을 띄울지 — 기본은 끈다 (평소에는 방해가 된다) */
+  showJunctions: boolean;
   snapToGrid: boolean;
   tool: BimTool;
   sketchGrid: number;
@@ -67,6 +71,7 @@ export interface AppState {
   toggleGroup: (g: DetailGroup) => void;
   toggleStorey: (i: number) => void;
   setShowJunctionLabels: (v: boolean) => void;
+  setShowJunctions: (v: boolean) => void;
   setSnapToGrid: (v: boolean) => void;
   selectModule: (id: string | null) => void;
   setModules: (mods: ModuleBox[]) => void;
@@ -104,6 +109,7 @@ export const useApp = create<AppState>((set, get) => ({
   selection: null,
   drillToMember: false,
   showJunctionLabels: false,
+  showJunctions: false,
   snapToGrid: true,
   tool: 'SELECT',
   sketchGrid: 100,
@@ -142,6 +148,7 @@ export const useApp = create<AppState>((set, get) => ({
         : [...s.visibleStoreys, i],
     })),
   setShowJunctionLabels: (showJunctionLabels) => set({ showJunctionLabels }),
+  setShowJunctions: (showJunctions) => set({ showJunctions }),
   setSnapToGrid: (snapToGrid) => set({ snapToGrid }),
   selectModule: (selectedModuleId) => set({ selectedModuleId }),
   setModules: (modules) => {

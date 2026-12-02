@@ -424,3 +424,21 @@ em.kbd {
 }
 .tree-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-tag { color: var(--text-secondary); font-size: 10.5px; font-weight: 400; }
+
+/* 측정 상자 — 스케치업의 VCB */
+.vcb {
+  position: absolute;
+  right: 10px;
+  bottom: 44px;
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 4px 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.vcb-label { font-size: 10.5px; color: var(--text-secondary); }
+.vcb-value { font-size: 15px; font-weight: 700; min-width: 54px; text-align: right; }
+.vcb-unit { font-size: 10.5px; color: var(--text-secondary); }

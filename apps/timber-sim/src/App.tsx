@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
@@ -59,19 +59,6 @@ export default function App(): JSX.Element {
 
   const canvas = isSketch ? <SketchCanvas /> : <ModuleCanvas />;
 
-  const setTool = useApp((st) => st.setTool);
-  useEffect(() => {
-    if (!isSketch) return;
-    const order = ['SELECT', 'WALL', 'DOOR', 'WINDOW', 'SPACE', 'ERASE'] as const;
-    const onKey = (e: KeyboardEvent): void => {
-      const t = e.target as HTMLElement | null;
-      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      const i = Number(e.key) - 1;
-      if (Number.isInteger(i) && i >= 0 && i < order.length) setTool(order[i]!);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isSketch, setTool]);
 
   return (
     <div className="app" data-theme={theme}>

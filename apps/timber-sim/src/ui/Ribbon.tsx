@@ -10,7 +10,8 @@ import { palette } from './theme';
 
 const TOOL_ICON: Record<BimTool, string> = {
   SELECT: '↖',
-  WALL: '▭',
+  WALL: '╱',
+  RECT: '▭',
   DOOR: '◧',
   WINDOW: '▤',
   SPACE: '⬚',
@@ -18,8 +19,9 @@ const TOOL_ICON: Record<BimTool, string> = {
 };
 
 const TOOL_HINT: Record<BimTool, string> = {
-  SELECT: '요소를 고릅니다. 벽을 끌면 직각을 유지한 채 밀리고, 개구부는 벽을 따라 미끄러집니다.',
-  WALL: '평면에 클릭해 벽을 잇습니다. 숫자 입력 후 Enter 로 길이 지정, Esc 로 끊기.',
+  SELECT: '요소를 고릅니다. 빈 곳을 끌면 범위 선택 — 왼→오른쪽은 완전히 들어온 것만, 오른→왼쪽은 걸친 것까지.',
+  WALL: '클릭해서 벽을 잇습니다. 숫자 입력 후 Enter 로 길이 지정, Esc 로 끊기.',
+  RECT: '끌어서 사각형 방을 한 번에 만듭니다.',
   DOOR: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 문이 달리고 3D 에 개구부와 문짝이 생깁니다.',
   WINDOW: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 창이 달립니다.',
   SPACE: '벽으로 둘러싸인 곳을 클릭하면 공간이 잡힙니다. 이름을 붙일 수 있습니다.',
@@ -27,7 +29,16 @@ const TOOL_HINT: Record<BimTool, string> = {
 };
 
 const GRIDS = [50, 100, 200, 300, 406, 500, 610];
-const TOOLS: BimTool[] = ['SELECT', 'WALL', 'DOOR', 'WINDOW', 'SPACE', 'ERASE'];
+const TOOLS: BimTool[] = ['SELECT', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'SPACE', 'ERASE'];
+const TOOL_KEY: Record<BimTool, string> = {
+  SELECT: 'Space',
+  WALL: 'L',
+  RECT: 'R',
+  DOOR: 'D',
+  WINDOW: 'W',
+  SPACE: 'S',
+  ERASE: 'E',
+};
 
 export function Ribbon(): JSX.Element {
   const {
@@ -52,7 +63,7 @@ export function Ribbon(): JSX.Element {
   return (
     <div className="ribbon">
       <div className="ribbon-tools">
-        {TOOLS.map((t, i) => (
+        {TOOLS.map((t) => (
           <button
             key={t}
             type="button"
@@ -62,13 +73,13 @@ export function Ribbon(): JSX.Element {
           >
             <span className="tool-icon">{TOOL_ICON[t]}</span>
             <span className="tool-name">{TOOL_LABEL[t]}</span>
-            <em className="kbd">{i + 1}</em>
+            <em className="kbd">{TOOL_KEY[t]}</em>
           </button>
         ))}
       </div>
 
       <div className="ribbon-options">
-        {tool === 'WALL' && (
+        {(tool === 'WALL' || tool === 'RECT') && (
           <>
             <label className="opt">
               <span>외벽 단면</span>
@@ -186,6 +197,10 @@ export function Ribbon(): JSX.Element {
             {TOOL_HINT[tool]}
           </span>
         )}
+
+        <span className="opt-hint" style={{ color: p.textSecondary }}>
+          휠 확대 · 가운데 버튼(또는 Shift+끌기) 화면 이동 · F 화면 맞춤
+        </span>
 
         <span className="ribbon-spacer" />
 
@@ -463,6 +478,59 @@ export function PropertiesPanel(): JSX.Element {
               </button>
             ))}
           </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (selection.kind === 'WALLS') {
+    const ids = selection.ids;
+    const bulk = (q: { role?: WallRole; studSection?: SectionId }): void => {
+      let next = sketch;
+      for (const id of ids) next = updateEdge(next, id, q);
+      setSketch(next);
+    };
+    return (
+      <div className="panel-body">
+        <section>
+          <h3>벽 {ids.length}매 선택</h3>
+          <p className="note">{ids.join(', ')}</p>
+          <Field label="역할 일괄 변경">
+            <Select
+              value={'' as WallRole | ''}
+              options={[
+                { value: '' as const, label: '선택…' },
+                { value: 'EXTERIOR_BEARING' as WallRole, label: '외벽 내력벽' },
+                { value: 'INTERIOR_BEARING' as WallRole, label: '내부 내력벽' },
+                { value: 'PARTITION' as WallRole, label: '칸막이벽' },
+              ]}
+              onChange={(v) => v && bulk({ role: v as WallRole })}
+            />
+          </Field>
+          <Field label="단면 일괄 변경">
+            <Select
+              value={'' as SectionId | ''}
+              options={[
+                { value: '' as const, label: '선택…' },
+                ...WALL_SECTIONS.map((id) => ({
+                  value: id,
+                  label: `${SECTIONS[id]!.nominal} (${SECTIONS[id]!.b}×${SECTIONS[id]!.d})`,
+                })),
+              ]}
+              onChange={(v) => v && bulk({ studSection: v as SectionId })}
+            />
+          </Field>
+          <button
+            type="button"
+            onClick={() => {
+              let next = sketch;
+              for (const id of ids) next = removeEdge(next, id);
+              setSketch(next);
+              select(null);
+            }}
+          >
+            {ids.length}매 모두 삭제
+          </button>
         </section>
       </div>
     );

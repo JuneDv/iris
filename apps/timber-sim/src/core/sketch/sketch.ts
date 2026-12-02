@@ -165,7 +165,7 @@ export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
 // 스냅
 // ─────────────────────────────────────────────────────────────
 
-export type SnapKind = 'NODE' | 'EDGE' | 'ORTHO' | 'GRID' | 'FREE';
+export type SnapKind = 'NODE' | 'MID' | 'EDGE' | 'ORTHO' | 'GRID' | 'FREE';
 
 export interface SnapResult {
   point: Pt;
@@ -192,6 +192,14 @@ export interface SnapOptions {
 export function snap(s: Sketch, raw: Pt, o: SnapOptions): SnapResult {
   const n = findNode(s, raw, o.nodeTol);
   if (n) return { point: { x: n.x, y: n.y }, kind: 'NODE', nodeId: n.id };
+
+  // 중간점 — 스케치업의 추론점
+  for (const seg of segments(s)) {
+    const m = { x: (seg.a.x + seg.b.x) / 2, y: (seg.a.y + seg.b.y) / 2 };
+    if (dist(raw, m) <= o.nodeTol) {
+      return { point: m, kind: 'MID', edgeId: seg.id };
+    }
+  }
 
   for (const seg of segments(s)) {
     const pr = projectOnSegment(raw, seg.a, seg.b, 1);

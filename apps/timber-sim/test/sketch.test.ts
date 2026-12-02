@@ -102,10 +102,24 @@ describe('스냅', () => {
 
   it('기존 선 위에 붙는다 (T 교차용)', () => {
     const s = rectSketch();
-    const r = snap(s, { x: 4000, y: 40 }, snapOpts);
+    // 중간점(4000,0)에서 멀리 떨어진 지점을 쓴다
+    const r = snap(s, { x: 2000, y: 40 }, snapOpts);
     expect(r.kind).toBe('EDGE');
     expect(r.point.y).toBeCloseTo(0, 3);
-    expect(r.point.x).toBeCloseTo(4000, 3);
+    expect(r.point.x).toBeCloseTo(2000, 3);
+  });
+
+  it('중간점에 붙는다 (스케치업 추론점)', () => {
+    const s = rectSketch(8000, 6000);
+    const r = snap(s, { x: 4040, y: 60 }, snapOpts);
+    expect(r.kind).toBe('MID');
+    expect(r.point).toEqual({ x: 4000, y: 0 });
+  });
+
+  it('중간점이 끝점보다 뒤다', () => {
+    const s = rectSketch(8000, 6000);
+    const r = snap(s, { x: 60, y: 40 }, snapOpts);
+    expect(r.kind).toBe('NODE');
   });
 
   it('직각 고정은 기준점과 축을 맞춘다', () => {
