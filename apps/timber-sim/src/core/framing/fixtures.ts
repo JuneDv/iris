@@ -50,6 +50,8 @@ const LEAF = 40;
 const GLASS = 10;
 /** 문짝과 틀 사이 틈 */
 const GAP = 4;
+/** 3D 에서 문짝을 열어 두는 각도 — 열림 방향이 한눈에 보이게 */
+const OPEN_DEG = 75;
 
 const UP: Vec3 = { x: 0, y: 0, z: 1 };
 
@@ -151,18 +153,44 @@ export function openingFixtures(
   const clearW = o.width - 2 * FRAME - 2 * GAP;
   const clearH = isDoor ? o.height - FRAME - GAP : o.height - 2 * FRAME - 2 * GAP;
   if (clearW > 50 && clearH > 50) {
-    const p = at(s0 + FRAME + GAP);
-    const zc = isDoor ? z0 + clearH / 2 : z0 + FRAME + GAP + clearH / 2;
-    mk(
-      isDoor ? 'DOOR_LEAF' : 'WINDOW_GLASS',
-      isDoor ? 'leaf' : 'glass',
-      { x: p.x, y: p.y, z: zc },
-      lift(dir),
-      lift(n),
-      clearW,
-      isDoor ? LEAF : GLASS,
-      clearH,
-    );
+    if (isDoor) {
+      // 경첩을 축으로 열어 둔다. 평면의 열림 궤적과 같은 방향이어야 한다.
+      const hinge = o.hinge ?? 'START';
+      const swing = o.swing ?? 'POS';
+      const sgnU = hinge === 'START' ? 1 : -1;
+      const sgnN = swing === 'POS' ? 1 : -1;
+      const th0 = (OPEN_DEG * Math.PI) / 180;
+      // 문짝이 뻗는 방향: 벽 방향에서 법선 쪽으로 OPEN_DEG 만큼 돌린다
+      const d = {
+        x: dir.x * Math.cos(th0) * sgnU + n.x * Math.sin(th0) * sgnN,
+        y: dir.y * Math.cos(th0) * sgnU + n.y * Math.sin(th0) * sgnN,
+      };
+      const dn = { x: -d.y, y: d.x };
+      const hingeStation = hinge === 'START' ? s0 + FRAME + GAP : s1 - FRAME - GAP;
+      const hp = at(hingeStation);
+      mk(
+        'DOOR_LEAF',
+        'leaf',
+        { x: hp.x, y: hp.y, z: z0 + clearH / 2 },
+        lift(d),
+        lift(dn),
+        clearW,
+        LEAF,
+        clearH,
+      );
+    } else {
+      const p = at(s0 + FRAME + GAP);
+      mk(
+        'WINDOW_GLASS',
+        'glass',
+        { x: p.x, y: p.y, z: z0 + FRAME + GAP + clearH / 2 },
+        lift(dir),
+        lift(n),
+        clearW,
+        GLASS,
+        clearH,
+      );
+    }
   }
 
   return out;

@@ -488,7 +488,7 @@ em.kbd {
 .nav-hint {
   position: absolute;
   right: 10px;
-  top: 10px;
+  bottom: 10px;
   padding: 3px 8px;
   background: var(--surface-1);
   border: 1px solid var(--border);

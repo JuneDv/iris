@@ -2,7 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { detectRooms, autoName } from '../core/sketch/rooms';
 import { exteriorEdgeIds, removeEdge, updateEdge } from '../core/sketch/sketch';
 import { SECTIONS, type SectionId } from '../core/lumber';
-import { MEMBER_LABEL, type Opening, type WallRole } from '../core/model/types';
+import {
+  MEMBER_LABEL,
+  type Hinge,
+  type Opening,
+  type Swing,
+  type WallRole,
+} from '../core/model/types';
 import { FIXTURE_LABEL } from '../core/framing/fixtures';
 import { Check, Field, Num, Select } from './Controls';
 import { useApp, TOOL_LABEL, type BimTool } from './store';
@@ -76,7 +82,38 @@ export function Ribbon(): JSX.Element {
     const onKey = (ev: KeyboardEvent): void => {
       const t = ev.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      // 되돌리기도 3D 에서 먹어야 한다 (리본은 항상 떠 있다)
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+        ev.preventDefault();
+        if (ev.shiftKey) useApp.getState().redoSketch();
+        else useApp.getState().undoSketch();
+        return;
+      }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      // 3D 에서도 지워지도록 리본에서 받는다. 벽 그리는 중의 Backspace 는 길이 지우기라 건드리지 않는다.
+      if (ev.key === 'Delete' || (ev.key === 'Backspace' && useApp.getState().tool !== 'WALL')) {
+        const sel = useApp.getState().selection;
+        const sk = useApp.getState().settings.sketch;
+        if (!sel) return;
+        ev.preventDefault();
+        if (sel.kind === 'WALL') useApp.getState().setSketch(removeEdge(sk, sel.id));
+        else if (sel.kind === 'WALLS') {
+          let next = sk;
+          for (const id of sel.ids) next = removeEdge(next, id);
+          useApp.getState().setSketch(next);
+        } else if (sel.kind === 'OPENING') {
+          const edge = sk.edges.find((x) => x.id === sel.wallId);
+          if (edge) {
+            useApp.getState().setSketch(
+              updateEdge(sk, edge.id, {
+                openings: edge.openings.filter((o) => o.id !== sel.id),
+              }),
+            );
+          }
+        } else return;
+        useApp.getState().select(null);
+        return;
+      }
       if (ev.code === 'Space') {
         ev.preventDefault();
         setTool('SELECT');
@@ -715,6 +752,44 @@ export function PropertiesPanel(): JSX.Element {
             <Field label="창대 높이">
               <Num value={o.sillHeight} step={50} onChange={(v) => setO({ sillHeight: v })} suffix="mm" />
             </Field>
+          )}
+          {o.kind === 'DOOR' && (
+            <>
+              <Field label="경첩" hint="놓을 때 커서 쪽으로 정해집니다">
+                <Select
+                  value={o.hinge ?? 'START'}
+                  options={[
+                    { value: 'START' as Hinge, label: '시작점 쪽' },
+                    { value: 'END' as Hinge, label: '끝점 쪽' },
+                  ]}
+                  onChange={(v) => setO({ hinge: v })}
+                />
+              </Field>
+              <Field label="열리는 쪽">
+                <Select
+                  value={o.swing ?? 'POS'}
+                  options={[
+                    { value: 'POS' as Swing, label: '한쪽 (법선 +)' },
+                    { value: 'NEG' as Swing, label: '반대쪽 (법선 −)' },
+                  ]}
+                  onChange={(v) => setO({ swing: v })}
+                />
+              </Field>
+              <div className="canvas-tools">
+                <button
+                  type="button"
+                  onClick={() => setO({ hinge: (o.hinge ?? 'START') === 'START' ? 'END' : 'START' })}
+                >
+                  경첩 뒤집기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setO({ swing: (o.swing ?? 'POS') === 'POS' ? 'NEG' : 'POS' })}
+                >
+                  열림 뒤집기
+                </button>
+              </div>
+            </>
           )}
           <Field label="벽 시작점에서" hint={`벽 길이 ${Math.round(L)}mm`}>
             <Num

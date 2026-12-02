@@ -78,6 +78,10 @@ export interface AppState {
   select: (sel: Selection) => void;
   setDrill: (v: boolean) => void;
   setSketch: (sk: Sketch) => void;
+  /** 드래그 한 번을 되돌리기 한 칸으로 만든다 — 드래그 시작에서 부른다 */
+  beginSketchEdit: () => void;
+  /** 이력에 쌓지 않고 바꾼다 — 드래그 중 미리보기용 */
+  setSketchLive: (sk: Sketch) => void;
   undoSketch: () => void;
   redoSketch: () => void;
   setTool: (t: BimTool) => void;
@@ -162,6 +166,18 @@ export const useApp = create<AppState>((set, get) => ({
   },
   setDrill: (drillToMember) => set({ drillToMember, selection: null }),
   setOpeningDefaults: (p) => set(p),
+  beginSketchEdit: () => {
+    undoStack.push(get().settings.sketch);
+    if (undoStack.length > 80) undoStack.shift();
+    redoStack.length = 0;
+    set({ canUndo: true, canRedo: false });
+  },
+  setSketchLive: (sketch) => {
+    const prev = get().settings.sketch;
+    if (prev === sketch) return;
+    const settings = { ...get().settings, sketch };
+    set({ settings, design: compute(settings) });
+  },
   setSketch: (sketch) => {
     // 되돌리기용 이력. 같은 상태가 연속으로 들어오면 쌓지 않는다.
     const prev = get().settings.sketch;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { pushWall, type Sketch } from '../core/sketch/sketch';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -52,18 +53,33 @@ interface BucketProps {
   color: string;
   opacity: number;
   onPick: (id: string) => void;
+  onDown?: (id: string, point: THREE.Vector3) => void;
+  onHover?: (id: string | null) => void;
+  /** 겹쳐 그릴 때 살짝 키운다 — 같은 자리에서 깊이 다툼이 나지 않게 */
+  grow?: number;
 }
 
-function Bucket({ members, color, opacity, onPick }: BucketProps): JSX.Element | null {
+const gPos = new THREE.Vector3();
+const gQuat = new THREE.Quaternion();
+const gScl = new THREE.Vector3();
+
+function grownMatrix(m: Member, grow: number): THREE.Matrix4 {
+  const mm = memberMatrix(m);
+  if (grow === 1) return mm;
+  mm.decompose(gPos, gQuat, gScl);
+  return mm.compose(gPos, gQuat, gScl.multiplyScalar(grow));
+}
+
+function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 1 }: BucketProps): JSX.Element | null {
   const ref = useRef<THREE.InstancedMesh>(null);
 
   useEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    members.forEach((m, i) => mesh.setMatrixAt(i, memberMatrix(m)));
+    members.forEach((m, i) => mesh.setMatrixAt(i, grownMatrix(m, grow)));
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [members]);
+  }, [members, grow]);
 
   if (members.length === 0) return null;
 
@@ -78,6 +94,18 @@ function Bucket({ members, color, opacity, onPick }: BucketProps): JSX.Element |
       ref={ref}
       args={[undefined, undefined, members.length]}
       onClick={handle}
+      onPointerDown={(e) => {
+        const i = e.instanceId;
+        if (i != null && members[i] && onDown) {
+          e.stopPropagation();
+          onDown(members[i]!.id, e.point);
+        }
+      }}
+      onPointerMove={(e) => {
+        const i = e.instanceId;
+        if (i != null && members[i] && onHover) onHover(members[i]!.id);
+      }}
+      onPointerOut={() => onHover?.(null)}
       castShadow
       receiveShadow
     >
@@ -236,8 +264,13 @@ export function Viewer3D(): JSX.Element {
     setShowJunctions,
     tool,
     settings,
+    setSketchLive,
+    beginSketchEdit,
   } = useApp();
+  const sketch = settings.sketch;
+  const editable = settings.designMode === 'SKETCH';
   const drawing = settings.designMode === 'SKETCH' && tool !== 'SELECT';
+  const grid = useApp((st) => st.sketchGrid);
   const p = palette(theme);
   const [request, setRequest] = useState<{ key: ViewKey; n: number } | null>({
     key: 'ISO',
@@ -284,8 +317,50 @@ export function Viewer3D(): JSX.Element {
   /** 끌어서 시점을 움직인 뒤 손을 떼면 선택으로 보지 않는다 */
   const downRef = useRef<{ x: number; y: number } | null>(null);
   const draggedRef = useRef(false);
+  const [hoverWall, setHoverWall] = useState<string | null>(null);
+  /** 3D 에서 벽을 법선 방향으로 미는 중 */
+  const [wallDrag, setWallDrag] = useState<{
+    wallId: string;
+    nx: number;
+    ny: number;
+    start: number;
+    z: number;
+    base: Sketch;
+  } | null>(null);
 
   /** 클릭 → 기본은 벽(요소) 선택, 부재 단위 선택을 켜면 그 부재 */
+  const wallIdOf = (memberId: string): string | null => {
+    const m = design.framing.members.find((x) => x.id === memberId);
+    return m?.wallId ? m.wallId.replace(/_\d+F$/, '') : null;
+  };
+
+  /** 벽을 눌러 끌면 평면에서와 같이 법선 방향으로 밀린다 */
+  const beginWallDrag = (memberId: string, point: THREE.Vector3): void => {
+    if (drillToMember) return;
+    const wallId = wallIdOf(memberId);
+    if (!wallId) return;
+    const edge = sketch.edges.find((x) => x.id === wallId);
+    if (!edge) return;
+    const a = sketch.nodes.find((n) => n.id === edge.a);
+    const b = sketch.nodes.find((n) => n.id === edge.b);
+    if (!a || !b) return;
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const nx = -(b.y - a.y) / L;
+    const ny = (b.x - a.x) / L;
+    const px = point.x / S;
+    const py = point.y / S;
+    beginSketchEdit();
+    setWallDrag({
+      wallId,
+      nx,
+      ny,
+      start: px * nx + py * ny,
+      z: point.z,
+      base: sketch,
+    });
+    select({ kind: 'WALL', id: wallId });
+  };
+
   const pick = (id: string): void => {
     if (draggedRef.current) return;
     const m = design.framing.members.find((x) => x.id === id);
@@ -362,6 +437,11 @@ export function Viewer3D(): JSX.Element {
 
   const roofOn = visibleGroups.includes('ROOF');
 
+  const hoverMembers = useMemo(() => {
+    if (!hoverWall || hoverWall === selectedWallId) return [];
+    return visible.filter((m) => m.wallId && m.wallId.replace(/_\d+F$/, '') === hoverWall);
+  }, [visible, hoverWall, selectedWallId]);
+
   return (
     <div className="viewer">
       <Canvas
@@ -425,6 +505,13 @@ export function Viewer3D(): JSX.Element {
             color={b.color}
             opacity={b.opacity}
             onPick={pick}
+            {...(editable && !drillToMember
+              ? {
+                  onDown: beginWallDrag,
+                  onHover: (id: string | null) =>
+                    setHoverWall(id ? wallIdOf(id) : null),
+                }
+              : {})}
           />
         ))}
 
@@ -438,6 +525,36 @@ export function Viewer3D(): JSX.Element {
             opacity={1}
             onPick={pick}
           />
+        )}
+
+        {hoverMembers.length > 0 && (
+          <Bucket
+            key={`hov-${hoverWall}-${hoverMembers.length}`}
+            members={hoverMembers}
+            color={p.selection}
+            opacity={0.42}
+            grow={1.035}
+            onPick={pick}
+          />
+        )}
+
+        {wallDrag && (
+          <mesh
+            position={[0, 0, wallDrag.z]}
+            onPointerMove={(e) => {
+              e.stopPropagation();
+              const px = e.point.x / S;
+              const py = e.point.y / S;
+              const proj = px * wallDrag.nx + py * wallDrag.ny;
+              setSketchLive(
+                pushWall(wallDrag.base, wallDrag.wallId, proj - wallDrag.start, grid),
+              );
+            }}
+            onPointerUp={() => setWallDrag(null)}
+          >
+            <planeGeometry args={[400, 400]} />
+            <meshBasicMaterial visible={false} side={THREE.DoubleSide} />
+          </mesh>
         )}
 
         <Fixtures items={fixtures} palette={p} />
@@ -457,6 +574,7 @@ export function Viewer3D(): JSX.Element {
           makeDefault
           enableDamping
           dampingFactor={0.12}
+          enabled={!wallDrag}
           mouseButtons={{
             LEFT: orbitWithLeft ? THREE.MOUSE.ROTATE : undefined,
             MIDDLE: THREE.MOUSE.ROTATE,
@@ -514,7 +632,7 @@ export function Viewer3D(): JSX.Element {
       )}
 
       <div className="nav-hint">
-        가운데 끌기 회전 · 오른쪽 끌기 이동 · 휠 확대
+        {editable && !drillToMember ? '벽을 끌면 밀립니다 · ' : ''}가운데 끌기 회전 · 오른쪽 끌기 이동 · 휠 확대
         {orbitWithLeft ? ' · 왼쪽 끌기 회전(궤도 켬)' : ''}
       </div>
 

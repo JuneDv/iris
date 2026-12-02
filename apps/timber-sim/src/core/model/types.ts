@@ -40,6 +40,11 @@ export type WallRole =
 
 export type OpeningKind = 'DOOR' | 'WINDOW';
 
+/** 경첩이 달린 쪽 — 벽 시작점에 가까운 쪽이 START */
+export type Hinge = 'START' | 'END';
+/** 어느 쪽으로 열리는가 — 벽 법선(진행방향 왼쪽)이 POS */
+export type Swing = 'POS' | 'NEG';
+
 export interface Opening {
   id: string;
   kind: OpeningKind;
@@ -49,6 +54,10 @@ export interface Opening {
   /** 바닥(벽 하단)에서 개구부 하단까지 mm. 문은 0 */
   sillHeight: number;
   height: number;
+  /** 문만 쓴다. 없으면 START */
+  hinge?: Hinge;
+  /** 문만 쓴다. 없으면 POS */
+  swing?: Swing;
 }
 
 export interface SheathingSpec {

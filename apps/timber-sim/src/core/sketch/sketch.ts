@@ -126,6 +126,40 @@ export function removeEdge(s: Sketch, edgeId: string): Sketch {
   return { nodes: s.nodes.filter((n) => used.has(n.id)), edges };
 }
 
+/**
+ * 벽을 제 법선 방향으로 민다. 직각이 유지된다.
+ * 그 벽 위에 끝점을 얹고 있던 다른 벽(T 교차)의 절점도 함께 끌고 가서
+ * 접합이 떨어지지 않게 한다.
+ *
+ * 기준 스케치에 대해 절대값으로 동작하므로, 끌기 중에는 시작 시점의
+ * 스케치를 넘기면서 누적 거리를 주면 된다.
+ */
+export function pushWall(s: Sketch, edgeId: string, distance: number, grid = 0): Sketch {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return s;
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return s;
+  const L = dist(a, b);
+  if (L < 1) return s;
+  const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  const n = { x: -u.y, y: u.x };
+  const d = grid > 0 ? Math.round(distance / grid) * grid : distance;
+  if (Math.abs(d) < 1e-9) return s;
+
+  const own = new Set([e.a, e.b]);
+  let next = moveNode(s, e.a, { x: a.x + n.x * d, y: a.y + n.y * d });
+  next = moveNode(next, e.b, { x: b.x + n.x * d, y: b.y + n.y * d });
+  for (const nd of s.nodes) {
+    if (own.has(nd.id)) continue;
+    const pr = projectOnSegment({ x: nd.x, y: nd.y }, a, b, 1);
+    if (pr.distance <= 2 && pr.interior) {
+      next = moveNode(next, nd.id, { x: nd.x + n.x * d, y: nd.y + n.y * d });
+    }
+  }
+  return next;
+}
+
 export function moveNode(s: Sketch, nodeId: string, p: Pt): Sketch {
   return {
     ...s,

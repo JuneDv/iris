@@ -4,6 +4,7 @@ import {
   exteriorEdgeIds,
   mergeNodes,
   moveNode,
+  pushWall,
   nodePt,
   removeEdge,
   segments,
@@ -14,7 +15,7 @@ import {
 } from '../core/sketch/sketch';
 import { autoName, detectRooms, roomAt, type Room } from '../core/sketch/rooms';
 import { SECTIONS } from '../core/lumber';
-import type { Opening, Pt, WallRole } from '../core/model/types';
+import type { Hinge, Opening, Pt, Swing, WallRole } from '../core/model/types';
 import { dist, projectOnSegment } from '../core/model/geometry';
 import { useApp } from './store';
 import { palette } from './theme';
@@ -62,7 +63,7 @@ interface ActiveDrag {
 /** 벽 위 개구부 자리 */
 interface HostHit {
   wallId: string;
-  /** 벽 시작점에서의 거리 */
+  /** 벽 시작점에서의 거리 (격자에 맞춘 값) */
   station: number;
   a: Pt;
   b: Pt;
@@ -70,6 +71,13 @@ interface HostHit {
   n: Pt;
   thickness: number;
   length: number;
+  /**
+   * 경첩 쪽과 열리는 쪽을 커서 위치로 정한다.
+   * 경첩: 커서가 문 중심보다 어느 쪽에 있는지 (그쪽에 경첩이 달린다)
+   * 열림: 커서가 벽의 어느 면에 있는지
+   */
+  hinge: Hinge;
+  swing: Swing;
 }
 
 /**
@@ -151,10 +159,40 @@ function capture(el: Element | null, pointerId: number): void {
   }
 }
 
+/**
+ * 평면의 문 기호 — 경첩에서 뻗은 문짝과 열림 궤적.
+ * 안쪽 g 가 y 를 뒤집으므로 세계좌표의 반시계는 화면에서 시계방향이 된다.
+ * 그래서 호의 sweep 값을 뒤집어 준다.
+ */
+function doorSymbol(
+  oa: Pt,
+  ob: Pt,
+  n: Pt,
+  width: number,
+  hinge: Hinge,
+  swing: Swing,
+): { hingePt: Pt; tip: Pt; other: Pt; arc: string } {
+  const hingePt = hinge === 'START' ? oa : ob;
+  const other = hinge === 'START' ? ob : oa;
+  const sgn = swing === 'POS' ? 1 : -1;
+  const tip = { x: hingePt.x + n.x * sgn * width, y: hingePt.y + n.y * sgn * width };
+  const cross =
+    (tip.x - hingePt.x) * (other.y - hingePt.y) - (tip.y - hingePt.y) * (other.x - hingePt.x);
+  const sweep = cross > 0 ? 0 : 1;
+  return {
+    hingePt,
+    tip,
+    other,
+    arc: `M ${tip.x} ${tip.y} A ${width} ${width} 0 0 ${sweep} ${other.x} ${other.y}`,
+  };
+}
+
 export function SketchCanvas(): JSX.Element {
   const {
     settings,
     setSketch,
+    setSketchLive,
+    beginSketchEdit,
     undoSketch,
     redoSketch,
     canUndo,
@@ -207,6 +245,10 @@ export function SketchCanvas(): JSX.Element {
   const rooms = useMemo(() => detectRooms(sketch), [sketch]);
 
   const placing = tool === 'DOOR' || tool === 'WINDOW';
+  // 문을 놓은 뒤 마우스로 개방방향을 정하는 단계
+  const [orient, setOrient] = useState<{
+    wallId: string; id: string; c: Pt; u: Pt; n: Pt;
+  } | null>(null);
   const newW = tool === 'DOOR' ? doorWidth : windowWidth;
 
   const thicknessOf = useCallback(
@@ -347,8 +389,21 @@ export function SketchCanvas(): JSX.Element {
         const half = width / 2;
         const margin = 120;
         if (L < width + 2 * margin) continue;
-        const station = Math.min(Math.max(pr.t, half + margin), L - half - margin);
+
         const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
+        const n = { x: -u.y, y: u.x };
+
+        // 문 중심은 격자에 맞춘다. 그래야 커서가 중심의 어느 쪽인지가 의미를 갖는다.
+        const g = Math.max(50, sketchGrid);
+        const snapped = Math.round(pr.t / g) * g;
+        const station = Math.min(Math.max(snapped, half + margin), L - half - margin);
+
+        // 커서가 중심보다 시작점 쪽이면 그쪽에 경첩
+        const hinge: Hinge = pr.t <= station ? 'START' : 'END';
+        // 커서가 벽의 어느 면에 있는지 → 그쪽으로 열린다
+        const side = (raw.x - seg.a.x) * n.x + (raw.y - seg.a.y) * n.y;
+        const swing: Swing = side >= 0 ? 'POS' : 'NEG';
+
         bestD = pr.distance;
         best = {
           wallId: seg.id,
@@ -356,14 +411,16 @@ export function SketchCanvas(): JSX.Element {
           a: seg.a,
           b: seg.b,
           u,
-          n: { x: -u.y, y: u.x },
+          n,
           thickness: thicknessOf(seg.id),
           length: L,
+          hinge,
+          swing,
         };
       }
       return best;
     },
-    [segs, thicknessOf, fs],
+    [segs, thicknessOf, fs, sketchGrid],
   );
 
   const addOpening = (host: HostHit): void => {
@@ -389,11 +446,21 @@ export function SketchCanvas(): JSX.Element {
             width,
             sillHeight: isDoor ? 0 : windowSill,
             height: isDoor ? doorHeight : windowHeight,
+            ...(isDoor ? { hinge: host.hinge, swing: host.swing } : {}),
           },
         ],
       }),
     );
     select({ kind: 'OPENING', wallId: edge.id, id });
+    if (isDoor) {
+      // 이제 마우스를 움직이면 경첩·열림 방향이 따라오고, 다시 클릭하면 확정된다
+      const c = {
+        x: host.a.x + host.u.x * (offset + width / 2),
+        y: host.a.y + host.u.y * (offset + width / 2),
+      };
+      setOrient({ wallId: edge.id, id, c, u: host.u, n: host.n });
+      setHostHit(null);
+    }
   };
 
   // ── 키보드 ───────────────────────────────────────────────
@@ -403,31 +470,10 @@ export function SketchCanvas(): JSX.Element {
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
 
       if (e.key === 'Escape') {
+        setOrient(null);
         setPen(null);
         setTyped('');
         select(null);
-        return;
-      }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selection && !pen) {
-        e.preventDefault();
-        if (selection.kind === 'WALL') setSketch(removeEdge(sketch, selection.id));
-        if (selection.kind === 'OPENING') {
-          const edge = sketch.edges.find((x) => x.id === selection.wallId);
-          if (edge) {
-            setSketch(
-              updateEdge(sketch, edge.id, {
-                openings: edge.openings.filter((o) => o.id !== selection.id),
-              }),
-            );
-          }
-        }
-        select(null);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redoSketch();
-        else undoSketch();
         return;
       }
       if (pen && /^[0-9]$/.test(e.key)) {
@@ -455,11 +501,10 @@ export function SketchCanvas(): JSX.Element {
         setTyped('');
         return;
       }
-      // 화살표로 선택한 벽을 민다
+      // 화살표로 선택한 벽을 민다 (벽 법선 성분만 반영해 직각을 지킨다)
       if (selection?.kind === 'WALL' && e.key.startsWith('Arrow')) {
-        const edge = sketch.edges.find((x) => x.id === selection.id);
         const seg = segs.find((x) => x.id === selection.id);
-        if (edge && seg) {
+        if (seg) {
           e.preventDefault();
           const step = sketchGrid * (e.shiftKey ? 5 : 1);
           const d = { x: 0, y: 0 };
@@ -470,23 +515,8 @@ export function SketchCanvas(): JSX.Element {
           const L = dist(seg.a, seg.b) || 1;
           const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
           const nv = { x: -u.y, y: u.x };
-          // 벽 법선 성분만 반영해 직각을 유지한다
           const t = d.x * nv.x + d.y * nv.y;
-          if (Math.abs(t) > 1e-6) {
-            const a0 = { x: seg.a.x, y: seg.a.y };
-            const b0 = { x: seg.b.x, y: seg.b.y };
-            const own = new Set([edge.a, edge.b]);
-            let next = moveNode(sketch, edge.a, { x: a0.x + nv.x * t, y: a0.y + nv.y * t });
-            next = moveNode(next, edge.b, { x: b0.x + nv.x * t, y: b0.y + nv.y * t });
-            for (const nd of sketch.nodes) {
-              if (own.has(nd.id)) continue;
-              const pr = projectOnSegment({ x: nd.x, y: nd.y }, a0, b0, 1);
-              if (pr.distance <= 2 && pr.interior) {
-                next = moveNode(next, nd.id, { x: nd.x + nv.x * t, y: nd.y + nv.y * t });
-              }
-            }
-            setSketch(next);
-          }
+          if (Math.abs(t) > 1e-6) setSketch(pushWall(sketch, selection.id, t));
           return;
         }
       }
@@ -517,6 +547,10 @@ export function SketchCanvas(): JSX.Element {
     setDragKind(info.kind);
   };
 
+  useEffect(() => {
+    setOrient(null);
+  }, [tool]);
+
   const onMove = (e: React.PointerEvent): void => {
     const d = dragRef.current;
 
@@ -524,6 +558,10 @@ export function SketchCanvas(): JSX.Element {
       const moved = Math.hypot(e.clientX - d.downX, e.clientY - d.downY);
       if (moved < DRAG_THRESHOLD) return;
       d.armed = true;
+      // 드래그 한 번 = 되돌리기 한 칸
+      if (d.info.kind !== 'PAN' && d.info.kind !== 'BAND' && d.info.kind !== 'RECT') {
+        beginSketchEdit();
+      }
     }
 
     if (d?.info.kind === 'PAN') {
@@ -550,6 +588,25 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
 
+    if (orient && !d) {
+      const du = (raw.x - orient.c.x) * orient.u.x + (raw.y - orient.c.y) * orient.u.y;
+      const dn = (raw.x - orient.c.x) * orient.n.x + (raw.y - orient.c.y) * orient.n.y;
+      const hinge: Hinge = du >= 0 ? 'END' : 'START';
+      const swing: Swing = dn >= 0 ? 'POS' : 'NEG';
+      const edge = sketch.edges.find((x) => x.id === orient.wallId);
+      const op = edge?.openings.find((x) => x.id === orient.id);
+      if (edge && op && (op.hinge !== hinge || op.swing !== swing)) {
+        setSketchLive(
+          updateEdge(sketch, edge.id, {
+            openings: edge.openings.map((x) =>
+              x.id === op.id ? { ...x, hinge, swing } : x,
+            ),
+          }),
+        );
+      }
+      return;
+    }
+
     if (placing && !d) {
       setHostHit(findHost(raw, newW));
       return;
@@ -562,7 +619,7 @@ export function SketchCanvas(): JSX.Element {
     const info = d.info;
 
     if (info.kind === 'NODE') {
-      setSketch(moveNode(sketch, info.id, sr.point));
+      setSketchLive(moveNode(sketch, info.id, sr.point));
       return;
     }
 
@@ -577,7 +634,7 @@ export function SketchCanvas(): JSX.Element {
       const t = (raw.x - other.x) * u.x + (raw.y - other.y) * u.y;
       const g = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
       if (Math.abs(g) < 300) return;
-      setSketch(
+      setSketchLive(
         moveNode(sketch, info.nodeId, { x: other.x + u.x * g, y: other.y + u.y * g }),
       );
       return;
@@ -593,7 +650,7 @@ export function SketchCanvas(): JSX.Element {
       const L = dist(seg.a, seg.b);
       const next = Math.round((pr.t - info.grab) / 10) * 10;
       const offset = Math.min(Math.max(next, 100), L - o.width - 100);
-      setSketch(
+      setSketchLive(
         updateEdge(sketch, edge.id, {
           openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset } : x)),
         }),
@@ -622,7 +679,7 @@ export function SketchCanvas(): JSX.Element {
           y: r.p0.y + info.n.y * g,
         });
       }
-      setSketch(next);
+      setSketchLive(next);
     }
   };
 
@@ -654,6 +711,11 @@ export function SketchCanvas(): JSX.Element {
       }
       setTyped('');
       capture(e.currentTarget as Element, e.pointerId);
+      return;
+    }
+
+    if (orient) {
+      setOrient(null);
       return;
     }
 
@@ -1027,20 +1089,28 @@ export function SketchCanvas(): JSX.Element {
                       {/* 벽을 끊는다 */}
                       <line x1={oa.x} y1={oa.y} x2={ob.x} y2={ob.y} stroke={p.surface} strokeWidth={th} />
                       {o.kind === 'DOOR' ? (
-                        <>
-                          {/* 문짝 + 열림 궤적 */}
-                          <line
-                            x1={oa.x} y1={oa.y}
-                            x2={oa.x + n.x * o.width} y2={oa.y + n.y * o.width}
-                            stroke={oc} strokeWidth={fs(2.2)}
-                          />
-                          <path
-                            d={`M ${oa.x + n.x * o.width} ${oa.y + n.y * o.width} A ${o.width} ${o.width} 0 0 ${
-                              n.x * u.y - n.y * u.x > 0 ? 1 : 0
-                            } ${ob.x} ${ob.y}`}
-                            fill="none" stroke={oc} strokeWidth={fs(1.2)} strokeDasharray={`${fs(5)} ${fs(4)}`}
-                          />
-                        </>
+                        (() => {
+                          const sym = doorSymbol(
+                            oa, ob, n, o.width,
+                            o.hinge ?? 'START',
+                            o.swing ?? 'POS',
+                          );
+                          return (
+                            <>
+                              <line
+                                x1={sym.hingePt.x} y1={sym.hingePt.y}
+                                x2={sym.tip.x} y2={sym.tip.y}
+                                stroke={oc} strokeWidth={fs(2.2)}
+                              />
+                              <path
+                                d={sym.arc}
+                                fill="none" stroke={oc} strokeWidth={fs(1.2)}
+                                strokeDasharray={`${fs(5)} ${fs(4)}`}
+                              />
+                              <circle cx={sym.hingePt.x} cy={sym.hingePt.y} r={fs(2.2)} fill={oc} />
+                            </>
+                          );
+                        })()
                       ) : (
                         <>
                           <line
@@ -1170,17 +1240,39 @@ export function SketchCanvas(): JSX.Element {
                 const h = hostHit;
                 const a = { x: h.a.x + h.u.x * (h.station - newW / 2), y: h.a.y + h.u.y * (h.station - newW / 2) };
                 const b = { x: h.a.x + h.u.x * (h.station + newW / 2), y: h.a.y + h.u.y * (h.station + newW / 2) };
+                const sym =
+                  tool === 'DOOR'
+                    ? doorSymbol(a, b, h.n, newW, h.hinge, h.swing)
+                    : null;
+                const labelY = (a.y + b.y) / 2 - h.n.y * (h.thickness + fs(14));
                 return (
                   <>
                     <line x1={h.a.x} y1={h.a.y} x2={h.b.x} y2={h.b.y} stroke={p.selection} strokeWidth={h.thickness + fs(6)} opacity={0.18} />
-                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={p.selection} strokeWidth={h.thickness} opacity={0.55} />
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={p.surface} strokeWidth={h.thickness} />
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={p.selection} strokeWidth={h.thickness} opacity={0.25} />
+                    {sym && (
+                      <>
+                        <line
+                          x1={sym.hingePt.x} y1={sym.hingePt.y}
+                          x2={sym.tip.x} y2={sym.tip.y}
+                          stroke={p.selection} strokeWidth={fs(2.4)}
+                        />
+                        <path
+                          d={sym.arc} fill="none" stroke={p.selection}
+                          strokeWidth={fs(1.4)} strokeDasharray={`${fs(5)} ${fs(4)}`}
+                        />
+                        <circle cx={sym.hingePt.x} cy={sym.hingePt.y} r={fs(3)} fill={p.selection} />
+                      </>
+                    )}
                     <text
-                      x={(a.x + b.x) / 2 + h.n.x * (h.thickness + fs(12))}
-                      y={(a.y + b.y) / 2 + h.n.y * (h.thickness + fs(12))}
-                      fontSize={fs(12)} fill={p.selection} fontWeight={700} textAnchor="middle"
-                      transform={`scale(1,-1) translate(0,${-2 * ((a.y + b.y) / 2 + h.n.y * (h.thickness + fs(12)))})`}
+                      x={(a.x + b.x) / 2 - h.n.x * (h.thickness + fs(14))}
+                      y={labelY}
+                      fontSize={fs(11)} fill={p.selection} fontWeight={700} textAnchor="middle"
+                      transform={`scale(1,-1) translate(0,${-2 * labelY})`}
                     >
-                      {tool === 'DOOR' ? '문' : '창'} {newW}
+                      {tool === 'DOOR'
+                        ? `문 ${newW} · ${h.hinge === 'START' ? '좌' : '우'}경첩`
+                        : `창 ${newW}`}
                     </text>
                   </>
                 );
@@ -1316,7 +1408,9 @@ export function SketchCanvas(): JSX.Element {
                       : '선택'}
         </span>
         <span className="cs-step">
-          {tool === 'WALL'
+          {orient
+            ? '마우스를 움직여 경첩·열림 방향을 고르고 다시 클릭하세요'
+            : tool === 'WALL'
             ? pen
               ? '끝점을 클릭하세요 · Esc 로 끊기'
               : '시작점을 클릭하세요'
@@ -1324,7 +1418,9 @@ export function SketchCanvas(): JSX.Element {
               ? '끌어서 방을 만듭니다'
               : placing
                 ? hostHit
-                  ? '클릭하면 여기에 달립니다'
+                  ? tool === 'DOOR'
+                    ? '커서 쪽에 경첩이 달리고 커서가 있는 면으로 열립니다'
+                    : '클릭하면 여기에 달립니다'
                   : '벽 위로 가져가세요'
                 : tool === 'ERASE'
                   ? '지울 것을 클릭하세요'
