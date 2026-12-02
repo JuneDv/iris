@@ -38,7 +38,21 @@ export type WallRole =
   /** 비내력 칸막이벽 */
   | 'PARTITION';
 
-export type OpeningKind = 'DOOR' | 'WINDOW';
+/**
+ * 개구부 종류
+ *   DOOR   문 — 문틀과 문짝이 달린다
+ *   WINDOW 창 — 창대가 생기고 유리가 들어간다
+ *   CASED  개구부 — 문짝 없이 뚫어 두는 자리. 거실·식당 사이처럼
+ *          공간을 트되 벽은 남기는 곳에 쓴다. 골조는 문과 같고
+ *          (헤더·킹·트리머·상부 크리플) 창대와 문짝만 없다.
+ */
+export type OpeningKind = 'DOOR' | 'WINDOW' | 'CASED';
+
+export const OPENING_LABEL: Record<OpeningKind, string> = {
+  DOOR: '문',
+  WINDOW: '창',
+  CASED: '개구부',
+};
 
 /** 경첩이 달린 쪽 — 벽 시작점에 가까운 쪽이 START */
 export type Hinge = 'START' | 'END';

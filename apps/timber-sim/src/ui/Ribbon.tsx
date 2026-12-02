@@ -8,6 +8,7 @@ import {
   type Opening,
   type Swing,
   type WallRole,
+  OPENING_LABEL,
 } from '../core/model/types';
 import { FIXTURE_LABEL } from '../core/framing/fixtures';
 import { Check, Field, Num, Select } from './Controls';
@@ -20,6 +21,7 @@ const TOOL_ICON: Record<BimTool, string> = {
   RECT: '▭',
   DOOR: '◧',
   WINDOW: '▤',
+  CASED: '⊓',
   SPACE: '⬚',
   ERASE: '⌫',
 };
@@ -30,18 +32,20 @@ const TOOL_HINT: Record<BimTool, string> = {
   RECT: '끌어서 사각형 방을 한 번에 만듭니다.',
   DOOR: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 문이 달리고 3D 에 개구부와 문짝이 생깁니다.',
   WINDOW: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 창이 달립니다.',
+  CASED: '문짝 없이 뚫어 두는 자리입니다. 거실과 식당 사이처럼 공간을 트되 벽은 남길 때 씁니다. 골조는 문과 같고 문짝만 없습니다.',
   SPACE: '벽으로 둘러싸인 곳을 클릭하면 공간이 잡힙니다. 이름을 붙일 수 있습니다.',
   ERASE: '벽이나 개구부를 클릭하면 지워집니다.',
 };
 
 const GRIDS = [50, 100, 200, 300, 406, 500, 610];
-const TOOLS: BimTool[] = ['SELECT', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'SPACE', 'ERASE'];
+const TOOLS: BimTool[] = ['SELECT', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'CASED', 'SPACE', 'ERASE'];
 const TOOL_KEY: Record<BimTool, string> = {
   SELECT: 'Space',
   WALL: 'L',
   RECT: 'R',
   DOOR: 'D',
   WINDOW: 'W',
+  CASED: 'O',
   SPACE: 'S',
   ERASE: 'E',
 };
@@ -59,6 +63,8 @@ export function Ribbon(): JSX.Element {
     windowWidth,
     windowHeight,
     windowSill,
+    casedWidth,
+    casedHeight,
     setOpeningDefaults,
     settings,
     patch,
@@ -76,6 +82,7 @@ export function Ribbon(): JSX.Element {
       r: 'RECT',
       d: 'DOOR',
       w: 'WINDOW',
+      o: 'CASED',
       s: 'SPACE',
       e: 'ERASE',
     };
@@ -215,6 +222,43 @@ export function Ribbon(): JSX.Element {
                   type="button"
                   className={doorWidth === w ? 'on' : ''}
                   onClick={() => setOpeningDefaults({ doorWidth: w })}
+                >
+                  {w}
+                </button>
+              ))}
+            </span>
+          </>
+        )}
+
+        {tool === 'CASED' && (
+          <>
+            <label className="opt">
+              <span>폭</span>
+              <input
+                type="number"
+                step={100}
+                value={casedWidth}
+                onChange={(e) => setOpeningDefaults({ casedWidth: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+            <label className="opt">
+              <span>높이</span>
+              <input
+                type="number"
+                step={50}
+                value={casedHeight}
+                onChange={(e) => setOpeningDefaults({ casedHeight: Number(e.target.value) })}
+              />
+              <em>mm</em>
+            </label>
+            <span className="opt-presets">
+              {[1200, 1800, 2400, 3000].map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  className={casedWidth === w ? 'on' : ''}
+                  onClick={() => setOpeningDefaults({ casedWidth: w })}
                 >
                   {w}
                 </button>
@@ -407,7 +451,7 @@ export function HierarchyTree(): JSX.Element {
                       row(
                         o.id,
                         4,
-                        o.kind === 'DOOR' ? '문' : '창',
+                        OPENING_LABEL[o.kind],
                         `${o.width}×${o.height}`,
                         selection?.kind === 'OPENING' && selection.id === o.id,
                         () => select({ kind: 'OPENING', wallId: e.id, id: o.id }),
@@ -672,7 +716,7 @@ export function PropertiesPanel(): JSX.Element {
                   style={{ cursor: 'pointer' }}
                   onClick={() => select({ kind: 'OPENING', wallId: edge.id, id: o.id })}
                 >
-                  <td>{o.kind === 'DOOR' ? '문' : '창'}</td>
+                  <td>{OPENING_LABEL[o.kind]}</td>
                   <td className="muted">{o.width}×{o.height}</td>
                   <td className="muted">위치 {o.offset}</td>
                 </tr>
@@ -725,13 +769,14 @@ export function PropertiesPanel(): JSX.Element {
     return (
       <div className="panel-body">
         <section>
-          <h3>{o.kind === 'DOOR' ? '문' : '창'} · {o.id}</h3>
+          <h3>{OPENING_LABEL[o.kind]} · {o.id}</h3>
           <Field label="종류">
             <Select
               value={o.kind}
               options={[
                 { value: 'DOOR' as const, label: '문' },
                 { value: 'WINDOW' as const, label: '창' },
+                { value: 'CASED' as const, label: '개구부 (문짝 없음)' },
               ]}
               onChange={(v) =>
                 setO(

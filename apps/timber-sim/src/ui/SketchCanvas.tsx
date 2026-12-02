@@ -18,7 +18,7 @@ import {
 } from '../core/sketch/sketch';
 import { autoName, detectRooms, roomAt, type Room } from '../core/sketch/rooms';
 import { SECTIONS } from '../core/lumber';
-import type { Hinge, Opening, Pt, Swing, WallRole } from '../core/model/types';
+import { OPENING_LABEL, type Hinge, type Opening, type Pt, type Swing, type WallRole } from '../core/model/types';
 import { dist, projectOnSegment } from '../core/model/geometry';
 import { useApp } from './store';
 import { palette } from './theme';
@@ -220,6 +220,8 @@ export function SketchCanvas(): JSX.Element {
     setTool,
     sketchGrid,
     doorWidth,
+    casedWidth,
+    casedHeight,
     doorHeight,
     windowWidth,
     windowHeight,
@@ -260,14 +262,14 @@ export function SketchCanvas(): JSX.Element {
   const segs = useMemo(() => segments(sketch), [sketch]);
   const rooms = useMemo(() => detectRooms(sketch), [sketch]);
 
-  const placing = tool === 'DOOR' || tool === 'WINDOW';
+  const placing = tool === 'DOOR' || tool === 'WINDOW' || tool === 'CASED';
   // 문을 놓은 뒤 마우스로 개방방향을 정하는 단계
   // 개구부 때문에 더 줄일 수 없을 때, 걸린 벽
   const [blocked, setBlocked] = useState<string | null>(null);
   const [orient, setOrient] = useState<{
     wallId: string; id: string; c: Pt; u: Pt; n: Pt;
   } | null>(null);
-  const newW = tool === 'DOOR' ? doorWidth : windowWidth;
+  const newW = tool === 'DOOR' ? doorWidth : tool === 'CASED' ? casedWidth : windowWidth;
 
   const thicknessOf = useCallback(
     (edgeId: string): number => {
@@ -445,7 +447,8 @@ export function SketchCanvas(): JSX.Element {
     const edge = sketch.edges.find((e) => e.id === host.wallId);
     if (!edge) return;
     const isDoor = tool === 'DOOR';
-    const width = isDoor ? doorWidth : windowWidth;
+    const isCased = tool === 'CASED';
+    const width = isDoor ? doorWidth : isCased ? casedWidth : windowWidth;
     const offset = Math.round((host.station - width / 2) / 10) * 10;
     // 다른 개구부와 겹치면 놓지 않는다
     const clash = edge.openings.some(
@@ -459,11 +462,11 @@ export function SketchCanvas(): JSX.Element {
           ...edge.openings,
           {
             id,
-            kind: isDoor ? 'DOOR' : 'WINDOW',
+            kind: isDoor ? 'DOOR' : isCased ? 'CASED' : 'WINDOW',
             offset,
             width,
-            sillHeight: isDoor ? 0 : windowSill,
-            height: isDoor ? doorHeight : windowHeight,
+            sillHeight: isDoor || isCased ? 0 : windowSill,
+            height: isDoor ? doorHeight : isCased ? casedHeight : windowHeight,
             ...(isDoor ? { hinge: host.hinge, swing: host.swing } : {}),
           },
         ],
@@ -1121,7 +1124,7 @@ export function SketchCanvas(): JSX.Element {
                     <g key={o.id}>
                       {/* 벽을 끊는다 */}
                       <line x1={oa.x} y1={oa.y} x2={ob.x} y2={ob.y} stroke={p.surface} strokeWidth={th} />
-                      {o.kind === 'DOOR' ? (
+                      {o.kind === 'CASED' ? null : o.kind === 'DOOR' ? (
                         (() => {
                           const sym = doorSymbol(
                             oa, ob, n, o.width,
@@ -1177,7 +1180,7 @@ export function SketchCanvas(): JSX.Element {
                           transform={`scale(1,-1) translate(0,${-2 * ((oa.y + ob.y) / 2 - n.y * (th + fs(10)))})`}
                           style={{ pointerEvents: 'none' }}
                         >
-                          {o.kind === 'DOOR' ? '문' : '창'} {o.width}
+                          {OPENING_LABEL[o.kind]} {o.width}
                         </text>
                       )}
                     </g>
@@ -1311,7 +1314,9 @@ export function SketchCanvas(): JSX.Element {
                     >
                       {tool === 'DOOR'
                         ? `문 ${newW} · ${h.hinge === 'START' ? '좌' : '우'}경첩`
-                        : `창 ${newW}`}
+                        : tool === 'CASED'
+                          ? `개구부 ${newW}`
+                          : `창 ${newW}`}
                     </text>
                   </>
                 );
@@ -1436,7 +1441,9 @@ export function SketchCanvas(): JSX.Element {
             ? '벽'
             : tool === 'RECT'
               ? '사각형'
-              : tool === 'DOOR'
+              : tool === 'CASED'
+                ? '개구부'
+                : tool === 'DOOR'
                 ? '문'
                 : tool === 'WINDOW'
                   ? '창'

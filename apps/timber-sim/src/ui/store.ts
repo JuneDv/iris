@@ -10,7 +10,15 @@ import { DETAIL_GROUPS } from './theme';
 export type ColorMode = 'PART' | 'HIGHLIGHT' | 'MONO';
 
 /** 리본 도구 */
-export type BimTool = 'SELECT' | 'WALL' | 'RECT' | 'DOOR' | 'WINDOW' | 'SPACE' | 'ERASE';
+export type BimTool =
+  | 'SELECT'
+  | 'WALL'
+  | 'RECT'
+  | 'DOOR'
+  | 'WINDOW'
+  | 'CASED'
+  | 'SPACE'
+  | 'ERASE';
 
 export const TOOL_LABEL: Record<BimTool, string> = {
   SELECT: '선택',
@@ -18,6 +26,7 @@ export const TOOL_LABEL: Record<BimTool, string> = {
   RECT: '사각형',
   DOOR: '문',
   WINDOW: '창',
+  CASED: '개구부',
   SPACE: '공간',
   ERASE: '지우기',
 };
@@ -58,6 +67,8 @@ export interface AppState {
   canRedo: boolean;
   /** 새 문·창의 기본 치수 */
   doorWidth: number;
+  casedWidth: number;
+  casedHeight: number;
   doorHeight: number;
   windowWidth: number;
   windowHeight: number;
@@ -87,7 +98,8 @@ export interface AppState {
   setTool: (t: BimTool) => void;
   setSketchGrid: (g: number) => void;
   setOpeningDefaults: (p: Partial<Pick<AppState,
-    'doorWidth' | 'doorHeight' | 'windowWidth' | 'windowHeight' | 'windowSill'>>) => void;
+    'doorWidth' | 'doorHeight' | 'windowWidth' | 'windowHeight' | 'windowSill'
+      | 'casedWidth' | 'casedHeight'>>) => void;
   setTab: (t: AppState['tab']) => void;
 }
 
@@ -120,6 +132,8 @@ export const useApp = create<AppState>((set, get) => ({
   canUndo: false,
   canRedo: false,
   doorWidth: 900,
+  casedWidth: 1800,
+  casedHeight: 2100,
   doorHeight: 2100,
   windowWidth: 1500,
   windowHeight: 1200,

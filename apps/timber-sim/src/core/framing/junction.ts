@@ -257,7 +257,41 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
         placeEndStuds(P, endP.at, thS / 2, j.id, endStudPlies(P));
         placeEndStuds(S, endS.at, -thP / 2, j.id, endStudPlies(S));
         // 못받이 부재 — P 벽 안쪽, S 벽 내부 마감면을 받친다
-        if (detail === 'TWO_STUD_BLOCKING') {
+        if (detail === 'BUILT_UP_POST') {
+          // 사내 모듈러 표준 — 단부 스터드와 못받이를 3겹 조립 기둥 하나로 겸한다.
+          // 관통벽 끝에 세우고, 교차벽 쪽으로 남는 폭이 마감 못받이가 된다.
+          const dirP1 = wallDirection(P);
+          const sgnP1 = inwardSign(endP.at);
+          const s0P1 = endStation(P, endP.at);
+          const plies = JUNCTION.builtUpPostPlies.value;
+          const pb = SECTIONS[P.studSection]!.b;
+          const width = plies * pb;
+          // 기둥 바깥면을 벽 끝선에 맞춘다
+          const station = s0P1 + sgnP1 * (width / 2);
+          members.push(
+            verticalMember(ctx, {
+              kind: 'CORNER_POST',
+              section: P.studSection,
+              at: wallPoint(P.start, dirP1, station, 0),
+              zBottom: ctx.zBase + plateThickness(P.studSection) * WALL.bottomPlatePlies.value,
+              length:
+                ctx.wallHeight -
+                plateThickness(P.studSection) *
+                  (WALL.bottomPlatePlies.value + topPlies),
+              faceDir: dirP1,
+              wallId: P.id,
+              junctionId: j.id,
+              ...(P.unitId ? { unitId: P.unitId } : {}),
+              note:
+                `${plies}겹 조립 기둥 (${SECTIONS[P.studSection]!.nominal} × ${plies} = ` +
+                `${Math.round(width)}mm) — 단부 스터드와 못받이 겸용`,
+            }),
+          );
+          reserve(P.id, [
+            Math.min(station - width / 2, station + width / 2) - 1,
+            Math.max(station - width / 2, station + width / 2) + 1,
+          ]);
+        } else if (detail === 'TWO_STUD_BLOCKING') {
           // D830.08 ③ — 세 번째 스터드 대신 수평 블록으로 마감 못받이를 만든다
           const dirP0 = wallDirection(P);
           const outwardS0 = normalize(endS.outward);
@@ -370,6 +404,36 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
             midS.station - thS / 2 - b - 1,
             midS.station + thS / 2 + b + 1,
           ]);
+        } else if (detail === 'BUILT_UP_POST') {
+          // 교차부에도 코너와 같은 조립 기둥을 쓴다 (부재 종류를 줄인다)
+          const plies = JUNCTION.builtUpPostPlies.value;
+          const tb = SECTIONS[T.studSection]!.b;
+          const width = plies * tb;
+          const bearing = (width - thS) / 2;
+          members.push(
+            verticalMember(ctx, {
+              kind: 'CORNER_POST',
+              section: T.studSection,
+              at: wallPoint(T.start, dirT, midS.station, 0),
+              zBottom,
+              length: studLen,
+              faceDir: dirT,
+              wallId: T.id,
+              junctionId: j.id,
+              ...(T.unitId ? { unitId: T.unitId } : {}),
+              note:
+                `${plies}겹 조립 기둥 (${SECTIONS[T.studSection]!.nominal} × ${plies} = ` +
+                `${Math.round(width)}mm) — 가지벽 양면 못받이, 한쪽 걸침 ${Math.round(bearing)}mm`,
+            }),
+          );
+          if (bearing < BACKER_BEARING) {
+            warnings.push(
+              `${j.id} 교차부: ${plies}겹 조립 기둥 폭 ${Math.round(width)}mm 로는 ` +
+                `가지벽(두께 ${Math.round(thS)}) 양옆 걸침이 ${Math.round(bearing)}mm 뿐이다. ` +
+                `마감재 고정을 확인하거나 겹 수를 늘려야 한다.`,
+            );
+          }
+          reserve(T.id, [midS.station - width / 2 - 1, midS.station + width / 2 + 1]);
         } else if (detail === 'NAILER') {
           // D712 / D731 — 관통벽 안쪽 면에 넓은 면을 맞춘 백커 1본.
           // 가지벽이 뻗어나가는 쪽에 붙어야 가지벽 양면 마감이 걸린다.

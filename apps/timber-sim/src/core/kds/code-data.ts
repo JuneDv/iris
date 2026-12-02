@@ -174,7 +174,13 @@ export type CornerDetail =
    * 캐나다우드 D830.08 ③ 의 '블록킹(석고보드 고정용)' 상세.
    * 단열 연속성은 캘리포니아 코너와 비슷하면서 부재가 적다.
    */
-  | 'TWO_STUD_BLOCKING';
+  | 'TWO_STUD_BLOCKING'
+  /**
+   * 3겹 조립 기둥: 2×4 를 3겹 붙인 기둥 하나로 단부 스터드와 못받이를
+   * 겸한다. 모듈러 공장 제작에서 쓰는 방식으로, 접합부마다 부재 종류가
+   * 달라지지 않아 조립이 단순해진다.
+   */
+  | 'BUILT_UP_POST';
 
 /** T-교차부(내부벽이 외벽에 붙는 곳) 상세 공법 */
 export type TeeDetail =
@@ -187,9 +193,22 @@ export type TeeDetail =
    * 캐나다우드 D712.05~10 · D731.02/03 의 내화·차음 벽체 교차부가 쓰는 방식.
    * 스터드를 2본 더 세우지 않고 가지벽 마감 못받이만 확보한다.
    */
-  | 'NAILER';
+  | 'NAILER'
+  /** 3겹 조립 기둥 — 코너와 같은 부재를 교차부에도 쓴다 */
+  | 'BUILT_UP_POST';
 
 export const JUNCTION = {
+  /**
+   * 조립 기둥 겹 수.
+   * 사내 골조모델(240628_Z.3ds)에서 3겹 2×4(114×89) 기둥을 234 자리에서 확인했다.
+   */
+  builtUpPostPlies: sourced(3, '사내 골조모델 240628_Z.3ds', 'user-input', {
+    clause: '조립 기둥',
+    note:
+      '업로드된 모듈러 골조모델에서 코너와 교차부에 3겹 2×4 조립 기둥이 쓰인 것을 ' +
+      '좌표로 확인했다. 기준이나 표준상세가 아니라 이 회사의 제작 표준이다.',
+  }),
+
   /** 기본 코너 상세 */
   defaultCornerDetail: def(
     'CALIFORNIA' as CornerDetail,
@@ -203,10 +222,13 @@ export const JUNCTION = {
 
   /** 기본 T-교차 상세 */
   defaultTeeDetail: def(
-    'LADDER_BLOCKING' as TeeDetail,
+    'NAILER' as TeeDetail,
     C_LIGHT,
     '벽체 교차부',
-    '래더 블로킹은 외벽 스터드 간격을 깨지 않아 단열·기밀 연속성에 유리하다. ' + UNVERIFIED,
+    '백커(네일러) 한 본이면 가지벽 양면 마감 못받이가 확보되고, 가로 블록을 ' +
+      '여러 개 넣는 것보다 부재와 공정이 줄어든다. 캐나다우드 D712·D731 의 ' +
+      '벽체 교차부가 쓰는 방식이고, 사내 모듈러 골조모델도 가로 블록 대신 ' +
+      '수직 기둥·백커로 처리하고 있다. ' + UNVERIFIED,
   ),
 
   /** 래더 블로킹 수직 간격 mm */

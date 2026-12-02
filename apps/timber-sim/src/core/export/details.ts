@@ -31,7 +31,8 @@ const DETAIL_LABEL: Record<string, string> = {
   CALIFORNIA: '캘리포니아 코너',
   TWO_STUD_CLIP: '2-스터드 + 석고보드 클립',
   TWO_STUD_BLOCKING: '2-스터드 + 블록킹 (D830.08 ③)',
-  NAILER: '네일러 (D712 / D731)',
+  NAILER: '백커 / 네일러 (D712 · D731)',
+  BUILT_UP_POST: '3겹 조립 기둥 (사내 모듈러 표준)',
   DOUBLE_STUD: '이중 스터드',
   LADDER_BLOCKING: '래더 블로킹',
 };
@@ -492,6 +493,7 @@ function openingDetailSheet(
   const endNail = NAILING_SCHEDULE.value.find((r) => r.joint === 'STUD_TO_PLATE_END');
   const plyNail = NAILING_SCHEDULE.value.find((r) => r.joint === 'HEADER_PLY');
   const isDoor = o.kind === 'DOOR';
+  const isCased = o.kind === 'CASED';
   const jamb = DETAIL.doorOpening.jambThickness.value;
   const shim = DETAIL.doorOpening.shimGap.value;
   const kings = near.filter((r) => r.kind === 'KING_STUD');
@@ -507,10 +509,16 @@ function openingDetailSheet(
       ? `문짝 = R.O. − (사이드 잼 ${jamb} + 쐐기 ${shim}) × 2 = ${roW - 2 * (jamb + shim)} × ${
           roH - (jamb + shim)
         } (D640.01)`
-      : `창대 깔도리 ${sills.length}겹 · 하부 크리플은 본 스터드 간격과 같게`,
+      : isCased
+        ? `문짝 없이 트는 자리 — 창대도 하부 크리플도 없다. 마감은 케이싱만 두른다`
+        : `창대 깔도리 ${sills.length}겹 · 하부 크리플은 본 스터드 간격과 같게`,
   ];
 
-  const title = isDoor ? '문 개구부 골조 상세' : '창 개구부 골조 상세';
+  const title = isDoor
+    ? '문 개구부 골조 상세'
+    : isCased
+      ? '개구부(문짝 없음) 골조 상세'
+      : '창 개구부 골조 상세';
   const content = `
 ${clipped(`clip-${o.id}`, `${body}\n${ro}`)}
 ${labels}
@@ -895,7 +903,7 @@ export function buildDetailSheets(d: DesignResult, no: () => string): DetailSet 
   }
 
   // 2) 개구부 — 문 하나, 창 하나
-  for (const kind of ['DOOR', 'WINDOW'] as const) {
+  for (const kind of ['DOOR', 'WINDOW', 'CASED'] as const) {
     const hit = d.spec.storeys
       .flatMap((st) => st.walls.map((w) => ({ st, w })))
       .flatMap(({ st, w }) => w.openings.filter((o) => o.kind === kind).map((o) => ({ st, w, o })))

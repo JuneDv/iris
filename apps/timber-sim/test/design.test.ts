@@ -205,3 +205,45 @@ describe('표준상세에서 가져온 검토', () => {
     expect(cwd.every((e) => /^D\d{3}\.\d{2}/.test(e.clause ?? ''))).toBe(true);
   });
 });
+
+describe('개구부 (문짝 없는 자리)', () => {
+  const withCased = () => {
+    const s = structuredClone(DEFAULT_SETTINGS);
+    const inner = s.sketch.edges.find((e) => e.openings.some((o) => o.kind === 'DOOR'))!;
+    return runDesign(
+      buildSpec({
+        ...s,
+        sketch: updateEdge(s.sketch, inner.id, {
+          openings: [
+            { id: 'cased', kind: 'CASED', offset: 2000, width: 1800, sillHeight: 0, height: 2100 },
+          ],
+        }),
+      }),
+    );
+  };
+
+  it('골조는 문과 같다 — 헤더·킹·트리머·상부 크리플이 들어간다', () => {
+    const d = withCased();
+    const mine = d.framing.members.filter((m) => (m.note ?? '').includes('cased'));
+    const kinds = new Set(mine.map((m) => m.kind));
+    expect(kinds.has('HEADER')).toBe(true);
+    expect(kinds.has('KING_STUD')).toBe(true);
+    expect(kinds.has('TRIMMER')).toBe(true);
+    expect(kinds.has('CRIPPLE_TOP')).toBe(true);
+  });
+
+  it('창대도 하부 크리플도 없다', () => {
+    const d = withCased();
+    const mine = d.framing.members.filter((m) => (m.note ?? '').includes('cased'));
+    expect(mine.some((m) => m.kind === 'SILL')).toBe(false);
+    expect(mine.some((m) => m.kind === 'CRIPPLE_BOTTOM')).toBe(false);
+  });
+
+  it('문짝도 유리도 달리지 않고 문틀만 생긴다', () => {
+    const d = withCased();
+    const f = d.framing.fixtures.filter((x) => (x.openingId ?? '').startsWith('cased'));
+    expect(f.length).toBeGreaterThan(0);
+    expect(f.some((x) => x.kind === 'DOOR_LEAF')).toBe(false);
+    expect(f.some((x) => x.kind === 'WINDOW_GLASS')).toBe(false);
+  });
+});

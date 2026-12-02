@@ -26,7 +26,8 @@ const CORNER_DETAIL_LABEL: Record<string, string> = {
   CALIFORNIA: '캘리포니아 코너',
   TWO_STUD_CLIP: '2-스터드 + 클립',
   TWO_STUD_BLOCKING: '2-스터드 + 블록킹',
-  NAILER: '네일러',
+  NAILER: '백커(네일러)',
+  BUILT_UP_POST: '3겹 조립 기둥',
   DOUBLE_STUD: '이중 스터드',
   LADDER_BLOCKING: '래더 블로킹',
 };

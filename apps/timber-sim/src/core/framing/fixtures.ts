@@ -76,6 +76,8 @@ export function openingFixtures(
   const s0 = o.offset;
   const s1 = o.offset + o.width;
   const isDoor = o.kind === 'DOOR';
+  // 개구부(CASED)는 케이싱만 두르고 문짝도 유리도 없다
+  const isCased = o.kind === 'CASED';
   const mk = (
     kind: FixtureKind,
     suffix: string,
@@ -102,7 +104,7 @@ export function openingFixtures(
     });
   };
 
-  const frameKind: FixtureKind = isDoor ? 'DOOR_FRAME' : 'WINDOW_FRAME';
+  const frameKind: FixtureKind = isDoor || isCased ? 'DOOR_FRAME' : 'WINDOW_FRAME';
 
   // 양 옆 세로틀 — 개구부 안쪽에 붙는다
   for (const [i, station] of [s0 + FRAME / 2, s1 - FRAME / 2].entries()) {
@@ -149,10 +151,10 @@ export function openingFixtures(
     );
   }
 
-  // 문짝 / 유리
+  // 문짝 / 유리 — 개구부는 둘 다 없다
   const clearW = o.width - 2 * FRAME - 2 * GAP;
-  const clearH = isDoor ? o.height - FRAME - GAP : o.height - 2 * FRAME - 2 * GAP;
-  if (clearW > 50 && clearH > 50) {
+  const clearH = isDoor || isCased ? o.height - FRAME - GAP : o.height - 2 * FRAME - 2 * GAP;
+  if (!isCased && clearW > 50 && clearH > 50) {
     if (isDoor) {
       // 경첩을 축으로 열어 둔다. 평면의 열림 궤적과 같은 방향이어야 한다.
       const hinge = o.hinge ?? 'START';

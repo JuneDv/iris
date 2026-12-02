@@ -157,8 +157,13 @@ describe('표준상세에서 가져온 접합부 공법', () => {
   it('2-스터드 + 블록킹은 세 번째 스터드 대신 블록을 넣는다 (D830.08 ③)', () => {
     const base = build({ corner: 'CALIFORNIA' });
     const blk = build({ corner: 'TWO_STUD_BLOCKING' });
+    // 코너 접합부에 붙은 포스트만 센다 (T 교차 백커도 CORNER_POST 로 들어간다)
     const posts = (d: typeof base) =>
-      d.framing.members.filter((m) => m.kind === 'CORNER_POST').length;
+      d.framing.members.filter(
+        (m) =>
+          m.kind === 'CORNER_POST' &&
+          d.framing.junctions.some((j) => j.id === m.junctionId && j.kind === 'CORNER'),
+      ).length;
     const blocks = (d: typeof base) =>
       d.framing.members.filter((m) => m.kind === 'LADDER_BLOCK').length;
     expect(posts(base)).toBeGreaterThan(0);
@@ -259,5 +264,38 @@ describe('못받이(백커)가 제 자리에 제 크기로 들어가는가', () 
       // 양쪽에 19mm 이상씩 걸쳐야 마감재가 물린다
       expect(face - stem).toBeGreaterThanOrEqual(38);
     }
+  });
+});
+
+describe('사내 모듈러 표준 — 3겹 조립 기둥', () => {
+  const build = (p: Partial<typeof DEFAULT_SETTINGS>) =>
+    runDesign(buildSpec({ ...structuredClone(DEFAULT_SETTINGS), ...p }));
+
+  it('코너와 교차부 모두 같은 조립 기둥 하나로 끝난다', () => {
+    const d = build({ corner: 'BUILT_UP_POST', tee: 'BUILT_UP_POST' });
+    const posts = d.framing.members.filter((m) => (m.note ?? '').includes('겹 조립 기둥'));
+    // 코너 4 + T 교차 2
+    expect(posts.length).toBe(d.framing.junctions.filter((j) => j.kind === 'CORNER' || j.kind === 'TEE').length);
+    // 블록은 하나도 없다
+    expect(d.framing.members.filter((m) => m.kind === 'LADDER_BLOCK')).toHaveLength(0);
+  });
+
+  it('조립 기둥 폭 = 스터드 두께 × 겹 수', () => {
+    const d = build({ corner: 'BUILT_UP_POST', tee: 'BUILT_UP_POST' });
+    const plies = JUNCTION.builtUpPostPlies.value;
+    const note = d.framing.members.find((m) => (m.note ?? '').includes('겹 조립 기둥'))!.note!;
+    expect(note).toContain(`× ${plies} = ${38 * plies}mm`);
+  });
+
+  it('걸침이 모자라면 조용히 넘어가지 않고 경고한다', () => {
+    // 2×4 내벽(89)이 2×6 외벽(140)에 붙으면 114 기둥으로는 한쪽 13mm 뿐
+    const d = build({ tee: 'BUILT_UP_POST' });
+    expect(d.framing.warnings.some((w) => w.includes('걸침'))).toBe(true);
+  });
+
+  it('기본 T 교차는 백커다 — 가로 블록을 깔지 않는다', () => {
+    const d = runDesign(buildSpec(DEFAULT_SETTINGS));
+    expect(d.framing.members.filter((m) => m.kind === 'LADDER_BLOCK')).toHaveLength(0);
+    expect(d.framing.members.some((m) => (m.note ?? '').includes('백커'))).toBe(true);
   });
 });

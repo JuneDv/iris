@@ -20,12 +20,14 @@ const CORNER_OPTS: { value: CornerDetail; label: string }[] = [
   { value: 'THREE_STUD', label: '3-스터드 코너 (전통 상세)' },
   { value: 'TWO_STUD_CLIP', label: '2-스터드 + 석고보드 클립' },
   { value: 'TWO_STUD_BLOCKING', label: '2-스터드 + 블록킹 (표준상세 D830.08 ③)' },
+  { value: 'BUILT_UP_POST', label: '3겹 조립 기둥 (사내 모듈러 표준)' },
 ];
 
 const TEE_OPTS: { value: TeeDetail; label: string }[] = [
-  { value: 'LADDER_BLOCKING', label: '래더 블로킹 (단열 연속성 우수)' },
+  { value: 'LADDER_BLOCKING', label: '래더 블로킹 (가로 블록)' },
   { value: 'DOUBLE_STUD', label: '이중 스터드' },
-  { value: 'NAILER', label: '네일러 (표준상세 D712 · D731)' },
+  { value: 'NAILER', label: '백커 / 네일러 (표준상세 D712 · D731)' },
+  { value: 'BUILT_UP_POST', label: '3겹 조립 기둥 (사내 모듈러 표준)' },
 ];
 
 export function SettingsPanel(): JSX.Element {
