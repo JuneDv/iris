@@ -136,6 +136,21 @@ function Inference({
   );
 }
 
+/**
+ * 포인터 캡처는 환경에 따라 예외를 던진다 (낡은 pointerId, 내장 뷰어 등).
+ * 그대로 두면 그 뒤 코드가 통째로 안 돌아 "클릭이 안 먹는" 것처럼 보이므로 감싼다.
+ * 캡처는 끌기를 매끄럽게 할 뿐이라 실패해도 기능은 유지된다.
+ */
+function capture(el: Element | null, pointerId: number): void {
+  try {
+    (el as Element & { setPointerCapture?: (id: number) => void })?.setPointerCapture?.(
+      pointerId,
+    );
+  } catch {
+    /* 캡처가 안 되어도 계속 진행한다 */
+  }
+}
+
 export function SketchCanvas(): JSX.Element {
   const {
     settings,
@@ -177,6 +192,8 @@ export function SketchCanvas(): JSX.Element {
   const [rect, setRect] = useState<{ a: Pt; b: Pt } | null>(null);
   const [typed, setTyped] = useState('');
   const [view, setView] = useState<ViewBox | null>(null);
+  /** 포인터 처리에서 쓰는 최신 viewBox */
+  const vbRef = useRef<ViewBox>({ x: 0, y: 0, w: 12000, h: 9000 });
 
   const ext = useMemo(() => exteriorEdgeIds(sketch), [sketch]);
   const issues = useMemo(() => validateSketch(sketch), [sketch]);
@@ -244,33 +261,41 @@ export function SketchCanvas(): JSX.Element {
   }, [fitView]);
 
   const vb = view ?? fitView();
+  vbRef.current = vb;
   const k = vb.w / 1000;
   const fs = (v: number): number => v * k;
 
-  const toWorld = useCallback((e: { clientX: number; clientY: number }): Pt => {
-    const g = gRef.current;
-    const svg = g?.ownerSVGElement;
-    if (!g || !svg) return { x: 0, y: 0 };
-    const pt = svg.createSVGPoint();
-    pt.x = e.clientX;
-    pt.y = e.clientY;
-    const m = g.getScreenCTM();
-    if (!m) return { x: 0, y: 0 };
-    const q = pt.matrixTransform(m.inverse());
-    return { x: q.x, y: q.y };
-  }, []);
+  /**
+   * 화면 좌표 → 사용자 좌표.
+   *
+   * getScreenCTM() 은 내장 뷰어(iframe)처럼 바깥에서 변형이 걸린 자리에서
+   * null 을 주거나 어긋난 값을 줄 수 있다. 그러면 모든 클릭이 원점으로 떨어져
+   * "클릭이 안 먹는" 것처럼 보인다. 그래서 요소의 실제 사각형과 viewBox 로
+   * 직접 계산한다 (preserveAspectRatio 기본값 xMidYMid meet 기준).
+   */
+  const toView = useCallback(
+    (e: { clientX: number; clientY: number }): Pt => {
+      const svg = svgRef.current;
+      if (!svg) return { x: vbRef.current.x, y: vbRef.current.y };
+      const r = svg.getBoundingClientRect();
+      const box = vbRef.current;
+      if (r.width < 1 || r.height < 1) return { x: box.x, y: box.y };
+      const sc = Math.min(r.width / box.w, r.height / box.h);
+      const ox = r.left + (r.width - box.w * sc) / 2;
+      const oy = r.top + (r.height - box.h * sc) / 2;
+      return { x: box.x + (e.clientX - ox) / sc, y: box.y + (e.clientY - oy) / sc };
+    },
+    [],
+  );
 
-  const toView = useCallback((e: { clientX: number; clientY: number }): Pt => {
-    const svg = svgRef.current;
-    if (!svg) return { x: 0, y: 0 };
-    const pt = svg.createSVGPoint();
-    pt.x = e.clientX;
-    pt.y = e.clientY;
-    const m = svg.getScreenCTM();
-    if (!m) return { x: 0, y: 0 };
-    const q = pt.matrixTransform(m.inverse());
-    return { x: q.x, y: q.y };
-  }, []);
+  /** 안쪽 g 가 scale(1,-1) 이라 y 부호를 뒤집는다 */
+  const toWorld = useCallback(
+    (e: { clientX: number; clientY: number }): Pt => {
+      const v = toView(e);
+      return { x: v.x, y: -v.y };
+    },
+    [toView],
+  );
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -609,7 +634,7 @@ export function SketchCanvas(): JSX.Element {
   const onDown = (e: React.PointerEvent): void => {
     if (e.button === 1 || e.button === 2 || spaceRef.current) {
       const v = toView(e);
-      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      capture(e.currentTarget as Element, e.pointerId);
       beginDrag(e, { kind: 'PAN', sx: v.x, sy: v.y, vb });
       return;
     }
@@ -617,14 +642,13 @@ export function SketchCanvas(): JSX.Element {
     const raw = toWorld(e);
 
     if (tool === 'RECT') {
-      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      capture(e.currentTarget as Element, e.pointerId);
       const sr = snap(sketch, raw, { ...snapOpts, from: null, ortho: false });
       beginDrag(e, { kind: 'RECT', a: sr.point });
       return;
     }
 
     if (tool === 'WALL') {
-      (e.currentTarget as Element).setPointerCapture(e.pointerId);
       const sr = snap(sketch, raw, snapOpts);
       penDownRef.current = { x: e.clientX, y: e.clientY };
       if (!pen) {
@@ -634,6 +658,7 @@ export function SketchCanvas(): JSX.Element {
         setPen(sr.kind === 'NODE' ? null : sr.point);
       }
       setTyped('');
+      capture(e.currentTarget as Element, e.pointerId);
       return;
     }
 
@@ -652,7 +677,7 @@ export function SketchCanvas(): JSX.Element {
     }
 
     // 빈 곳: 스케치업처럼 좌드래그는 범위 선택, 화면 이동은 가운데 버튼이나 스페이스
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    capture(e.currentTarget as Element, e.pointerId);
     if (spaceRef.current) {
       const v = toView(e);
       beginDrag(e, { kind: 'PAN', sx: v.x, sy: v.y, vb });
@@ -777,7 +802,7 @@ export function SketchCanvas(): JSX.Element {
   const startNodeDrag = (e: React.PointerEvent, id: string): void => {
     if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
-    (e.target as Element).setPointerCapture(e.pointerId);
+    capture(e.target as Element, e.pointerId);
     beginDrag(e, { kind: 'NODE', id });
   };
 
@@ -790,7 +815,7 @@ export function SketchCanvas(): JSX.Element {
     }
     if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
-    (e.target as Element).setPointerCapture(e.pointerId);
+    capture(e.target as Element, e.pointerId);
     select({ kind: 'WALL', id });
     const edge = sketch.edges.find((x) => x.id === id);
     const a = edge ? nodePt(sketch, edge.a) : null;
@@ -825,7 +850,7 @@ export function SketchCanvas(): JSX.Element {
     }
     if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
-    (e.target as Element).setPointerCapture(e.pointerId);
+    capture(e.target as Element, e.pointerId);
     select({ kind: 'OPENING', wallId, id: o.id });
     const seg = segs.find((x) => x.id === wallId);
     if (!seg) return;
@@ -1124,7 +1149,7 @@ export function SketchCanvas(): JSX.Element {
                     style={{ cursor: Math.abs(u.x) > 0.5 ? 'ew-resize' : 'ns-resize' }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      (e.target as Element).setPointerCapture(e.pointerId);
+                      capture(e.target as Element, e.pointerId);
                       beginDrag(e, { kind: 'END', wallId: selWall, nodeId: en.nodeId });
                     }}
                   />
@@ -1212,6 +1237,17 @@ export function SketchCanvas(): JSX.Element {
             <g style={{ pointerEvents: 'none' }}>
               <circle cx={pen.x} cy={pen.y} r={fs(6)} fill={p.selection} />
               <circle cx={pen.x} cy={pen.y} r={fs(11)} fill="none" stroke={p.selection} strokeWidth={fs(1.4)} opacity={0.5} />
+              <text
+                x={pen.x}
+                y={pen.y - fs(18)}
+                fontSize={fs(10)}
+                fill={p.selection}
+                fontWeight={700}
+                textAnchor="middle"
+                transform={`scale(1,-1) translate(0,${-2 * (pen.y - fs(18))})`}
+              >
+                시작
+              </text>
             </g>
           )}
 
@@ -1267,6 +1303,46 @@ export function SketchCanvas(): JSX.Element {
           )}
         </g>
       </svg>
+
+      <div className="canvas-status">
+        <span className="cs-tool">
+          {tool === 'WALL'
+            ? '벽'
+            : tool === 'RECT'
+              ? '사각형'
+              : tool === 'DOOR'
+                ? '문'
+                : tool === 'WINDOW'
+                  ? '창'
+                  : tool === 'SPACE'
+                    ? '공간'
+                    : tool === 'ERASE'
+                      ? '지우기'
+                      : '선택'}
+        </span>
+        <span className="cs-step">
+          {tool === 'WALL'
+            ? pen
+              ? '끝점을 클릭하세요 · Esc 로 끊기'
+              : '시작점을 클릭하세요'
+            : tool === 'RECT'
+              ? '끌어서 방을 만듭니다'
+              : placing
+                ? hostHit
+                  ? '클릭하면 여기에 달립니다'
+                  : '벽 위로 가져가세요'
+                : tool === 'ERASE'
+                  ? '지울 것을 클릭하세요'
+                  : selection
+                    ? '선택됨 — 끌어서 옮기거나 화살표로 미세조정'
+                    : '요소를 클릭하세요'}
+        </span>
+        {hover && (hover.kind === 'NODE' || hover.kind === 'MID' || hover.kind === 'EDGE') && (
+          <span className="cs-snap">
+            {hover.kind === 'NODE' ? '끝점' : hover.kind === 'MID' ? '중간점' : '모서리 위'}
+          </span>
+        )}
+      </div>
 
       <div className="vcb">
         <span className="vcb-label">길이</span>
