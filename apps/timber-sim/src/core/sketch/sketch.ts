@@ -540,6 +540,8 @@ export function defaultSketch(): Sketch {
         width: 900,
         sillHeight: 0,
         height: 2100,
+        hinge: 'START',
+        swing: 'NEG',
       },
     ],
   });
@@ -547,7 +549,16 @@ export function defaultSketch(): Sketch {
   const south = s.edges[0]!;
   s = updateEdge(s, south.id, {
     openings: [
-      { id: `${south.id}-o1`, kind: 'DOOR', offset: 900, width: 900, sillHeight: 0, height: 2100 },
+      {
+        id: `${south.id}-o1`,
+        kind: 'DOOR',
+        offset: 900,
+        width: 900,
+        sillHeight: 0,
+        height: 2100,
+        hinge: 'END',
+        swing: 'POS',
+      },
       { id: `${south.id}-o2`, kind: 'WINDOW', offset: 5200, width: 1800, sillHeight: 900, height: 1200 },
     ],
   });

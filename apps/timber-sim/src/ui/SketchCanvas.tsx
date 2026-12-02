@@ -171,7 +171,7 @@ function doorSymbol(
   width: number,
   hinge: Hinge,
   swing: Swing,
-): { hingePt: Pt; tip: Pt; other: Pt; arc: string } {
+): { hingePt: Pt; tip: Pt; other: Pt; arc: string; sector: string } {
   const hingePt = hinge === 'START' ? oa : ob;
   const other = hinge === 'START' ? ob : oa;
   const sgn = swing === 'POS' ? 1 : -1;
@@ -184,6 +184,10 @@ function doorSymbol(
     tip,
     other,
     arc: `M ${tip.x} ${tip.y} A ${width} ${width} 0 0 ${sweep} ${other.x} ${other.y}`,
+    // 열리는 쪽을 한눈에 보이게 하는 부채꼴
+    sector:
+      `M ${hingePt.x} ${hingePt.y} L ${tip.x} ${tip.y} ` +
+      `A ${width} ${width} 0 0 ${sweep} ${other.x} ${other.y} Z`,
   };
 }
 
@@ -1097,17 +1101,19 @@ export function SketchCanvas(): JSX.Element {
                           );
                           return (
                             <>
+                              {/* 열리는 쪽 — 옅은 부채꼴 */}
+                              <path d={sym.sector} fill={oc} opacity={0.08} stroke="none" />
+                              {/* 열림 궤적 */}
+                              <path d={sym.arc} fill="none" stroke={oc} strokeWidth={fs(1.1)} />
+                              {/* 문짝 */}
                               <line
                                 x1={sym.hingePt.x} y1={sym.hingePt.y}
                                 x2={sym.tip.x} y2={sym.tip.y}
-                                stroke={oc} strokeWidth={fs(2.2)}
+                                stroke={oc} strokeWidth={fs(3.4)} strokeLinecap="butt"
                               />
-                              <path
-                                d={sym.arc}
-                                fill="none" stroke={oc} strokeWidth={fs(1.2)}
-                                strokeDasharray={`${fs(5)} ${fs(4)}`}
-                              />
-                              <circle cx={sym.hingePt.x} cy={sym.hingePt.y} r={fs(2.2)} fill={oc} />
+                              {on && (
+                                <circle cx={sym.hingePt.x} cy={sym.hingePt.y} r={fs(3)} fill={oc} />
+                              )}
                             </>
                           );
                         })()
@@ -1163,26 +1169,32 @@ export function SketchCanvas(): JSX.Element {
             );
           })}
 
-          {/* 절점 — 벽을 고르면 커진다 */}
+          {/* 절점 — 고르거나 가리킨 벽의 끝점에만 둔다. 그냥 모서리에는 아무 표시도 하지 않는다. */}
           {tool === 'SELECT' &&
-            sketch.nodes.map((n) => {
-              const onSel =
-                !!selWall &&
-                sketch.edges.some((x) => x.id === selWall && (x.a === n.id || x.b === n.id));
-              return (
-                <circle
-                  key={n.id}
-                  cx={n.x}
-                  cy={n.y}
-                  r={fs(onSel ? 6 : 3.4)}
-                  fill={p.surface}
-                  stroke={onSel ? p.selection : p.textSecondary}
-                  strokeWidth={fs(onSel ? 1.8 : 1)}
-                  style={{ cursor: 'grab' }}
-                  onPointerDown={(e) => startNodeDrag(e, n.id)}
-                />
-              );
-            })}
+            sketch.nodes
+              .filter((n) =>
+                sketch.edges.some(
+                  (x) => (x.id === selWall || x.id === hoverId) && (x.a === n.id || x.b === n.id),
+                ),
+              )
+              .map((n) => {
+                const onSel =
+                  !!selWall &&
+                  sketch.edges.some((x) => x.id === selWall && (x.a === n.id || x.b === n.id));
+                return (
+                  <circle
+                    key={n.id}
+                    cx={n.x}
+                    cy={n.y}
+                    r={fs(onSel ? 6 : 4)}
+                    fill={p.surface}
+                    stroke={onSel ? p.selection : p.textSecondary}
+                    strokeWidth={fs(onSel ? 1.8 : 1.2)}
+                    style={{ cursor: 'grab' }}
+                    onPointerDown={(e) => startNodeDrag(e, n.id)}
+                  />
+                );
+              })}
 
           {/* 선택한 벽의 조작점 */}
           {(() => {
@@ -1252,14 +1264,12 @@ export function SketchCanvas(): JSX.Element {
                     <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={p.selection} strokeWidth={h.thickness} opacity={0.25} />
                     {sym && (
                       <>
+                        <path d={sym.sector} fill={p.selection} opacity={0.12} stroke="none" />
+                        <path d={sym.arc} fill="none" stroke={p.selection} strokeWidth={fs(1.3)} />
                         <line
                           x1={sym.hingePt.x} y1={sym.hingePt.y}
                           x2={sym.tip.x} y2={sym.tip.y}
-                          stroke={p.selection} strokeWidth={fs(2.4)}
-                        />
-                        <path
-                          d={sym.arc} fill="none" stroke={p.selection}
-                          strokeWidth={fs(1.4)} strokeDasharray={`${fs(5)} ${fs(4)}`}
+                          stroke={p.selection} strokeWidth={fs(3.4)} strokeLinecap="butt"
                         />
                         <circle cx={sym.hingePt.x} cy={sym.hingePt.y} r={fs(3)} fill={p.selection} />
                       </>
