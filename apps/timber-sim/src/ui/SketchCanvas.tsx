@@ -5,6 +5,9 @@ import {
   mergeNodes,
   moveNode,
   pushWall,
+  detachEdge,
+  translateEdge,
+  duplicateEdge,
   nodePt,
   removeEdge,
   segments,
@@ -48,6 +51,19 @@ type DragInfo =
       start: Pt;
       n: Pt;
       base: Sketch;
+    }
+  /** 이동 도구 — 벽을 통째로 옮기거나 복사한다 */
+  | {
+      kind: 'MOVE';
+      id: string;
+      start: Pt;
+      base: Sketch;
+      /** 이웃에서 떼어 자유롭게 옮긴다 (Shift) 또는 복사한다 (Ctrl) */
+      mode: 'PUSH' | 'FREE' | 'COPY';
+      /** 격자 무시 (Alt) */
+      noSnap: boolean;
+      /** 복사본이 만들어졌으면 그 id */
+      copyId?: string;
     }
   /** 개구부를 벽 위에서 미끄러뜨린다 */
   | { kind: 'OPENING'; wallId: string; id: string; grab: number }
@@ -786,6 +802,44 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
 
+    if (info.kind === 'MOVE') {
+      const g = info.noSnap ? 0 : sketchGrid;
+      const snapTo = (v: number): number => (g > 0 ? Math.round(v / g) * g : v);
+      if (info.mode === 'PUSH') {
+        const e0 = info.base.edges.find((x) => x.id === info.id);
+        const a0 = e0 ? nodePt(info.base, e0.a) : null;
+        const b0 = e0 ? nodePt(info.base, e0.b) : null;
+        if (!a0 || !b0) return;
+        const L = dist(a0, b0) || 1;
+        const u = { x: (b0.x - a0.x) / L, y: (b0.y - a0.y) / L };
+        const nv = { x: -u.y, y: u.x };
+        const t = (raw.x - info.start.x) * nv.x + (raw.y - info.start.y) * nv.y;
+        const next = pushWall(info.base, info.id, t, g);
+        setSketchLive(next);
+        return;
+      }
+      // 자유 이동 / 복사 — 직각을 지키려고 더 많이 움직인 축으로만 간다
+      let dx = raw.x - info.start.x;
+      let dy = raw.y - info.start.y;
+      if (!e.shiftKey && Math.abs(dx) > Math.abs(dy)) dy = 0;
+      else if (!e.shiftKey) dx = 0;
+      dx = snapTo(dx);
+      dy = snapTo(dy);
+      if (info.mode === 'COPY') {
+        if (!info.copyId) {
+          const r = duplicateEdge(info.base, info.id, 0, 0);
+          info.copyId = r.edgeId;
+          info.base = r.sketch;
+          select({ kind: 'WALL', id: r.edgeId });
+        }
+        setSketchLive(translateEdge(info.base, info.copyId, dx, dy));
+        return;
+      }
+      const detached = detachEdge(info.base, info.id);
+      setSketchLive(translateEdge(detached, info.id, dx, dy));
+      return;
+    }
+
     if (info.kind === 'WALL') {
       const dx = raw.x - info.start.x;
       const dy = raw.y - info.start.y;
@@ -1004,23 +1058,44 @@ export function SketchCanvas(): JSX.Element {
       select(null);
       return;
     }
-    if (tool !== 'SELECT' || e.button !== 0) return;
+    if (e.button !== 0) return;
+    if (tool === 'MOVE') {
+      e.stopPropagation();
+      capture(e.target as Element, e.pointerId);
+      select({ kind: 'WALL', id });
+      const mode: 'PUSH' | 'FREE' | 'COPY' = e.ctrlKey || e.metaKey
+        ? 'COPY'
+        : e.shiftKey
+          ? 'FREE'
+          : 'PUSH';
+      beginDrag(e, {
+        kind: 'MOVE',
+        id,
+        start: toWorld(e),
+        base: sketch,
+        mode,
+        noSnap: e.altKey,
+      });
+      return;
+    }
+    if (tool !== 'SELECT') return;
+    // 선택 도구는 고르기만 한다. 끌어도 벽이 움직이지 않는다 (옮기려면 M).
     e.stopPropagation();
-    capture(e.target as Element, e.pointerId);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      // Ctrl/Shift 클릭 — 선택에 더하고 빼기
+      const cur =
+        selection?.kind === 'WALLS'
+          ? selection.ids
+          : selection?.kind === 'WALL'
+            ? [selection.id]
+            : [];
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      if (next.length === 0) select(null);
+      else if (next.length === 1) select({ kind: 'WALL', id: next[0]! });
+      else select({ kind: 'WALLS', ids: next });
+      return;
+    }
     select({ kind: 'WALL', id });
-    const edge = sketch.edges.find((x) => x.id === id);
-    const a = edge ? nodePt(sketch, edge.a) : null;
-    const b = edge ? nodePt(sketch, edge.b) : null;
-    if (!a || !b || !edge) return;
-    const L = dist(a, b);
-    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
-    beginDrag(e, {
-      kind: 'WALL',
-      id,
-      start: toWorld(e),
-      n: { x: -u.y, y: u.x },
-      base: sketch,
-    });
   };
 
   /** 개구부 옆선 그립 — 끌면 폭이 바뀐다 */
@@ -1625,6 +1700,8 @@ export function SketchCanvas(): JSX.Element {
             ? '벽'
             : tool === 'RECT'
               ? '사각형'
+              : tool === 'MOVE'
+              ? '이동'
               : tool === 'SPLIT'
               ? '나누기'
               : tool === 'CASED'
@@ -1640,7 +1717,11 @@ export function SketchCanvas(): JSX.Element {
                       : '선택'}
         </span>
         <span className="cs-step">
-          {tool === 'SPLIT'
+          {tool === 'MOVE'
+            ? selection?.kind === 'WALL' || dragKind === 'MOVE'
+              ? '끌어서 옮깁니다 · Ctrl 복사 · Shift 떼어서 혼자 · Alt 격자 무시'
+              : '옮길 벽을 끌어 보세요 · Ctrl 복사 · Shift 떼어서 혼자 · Alt 격자 무시'
+            : tool === 'SPLIT'
             ? splitErr
               ? splitErr
               : splitAt

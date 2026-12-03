@@ -23,6 +23,7 @@ import { palette } from './theme';
 
 const TOOL_ICON: Record<BimTool, string> = {
   SELECT: '↖',
+  MOVE: '✥',
   WALL: '╱',
   RECT: '▭',
   DOOR: '◧',
@@ -34,7 +35,8 @@ const TOOL_ICON: Record<BimTool, string> = {
 };
 
 const TOOL_HINT: Record<BimTool, string> = {
-  SELECT: '요소를 고릅니다. 빈 곳을 끌면 범위 선택 — 왼→오른쪽은 완전히 들어온 것만, 오른→왼쪽은 걸친 것까지.',
+  SELECT: '고르기만 합니다 — 끌어도 움직이지 않습니다. 옮기려면 M(이동). 빈 곳을 끌면 범위 선택: 왼→오른쪽은 완전히 들어온 것만, 오른→왼쪽은 걸친 것까지.',
+  MOVE: '끌어서 옮깁니다. Ctrl 복사 · Shift 이웃에서 떼어 혼자 이동 · Alt 격자 무시.',
   WALL: '클릭해서 벽을 잇습니다. 숫자 입력 후 Enter 로 길이 지정, Esc 로 끊기.',
   RECT: '끌어서 사각형 방을 한 번에 만듭니다.',
   DOOR: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 문이 달리고 3D 에 개구부와 문짝이 생깁니다.',
@@ -46,9 +48,10 @@ const TOOL_HINT: Record<BimTool, string> = {
 };
 
 const GRIDS = [50, 100, 200, 300, 406, 500, 610];
-const TOOLS: BimTool[] = ['SELECT', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'CASED', 'SPLIT', 'SPACE', 'ERASE'];
+const TOOLS: BimTool[] = ['SELECT', 'MOVE', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'CASED', 'SPLIT', 'SPACE', 'ERASE'];
 const TOOL_KEY: Record<BimTool, string> = {
   SELECT: 'Space',
+  MOVE: 'M',
   WALL: 'L',
   RECT: 'R',
   DOOR: 'D',
@@ -87,6 +90,7 @@ export function Ribbon(): JSX.Element {
    */
   useEffect(() => {
     const keyToTool: Record<string, BimTool> = {
+      m: 'MOVE',
       l: 'WALL',
       r: 'RECT',
       d: 'DOOR',

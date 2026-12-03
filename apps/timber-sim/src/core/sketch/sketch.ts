@@ -228,6 +228,80 @@ export function setEdgeLength(
   return { sketch: updateEdge(next, e.id, { openings: moved }) };
 }
 
+/**
+ * 벽을 이웃에서 떼어 낸다 (이동 도구의 Shift).
+ * 끝점을 공유하던 다른 벽은 제자리에 남고, 이 벽만 제 절점을 갖는다.
+ */
+export function detachEdge(s: Sketch, edgeId: string): Sketch {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return s;
+  const shared = (nodeId: string): boolean =>
+    s.edges.some((x) => x.id !== edgeId && (x.a === nodeId || x.b === nodeId));
+  const nodes = [...s.nodes];
+  let a = e.a;
+  let b = e.b;
+  if (shared(e.a)) {
+    const p = nodePt(s, e.a);
+    if (p) {
+      const n: SketchNode = { id: nid(), x: p.x, y: p.y };
+      nodes.push(n);
+      a = n.id;
+    }
+  }
+  if (shared(e.b)) {
+    const p = nodePt(s, e.b);
+    if (p) {
+      const n: SketchNode = { id: nid(), x: p.x, y: p.y };
+      nodes.push(n);
+      b = n.id;
+    }
+  }
+  if (a === e.a && b === e.b) return s;
+  return { nodes, edges: s.edges.map((x) => (x.id === edgeId ? { ...x, a, b } : x)) };
+}
+
+/** 벽을 통째로 옮긴다. 끝점을 공유하는 이웃 벽은 따라 늘어난다. */
+export function translateEdge(s: Sketch, edgeId: string, dx: number, dy: number): Sketch {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return s;
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return s;
+  let next = moveNode(s, e.a, { x: a.x + dx, y: a.y + dy });
+  next = moveNode(next, e.b, { x: b.x + dx, y: b.y + dy });
+  return next;
+}
+
+/**
+ * 벽을 복사해 옮겨 놓는다 (이동 도구의 Ctrl).
+ * 복사본은 제 절점을 갖고 개구부까지 그대로 따라온다.
+ */
+export function duplicateEdge(
+  s: Sketch,
+  edgeId: string,
+  dx: number,
+  dy: number,
+): { sketch: Sketch; edgeId: string } {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return { sketch: s, edgeId };
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return { sketch: s, edgeId };
+  const na: SketchNode = { id: nid(), x: a.x + dx, y: a.y + dy };
+  const nb: SketchNode = { id: nid(), x: b.x + dx, y: b.y + dy };
+  const copy: SketchEdge = {
+    ...e,
+    id: eid(),
+    a: na.id,
+    b: nb.id,
+    openings: e.openings.map((o, i) => ({ ...o, id: `${o.id}c${i}` })),
+  };
+  return {
+    sketch: { nodes: [...s.nodes, na, nb], edges: [...s.edges, copy] },
+    edgeId: copy.id,
+  };
+}
+
 export function removeEdge(s: Sketch, edgeId: string): Sketch {
   const edges = s.edges.filter((e) => e.id !== edgeId);
   const used = new Set(edges.flatMap((e) => [e.a, e.b]));

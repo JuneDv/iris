@@ -20,6 +20,9 @@ import {
   pushWall,
   splitEdge,
   setEdgeLength,
+  detachEdge,
+  translateEdge,
+  duplicateEdge,
   nodePt,
   MIN_WALL_LENGTH,
   type Sketch,
@@ -447,5 +450,51 @@ describe('벽 길이를 숫자로 지정', () => {
     });
     const r = setEdgeLength(s, id, 1500);
     expect('error' in r).toBe(true);
+  });
+});
+
+describe('이동 도구가 쓰는 조작', () => {
+  const south = (s: Sketch) =>
+    segments(s).find((g) => Math.abs(g.a.y) < 1 && Math.abs(g.b.y) < 1)!;
+
+  it('떼어 내면 절점이 갈라지고 이웃은 제자리에 남는다', () => {
+    const s = rectSketch(8000, 6000);
+    const id = south(s).id;
+    const d = detachEdge(s, id);
+    expect(d.nodes.length).toBe(s.nodes.length + 2);
+    const e = d.edges.find((x) => x.id === id)!;
+    const before = s.edges.find((x) => x.id === id)!;
+    expect(e.a).not.toBe(before.a);
+    expect(e.b).not.toBe(before.b);
+    // 이웃 벽 길이는 그대로
+    const moved = translateEdge(d, id, 0, -1000);
+    for (const x of moved.edges) {
+      if (x.id === id) continue;
+      expect(edgeLength(moved, x)).toBeCloseTo(edgeLength(s, x), 6);
+    }
+  });
+
+  it('떼지 않고 옮기면 이웃 벽이 따라 늘어난다', () => {
+    const s = rectSketch(8000, 6000);
+    const id = south(s).id;
+    const moved = translateEdge(s, id, 0, -1000);
+    const side = moved.edges.find((x) => x.id !== id && edgeLength(moved, x) !== 8000)!;
+    expect(edgeLength(moved, side)).toBeCloseTo(7000, 6);
+  });
+
+  it('복사하면 벽이 하나 늘고 개구부도 따라온다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = south(s).id;
+    s = updateEdge(s, id, {
+      openings: [{ id: 'a', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 }],
+    });
+    const r = duplicateEdge(s, id, 0, -1500);
+    expect(r.sketch.edges).toHaveLength(s.edges.length + 1);
+    const copy = r.sketch.edges.find((x) => x.id === r.edgeId)!;
+    expect(copy.openings).toHaveLength(1);
+    expect(copy.openings[0]!.id).not.toBe('a');
+    expect(edgeLength(r.sketch, copy)).toBeCloseTo(8000, 6);
+    // 원본은 그대로
+    expect(edgeLength(r.sketch, r.sketch.edges.find((x) => x.id === id)!)).toBeCloseTo(8000, 6);
   });
 });

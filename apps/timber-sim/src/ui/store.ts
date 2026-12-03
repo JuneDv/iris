@@ -12,6 +12,7 @@ export type ColorMode = 'PART' | 'HIGHLIGHT' | 'MONO';
 /** 리본 도구 */
 export type BimTool =
   | 'SELECT'
+  | 'MOVE'
   | 'WALL'
   | 'RECT'
   | 'DOOR'
@@ -23,6 +24,7 @@ export type BimTool =
 
 export const TOOL_LABEL: Record<BimTool, string> = {
   SELECT: '선택',
+  MOVE: '이동',
   WALL: '벽',
   RECT: '사각형',
   DOOR: '문',
