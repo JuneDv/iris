@@ -241,7 +241,9 @@ export const useApp = create<AppState>((set, get) => ({
       selection: null,
     });
   },
-  setTool: (tool) => set({ tool, selection: null, busy: false }),
+  // 도구를 바꿔도 고른 것은 그대로 둔다.
+  // 고르고 → M 눌러 옮기는 흐름이 BIM 툴의 기본이다.
+  setTool: (tool) => set({ tool, busy: false }),
   setBusy: (busy) => set({ busy }),
   setSketchGrid: (sketchGrid) => set({ sketchGrid }),
   setTab: (tab) => set({ tab }),

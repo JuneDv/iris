@@ -556,3 +556,16 @@ em.kbd {
   font-size: 10.5px;
   color: var(--text-secondary);
 }
+
+/* 조작이 거절됐을 때 잠깐 띄우는 말 */
+.cs-flash {
+  margin-left: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+  font-weight: 600;
+}
+.warn-note {
+  color: var(--warning);
+}

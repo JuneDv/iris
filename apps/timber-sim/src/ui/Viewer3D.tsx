@@ -517,7 +517,9 @@ export function Viewer3D(): JSX.Element {
             onPick={pick}
             {...(editable && !drillToMember
               ? {
-                  onDown: beginWallDrag,
+                  // 평면과 같게 — 이동 도구일 때만 끌어서 민다.
+                  // 선택 도구에서는 클릭해도 고르기만 한다.
+                  ...(tool === 'MOVE' ? { onDown: beginWallDrag } : {}),
                   onHover: (id: string | null) =>
                     setHoverWall(id ? wallIdOf(id) : null),
                 }
@@ -662,7 +664,12 @@ export function Viewer3D(): JSX.Element {
       )}
 
       <div className="nav-hint">
-        {editable && !drillToMember ? '벽을 끌면 밀립니다 · ' : ''}가운데 끌기 회전 · 오른쪽 끌기 이동 · 휠 확대
+        {editable && !drillToMember
+          ? tool === 'MOVE'
+            ? '벽을 끌면 밀립니다 · '
+            : '고르기만 합니다 (M 누르면 이동) · '
+          : ''}
+        가운데 끌기 회전 · 오른쪽 끌기 이동 · 휠 확대
         {orbitWithLeft ? ' · 왼쪽 끌기 회전(궤도 켬)' : ''}
       </div>
 

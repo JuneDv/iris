@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addEdge,
+  emptySketch,
   exteriorEdgeIds,
   mergeNodes,
   moveNode,
@@ -12,6 +13,9 @@ import {
   removeEdge,
   segments,
   snap,
+  snapAnchors,
+  snapTranslation,
+  type SnapHit,
   setEdgeLength,
   splitEdge,
   updateEdge,
@@ -270,6 +274,16 @@ export function SketchCanvas(): JSX.Element {
   const [dragKind, setDragKind] = useState<string | null>(null);
   /** 값 입력 상자에 띄울 지금 치수 */
   const [vcb, setVcb] = useState<number | null>(null);
+  /** 객체 스냅이 물린 자리 — 표식과 정렬선을 그린다 */
+  const [snapHits, setSnapHits] = useState<SnapHit[]>([]);
+  /** 조작이 거절됐을 때 잠깐 띄우는 말 */
+  const [hint, setHint] = useState<string | null>(null);
+  const hintTimer = useRef<number | null>(null);
+  const flash = useCallback((m: string) => {
+    setHint(m);
+    if (hintTimer.current) window.clearTimeout(hintTimer.current);
+    hintTimer.current = window.setTimeout(() => setHint(null), 2600);
+  }, []);
   /** 벽 도구에서 누른 지점 — 눌러끌기로도 벽을 그릴 수 있게 */
   const penDownRef = useRef<{ x: number; y: number } | null>(null);
   /** Shift 를 누른 채 빈 곳을 끌면 화면 이동 (가운데 버튼과 같다) */
@@ -444,7 +458,8 @@ export function SketchCanvas(): JSX.Element {
         if (pr.distance > bestD) continue;
         const L = dist(seg.a, seg.b);
         const half = width / 2;
-        const margin = 120;
+        // 골조가 요구하는 단부 여유와 같은 값을 쓴다 (전에는 120 으로 달랐다)
+        const margin = OPENING_CLEAR;
         if (L < width + 2 * margin) continue;
 
         const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
@@ -843,7 +858,20 @@ export function SketchCanvas(): JSX.Element {
     const info = d.info;
 
     if (info.kind === 'NODE') {
-      const next = moveNode(sketch, info.id, sr.point);
+      let to = sr.point;
+      const cur = nodePt(sketch, info.id);
+      if (cur) {
+        const anchors = snapAnchors(sketch, new Set([info.id]));
+        const r = snapTranslation(
+          [cur],
+          anchors,
+          { x: to.x - cur.x, y: to.y - cur.y },
+          snapOpts.nodeTol,
+        );
+        to = { x: cur.x + r.delta.x, y: cur.y + r.delta.y };
+        setSnapHits(r.hits);
+      }
+      const next = moveNode(sketch, info.id, to);
       const bad = tooShortWalls(next);
       if (bad.length > 0) {
         setBlocked(bad[0]!.id);
@@ -957,6 +985,20 @@ export function SketchCanvas(): JSX.Element {
       else if (!e.shiftKey) dx = 0;
       dx = snapTo(dx);
       dy = snapTo(dy);
+      // 다른 벽의 끝점·중점에 물린다. 격자보다 객체 스냅이 우선이다.
+      if (!info.noSnap) {
+        const e0 = info.base.edges.find((x) => x.id === info.id);
+        const a0 = e0 ? nodePt(info.base, e0.a) : null;
+        const b0 = e0 ? nodePt(info.base, e0.b) : null;
+        if (e0 && a0 && b0) {
+          const mv = [a0, b0, { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 }];
+          const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]));
+          const r = snapTranslation(mv, anchors, { x: dx, y: dy }, snapOpts.nodeTol);
+          dx = r.delta.x;
+          dy = r.delta.y;
+          setSnapHits(r.hits);
+        }
+      } else setSnapHits([]);
       const mag = Math.hypot(dx, dy);
       d.live = {
         label: info.mode === 'COPY' ? '복사 거리' : '이동',
@@ -1020,8 +1062,19 @@ export function SketchCanvas(): JSX.Element {
       if (!pen) {
         setPen(sr.point);
       } else if (dist(pen, sr.point) > 1) {
-        setSketch(addEdge(sketch, pen, sr.point, snapOpts.nodeTol));
-        setPen(sr.kind === 'NODE' ? null : sr.point);
+        const before = sketch.edges.length;
+        const next = addEdge(sketch, pen, sr.point, snapOpts.nodeTol);
+        if (next.edges.length === before) {
+          flash(
+            `끝점이 시작점에 붙어 벽이 생기지 않았습니다 — ` +
+              `${Math.round(snapOpts.nodeTol)}mm 보다 길게 찍거나 숫자를 입력하세요`,
+          );
+        } else {
+          setSketch(next);
+          setPen(sr.kind === 'NODE' ? null : sr.point);
+        }
+      } else {
+        flash('같은 자리를 두 번 찍었습니다');
       }
       setTyped('');
       capture(e.currentTarget as Element, e.pointerId);
@@ -1083,6 +1136,7 @@ export function SketchCanvas(): JSX.Element {
     setBlocked(null);
     setVcb(null);
     setTyped('');
+    setSnapHits([]);
     // 벽 도구: 눌러끌기로도 한 구간이 그어진다
     if (tool === 'WALL' && pen && penDownRef.current) {
       const moved = Math.hypot(
@@ -1862,6 +1916,46 @@ export function SketchCanvas(): JSX.Element {
             );
           })()}
 
+          {/* 객체 스냅 표식 — 붙은 점과 정렬선 */}
+          {snapHits.length > 0 && (
+            <g style={{ pointerEvents: 'none' }}>
+              {snapHits.map((h, i) => {
+                const far = Math.max(vb.w, vb.h);
+                if (h.kind === 'POINT') {
+                  const r = fs(5);
+                  return (
+                    <g key={i}>
+                      <rect
+                        x={h.at.x - r}
+                        y={h.at.y - r}
+                        width={r * 2}
+                        height={r * 2}
+                        fill="none"
+                        stroke={p.status.good}
+                        strokeWidth={fs(2)}
+                      />
+                      <circle cx={h.at.x} cy={h.at.y} r={fs(1.6)} fill={p.status.good} />
+                    </g>
+                  );
+                }
+                const vertical = h.kind === 'ALIGN_X';
+                return (
+                  <line
+                    key={i}
+                    x1={vertical ? h.to.x : h.to.x - far}
+                    y1={vertical ? h.to.y - far : h.to.y}
+                    x2={vertical ? h.to.x : h.to.x + far}
+                    y2={vertical ? h.to.y + far : h.to.y}
+                    stroke={p.status.good}
+                    strokeWidth={fs(1)}
+                    strokeDasharray={`${fs(10)} ${fs(6)}`}
+                    opacity={0.8}
+                  />
+                );
+              })}
+            </g>
+          )}
+
           {/* 범위 선택 */}
           {band && (
             <g style={{ pointerEvents: 'none' }}>
@@ -1936,6 +2030,7 @@ export function SketchCanvas(): JSX.Element {
                     ? '선택됨 — 끌어서 옮기거나 화살표로 미세조정'
                     : '요소를 클릭하세요'}
         </span>
+        {hint && <span className="cs-flash">{hint}</span>}
         {hover && (hover.kind === 'NODE' || hover.kind === 'MID' || hover.kind === 'EDGE') && (
           <span className="cs-snap">
             {hover.kind === 'NODE' ? '끝점' : hover.kind === 'MID' ? '중간점' : '모서리 위'}
@@ -1990,6 +2085,19 @@ export function SketchCanvas(): JSX.Element {
         </button>
         <button type="button" className="mini" onClick={undoSketch} disabled={!canUndo}>
           되돌리기
+        </button>
+        <button
+          type="button"
+          className="mini"
+          title="벽을 모두 지우고 빈 평면에서 시작합니다"
+          onClick={() => {
+            if (sketch.edges.length === 0) return;
+            setSketch(emptySketch());
+            select(null);
+          }}
+          disabled={sketch.edges.length === 0}
+        >
+          비우기
         </button>
         <button type="button" className="mini" onClick={redoSketch} disabled={!canRedo}>
           다시

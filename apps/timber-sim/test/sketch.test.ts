@@ -23,6 +23,8 @@ import {
   detachEdge,
   translateEdge,
   duplicateEdge,
+  snapAnchors,
+  snapTranslation,
   nodePt,
   MIN_WALL_LENGTH,
   type Sketch,
@@ -496,5 +498,46 @@ describe('이동 도구가 쓰는 조작', () => {
     expect(edgeLength(r.sketch, copy)).toBeCloseTo(8000, 6);
     // 원본은 그대로
     expect(edgeLength(r.sketch, r.sketch.edges.find((x) => x.id === id)!)).toBeCloseTo(8000, 6);
+  });
+});
+
+describe('객체 스냅', () => {
+  it('가까이 오면 상대 점에 딱 붙는다', () => {
+    const s = rectSketch(8000, 6000);
+    const anchors = snapAnchors(s, new Set());
+    const moving = [{ x: 0, y: 0 }];
+    // (8000, 0) 모서리에서 40mm 떨어진 자리로 끌면 그 점에 붙는다
+    const r = snapTranslation(moving, anchors, { x: 7960, y: 30 }, 120);
+    expect(r.hits[0]!.kind).toBe('POINT');
+    expect(r.delta.x).toBeCloseTo(8000, 6);
+    expect(r.delta.y).toBeCloseTo(0, 6);
+  });
+
+  it('점에 못 붙으면 축만 맞춰 정렬선을 만든다', () => {
+    const s = rectSketch(8000, 6000);
+    const anchors = snapAnchors(s, new Set());
+    // x 는 8000 근처, y 는 아무 데도 안 걸리는 자리
+    const r = snapTranslation([{ x: 0, y: 0 }], anchors, { x: 7950, y: 2500 }, 120);
+    expect(r.hits.some((h) => h.kind === 'ALIGN_X')).toBe(true);
+    expect(r.delta.x).toBeCloseTo(8000, 6);
+    expect(r.delta.y).toBeCloseTo(2500, 6); // y 는 손대지 않는다
+  });
+
+  it('움직이는 벽 자신의 절점에는 붙지 않는다', () => {
+    const s = rectSketch(8000, 6000);
+    const e = s.edges[0]!;
+    const anchors = snapAnchors(s, new Set([e.a, e.b]));
+    const own = [nodePt(s, e.a)!, nodePt(s, e.b)!];
+    // 제자리에서 20mm 만 움직여도 제 절점에 도로 붙으면 안 된다
+    const r = snapTranslation(own, anchors, { x: 0, y: 20 }, 120);
+    expect(r.hits.every((h) => h.kind !== 'POINT' || h.to.y !== 0)).toBe(true);
+  });
+
+  it('붙을 것이 없으면 이동량을 그대로 둔다', () => {
+    const s = rectSketch(8000, 6000);
+    const anchors = snapAnchors(s, new Set());
+    const r = snapTranslation([{ x: 0, y: 0 }], anchors, { x: 3333, y: 2222 }, 50);
+    expect(r.delta).toEqual({ x: 3333, y: 2222 });
+    expect(r.hits).toHaveLength(0);
   });
 });

@@ -871,3 +871,111 @@ export function defaultSketch(): Sketch {
   });
   return s;
 }
+
+// ─────────────────────────────────────────────────────────────
+// 객체 스냅 — 끌고 있는 것을 다른 것에 물린다
+// ─────────────────────────────────────────────────────────────
+
+export type SnapHitKind = 'POINT' | 'ALIGN_X' | 'ALIGN_Y';
+
+export interface SnapHit {
+  kind: SnapHitKind;
+  /** 끌고 있던 점이 최종적으로 놓인 자리 */
+  at: Pt;
+  /** 붙은 상대 점 */
+  to: Pt;
+}
+
+export interface SnapTranslation {
+  delta: Pt;
+  hits: SnapHit[];
+}
+
+/**
+ * 끌고 있는 점들이 붙을 만한 자리를 모은다.
+ * 움직이는 벽 자신의 절점은 빼야 제자리에 들러붙지 않는다.
+ */
+export function snapAnchors(s: Sketch, skipNodeIds: Set<string>): Pt[] {
+  const out: Pt[] = [];
+  for (const n of s.nodes) {
+    if (skipNodeIds.has(n.id)) continue;
+    out.push({ x: n.x, y: n.y });
+  }
+  for (const e of s.edges) {
+    if (skipNodeIds.has(e.a) && skipNodeIds.has(e.b)) continue;
+    const a = nodePt(s, e.a);
+    const b = nodePt(s, e.b);
+    if (!a || !b) continue;
+    out.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  }
+  return out;
+}
+
+/**
+ * 이동량을 상대 점에 맞춰 보정한다.
+ *
+ *   1) 끌고 있는 점 하나가 상대 점에 tol 안으로 들어오면 그 점에 딱 붙인다.
+ *   2) 점끼리 붙지 않으면 x 나 y 만 맞춰 정렬선을 만든다 (스케치업의 추론선).
+ *
+ * 돌려주는 hits 로 화면에 표식과 정렬선을 그린다.
+ */
+export function snapTranslation(
+  moving: Pt[],
+  anchors: Pt[],
+  delta: Pt,
+  tol: number,
+): SnapTranslation {
+  let best: { d: number; fix: Pt; hit: SnapHit } | null = null;
+  for (const m of moving) {
+    const q = { x: m.x + delta.x, y: m.y + delta.y };
+    for (const t of anchors) {
+      const d = Math.hypot(t.x - q.x, t.y - q.y);
+      if (d > tol) continue;
+      if (!best || d < best.d) {
+        best = {
+          d,
+          fix: { x: delta.x + (t.x - q.x), y: delta.y + (t.y - q.y) },
+          hit: { kind: 'POINT', at: { x: t.x, y: t.y }, to: t },
+        };
+      }
+    }
+  }
+  if (best) return { delta: best.fix, hits: [best.hit] };
+
+  // 점에 못 붙으면 축만 맞춘다
+  const out: SnapHit[] = [];
+  let dx = delta.x;
+  let dy = delta.y;
+  let bx: { d: number; v: number; hit: SnapHit } | null = null;
+  let by: { d: number; v: number; hit: SnapHit } | null = null;
+  for (const m of moving) {
+    const q = { x: m.x + delta.x, y: m.y + delta.y };
+    for (const t of anchors) {
+      const ex = Math.abs(t.x - q.x);
+      if (ex <= tol && (!bx || ex < bx.d)) {
+        bx = {
+          d: ex,
+          v: delta.x + (t.x - q.x),
+          hit: { kind: 'ALIGN_X', at: { x: t.x, y: q.y }, to: t },
+        };
+      }
+      const ey = Math.abs(t.y - q.y);
+      if (ey <= tol && (!by || ey < by.d)) {
+        by = {
+          d: ey,
+          v: delta.y + (t.y - q.y),
+          hit: { kind: 'ALIGN_Y', at: { x: q.x, y: t.y }, to: t },
+        };
+      }
+    }
+  }
+  if (bx) {
+    dx = bx.v;
+    out.push(bx.hit);
+  }
+  if (by) {
+    dy = by.v;
+    out.push(by.hit);
+  }
+  return { delta: { x: dx, y: dy }, hits: out };
+}

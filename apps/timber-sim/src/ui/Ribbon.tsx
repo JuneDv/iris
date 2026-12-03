@@ -20,6 +20,7 @@ import { FIXTURE_LABEL } from '../core/framing/fixtures';
 import { Check, Field, Num, Select } from './Controls';
 import { useApp, TOOL_LABEL, type BimTool } from './store';
 import { palette } from './theme';
+import { OPENING } from '../core/kds/code-data';
 
 const TOOL_ICON: Record<BimTool, string> = {
   SELECT: '↖',
@@ -101,9 +102,16 @@ export function Ribbon(): JSX.Element {
       e: 'ERASE',
     };
     /**
-     * 레빗식 두 글자 별칭. 한 글자는 즉시 먹고, 900ms 안에 한 글자를 더
-     * 치면 두 글자 쪽으로 넘어간다. 그래서 둘 다 받을 수 있다.
+     * 레빗식 두 글자 별칭. 한 글자는 즉시 먹고, 아주 짧은 시간 안에
+     * 한 글자를 더 치면 두 글자 쪽으로 넘어간다.
+     *
+     * 창(260ms)이 좁은 이유: 한 글자 단축키와 섞여 있어서 넓게 잡으면
+     * 도구를 연달아 바꿀 때 엉뚱한 별칭이 걸린다. 이를테면 M 누르고
+     * 잠시 뒤 D 를 누르면 "MD"(선택)가 되어 버린다. 별칭은 한 번에
+     * 다다닥 치는 손버릇이므로 260ms 면 충분하고, 도구를 갈아타는
+     * 보통 속도와는 겹치지 않는다.
      */
+    const ALIAS_MS = 260;
     const alias: Record<string, BimTool> = {
       wa: 'WALL',
       dr: 'DOOR',
@@ -169,7 +177,7 @@ export function Ribbon(): JSX.Element {
       const k = ev.key.toLowerCase();
       if (!/^[a-z]$/.test(k)) return;
       const now = Date.now();
-      buf = now - bufAt < 900 ? (buf + k).slice(-2) : k;
+      buf = now - bufAt < ALIAS_MS ? (buf + k).slice(-2) : k;
       bufAt = now;
       const two = buf.length === 2 ? alias[buf] : undefined;
       if (two) {
@@ -541,6 +549,7 @@ export function PropertiesPanel(): JSX.Element {
   const [anchor, setAnchor] = useState<'START' | 'END'>('START');
   const [lenErr, setLenErr] = useState<string | null>(null);
   const [splitStation, setSplitStation] = useState(1000);
+  const [openingNote, setOpeningNote] = useState<string | null>(null);
 
   if (!selection) {
     return (
@@ -853,18 +862,45 @@ export function PropertiesPanel(): JSX.Element {
     const a = sketch.nodes.find((n) => n.id === edge.a);
     const b = sketch.nodes.find((n) => n.id === edge.b);
     const L = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
-    const setO = (q: Partial<Opening>): void =>
+    /**
+     * 개구부 값 고치기. 벽 밖으로 나가거나 단부 여유를 깨는 값은
+     * 조용히 무시하지 않고 가능한 범위로 자른 뒤 왜 잘렸는지 말한다.
+     */
+    const setO = (q: Partial<Opening>): void => {
+      const clear = OPENING.endClearance.value;
+      const next = { ...o, ...q };
+      const maxW = Math.max(300, L - 2 * clear);
+      let msg: string | null = null;
+      if (next.width > maxW) {
+        msg = `벽 길이 ${Math.round(L)}mm 에서 단부 여유 ${clear}mm 를 빼면 폭은 최대 ${Math.round(maxW)}mm 입니다`;
+        next.width = maxW;
+      }
+      if (next.width < 300) {
+        msg = '개구부 폭은 300mm 보다 작게 할 수 없습니다';
+        next.width = 300;
+      }
+      const maxOff = Math.max(clear, L - next.width - clear);
+      if (next.offset < clear) {
+        msg = `벽 시작점에서 ${clear}mm 안쪽에는 놓을 수 없습니다`;
+        next.offset = clear;
+      } else if (next.offset > maxOff) {
+        msg = `이 폭이면 위치는 최대 ${Math.round(maxOff)}mm 입니다`;
+        next.offset = maxOff;
+      }
+      setOpeningNote(msg);
       setSketch(
         updateEdge(sketch, edge.id, {
-          openings: edge.openings.map((x) => (x.id === o.id ? { ...x, ...q } : x)),
+          openings: edge.openings.map((x) => (x.id === o.id ? next : x)),
         }),
       );
+    };
     const fixtures = design.framing.fixtures.filter((f) => f.openingId.startsWith(o.id));
 
     return (
       <div className="panel-body">
         <section>
           <h3>{OPENING_LABEL[o.kind]} · {o.id}</h3>
+          {openingNote && <p className="note warn-note">{openingNote}</p>}
           <Field label="종류">
             <Select
               value={o.kind}
