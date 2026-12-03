@@ -98,6 +98,8 @@ function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 1 }: 
       args={[undefined, undefined, members.length]}
       onClick={handle}
       onPointerDown={(e) => {
+        // 오른쪽·가운데 버튼은 화면이동·궤도회전이다. 왼쪽만 끌기를 시작한다.
+        if ((e as unknown as { button?: number }).button !== 0) return;
         const i = e.instanceId;
         if (i != null && members[i] && onDown) {
           e.stopPropagation();
@@ -359,6 +361,14 @@ export function Viewer3D(): JSX.Element {
     const ny = (b.x - a.x) / L;
     const px = point.x / S;
     const py = point.y / S;
+    const end = (): void => {
+      setWallDrag(null);
+      setPushBlocked(false);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
     beginSketchEdit();
     setWallDrag({
       wallId,
@@ -435,15 +445,20 @@ export function Viewer3D(): JSX.Element {
     return { min, max };
   }, [visible]);
 
-  // 모델이 바뀌면 한 번 맞춘다
-  const sizeKey = box ? `${box.min.toArray().join()}|${box.max.toArray().join()}` : '';
-  const lastFit = useRef('');
+  /**
+   * 처음 모델이 들어왔을 때 한 번만 맞춘다.
+   *
+   * 전에는 경계상자가 바뀔 때마다 다시 맞춰서, 벽을 미는 내내 시점이
+   * 끌려다녔다. 다시 맞추고 싶으면 '화면 맞춤' 을 누르면 된다.
+   */
+  const hasModel = !!box;
+  const didFit = useRef(false);
   useEffect(() => {
-    if (!box || sizeKey === lastFit.current) return;
-    lastFit.current = sizeKey;
+    if (!hasModel || didFit.current) return;
+    didFit.current = true;
     seqRef.current += 1;
     setRequest((r) => ({ key: r?.key ?? 'ISO', n: seqRef.current }));
-  }, [sizeKey, box]);
+  }, [hasModel]);
 
   const roofOn = visibleGroups.includes('ROOF');
 
@@ -555,6 +570,7 @@ export function Viewer3D(): JSX.Element {
           <mesh
             position={[0, 0, wallDrag.z]}
             onPointerMove={(e) => {
+              if ((e as unknown as { buttons?: number }).buttons === 0) return;
               e.stopPropagation();
               const px = e.point.x / S;
               const py = e.point.y / S;
@@ -656,10 +672,10 @@ export function Viewer3D(): JSX.Element {
         </div>
       )}
 
-      {drawing && !pushBlocked && (
+      {drawing && tool !== 'MOVE' && !pushBlocked && (
         <div className="view-note">
-          여기는 <strong>보기 전용</strong>입니다 — 벽·문·창은 오른쪽 <strong>평면</strong>에
-          그립니다
+          여기서는 <strong>그릴 수 없습니다</strong> — 벽·문·창은 <strong>평면</strong>에
+          그립니다. 3D 에서는 M(이동)으로 벽을 밀 수 있습니다.
         </div>
       )}
 

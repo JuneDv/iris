@@ -722,10 +722,12 @@ export function PropertiesPanel(): JSX.Element {
     const a = sketch.nodes.find((n) => n.id === edge.a);
     const b = sketch.nodes.find((n) => n.id === edge.b);
     const L = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
-    const members = design.framing.members.filter((m) => m.wallId?.startsWith(edge.id));
+    const members = design.framing.members.filter((m) => m.wallId?.replace(/_\d+F$/, '') === edge.id);
     const patchEdge = (q: Partial<typeof edge>): void =>
       setSketch(updateEdge(sketch, edge.id, q));
-    const role = edge.role ?? 'EXTERIOR_BEARING';
+    // 평면·3D·물량은 외벽 자동판정을 쓴다. 패널도 같은 기준으로 보여야
+    // "패널은 2×6 외벽인데 도면은 2×4 칸막이" 같은 어긋남이 안 생긴다.
+    const role = edge.role ?? (exteriorEdgeIds(sketch).has(edge.id) ? 'EXTERIOR_BEARING' : 'PARTITION');
 
     const byKind = new Map<string, number>();
     for (const m of members) {

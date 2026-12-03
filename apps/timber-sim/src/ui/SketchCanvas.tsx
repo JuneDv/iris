@@ -82,6 +82,13 @@ type DragInfo =
   | { kind: 'RECT'; a: Pt }
   | null;
 
+/** 끌기 처리에 필요한 것만. window 이벤트와 React 이벤트를 같이 받는다. */
+type PointerLike = {
+  clientX: number; clientY: number;
+  ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean;
+  button: number; buttons: number; pointerId: number;
+};
+
 interface ActiveDrag {
   info: NonNullable<DragInfo>;
   /** 임계값을 넘겨 실제로 끌기 시작했는지 */
@@ -184,6 +191,13 @@ function Inference({
  * 그대로 두면 그 뒤 코드가 통째로 안 돌아 "클릭이 안 먹는" 것처럼 보이므로 감싼다.
  * 캡처는 끌기를 매끄럽게 할 뿐이라 실패해도 기능은 유지된다.
  */
+/**
+ * 포인터를 붙잡는다.
+ *
+ * 반드시 **SVG 뿌리**에 붙잡아야 한다. 벽이나 개구부의 작은 선에 붙잡으면,
+ * 끌기 중에 그 도형의 좌표가 바뀌면서 React 가 요소를 갈아 끼우고
+ * 붙잡음이 풀린다. 그러면 pointermove 가 딱 한 번만 오고 끌기가 멈춘다.
+ */
 function capture(el: Element | null, pointerId: number): void {
   try {
     (el as Element & { setPointerCapture?: (id: number) => void })?.setPointerCapture?.(
@@ -276,6 +290,8 @@ export function SketchCanvas(): JSX.Element {
   const [vcb, setVcb] = useState<number | null>(null);
   /** 객체 스냅이 물린 자리 — 표식과 정렬선을 그린다 */
   const [snapHits, setSnapHits] = useState<SnapHit[]>([]);
+  /** SVG 요소의 실제 가로 픽셀 — 화면 기준 허용오차 계산에 쓴다 */
+  const [pxW, setPxW] = useState(1000);
   /** 조작이 거절됐을 때 잠깐 띄우는 말 */
   const [hint, setHint] = useState<string | null>(null);
   const hintTimer = useRef<number | null>(null);
@@ -368,21 +384,50 @@ export function SketchCanvas(): JSX.Element {
     const el = svgRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     let first = true;
+    let prevW = el.getBoundingClientRect().width;
+    setPxW(prevW);
     const ro = new ResizeObserver(() => {
       if (first) {
         first = false;
         return;
       }
-      setView(fitView());
+      // 창 크기가 바뀌었다고 확대해 둔 것을 날리지 않는다.
+      // 가로세로 비만 맞춰 지금 보던 중심을 유지한다.
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) return;
+      const cur = vbRef.current;
+      const aspect = r.width / r.height;
+      const cx = cur.x + cur.w / 2;
+      const cy = cur.y + cur.h / 2;
+      let w = cur.w;
+      let h = cur.h;
+      if (w / h > aspect) h = w / aspect;
+      else w = h * aspect;
+      prevW = r.width;
+      setPxW(r.width);
+      setView({ x: cx - w / 2, y: cy - h / 2, w, h });
     });
+    void prevW;
     ro.observe(el);
     return () => ro.disconnect();
   }, [fitView]);
 
   const vb = view ?? fitView();
   vbRef.current = vb;
-  const k = vb.w / 1000;
+  /**
+   * 화면 1px 이 세계좌표로 몇 mm 인가.
+   *
+   * 전에는 요소 폭을 1000px 로 가정했다. 그래서 스냅 허용오차가
+   * 줌에 따라 0.3px 이 되거나 90px 이 되었다 — 멀리 축소하면 아무것도
+   * 안 붙고, 바짝 확대하면 커서가 끝점에 빨려 들어갔다.
+   * 실제 요소 폭으로 재서 허용오차를 화면 기준으로 고정한다.
+   */
+  const k = vb.w / Math.max(200, pxW);
   const fs = (v: number): number => v * k;
+  const fsRef = useRef(fs);
+  fsRef.current = fs;
+  /** 벽 끝을 기존 절점에 붙이는 허용오차 — 화면 기준이되 너무 작아지지 않게 */
+  const joinTol = Math.max(fs(12), 20);
 
   /**
    * 화면 좌표 → 사용자 좌표.
@@ -442,17 +487,18 @@ export function SketchCanvas(): JSX.Element {
       grid: sketchGrid,
       from: pen,
       ortho: true,
-      nodeTol: Math.max(120, sketchGrid * 0.6),
-      edgeTol: Math.max(80, sketchGrid * 0.4),
+      // 화면에서 본 거리로 고정한다. 줌이 바뀌어도 손끝 느낌이 같다.
+      nodeTol: Math.max(fsRef.current(12), 15),
+      edgeTol: Math.max(fsRef.current(9), 10),
     }),
-    [sketchGrid, pen],
+    [sketchGrid, pen, pxW, vb.w],
   );
 
   /** 커서에서 가장 가까운 벽 위 자리를 찾는다 (문·창 배치용) */
   const findHost = useCallback(
     (raw: Pt, width: number): HostHit | null => {
       let best: HostHit | null = null;
-      let bestD = Math.max(500, fs(30));
+      let bestD = fs(16);
       for (const seg of segs) {
         const pr = projectOnSegment(raw, seg.a, seg.b, 1);
         if (pr.distance > bestD) continue;
@@ -543,6 +589,24 @@ export function SketchCanvas(): JSX.Element {
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
 
       if (e.key === 'Escape') {
+        // 끌던 중이면 끌기를 통째로 취소한다. 시작 상태로 되돌린다.
+        const d = dragRef.current;
+        if (d) {
+          const info = d.info;
+          if (d.armed && 'base' in info && info.base) setSketchLive(info.base);
+          if (d.armed) undoSketch();  // beginSketchEdit 가 쌓은 칸을 되감는다
+          dragWin.current?.();
+          dragRef.current = null;
+          setDragKind(null);
+          setBand(null);
+          setRect(null);
+          setSnapHits([]);
+          setTyped('');
+          setVcb(null);
+          setBlocked(null);
+          flash('끌기를 취소했습니다');
+          return;
+        }
         // 그리던 것이 있으면 그것만 끊는다. 없으면 리본이 선택 도구로 돌린다.
         const wasBusy = !!pen || !!orient;
         setOrient(null);
@@ -559,7 +623,8 @@ export function SketchCanvas(): JSX.Element {
       // 끌던 중: 숫자를 쳐서 치수를 확정한다 (VCB)
       {
         const d = dragRef.current;
-        if (d?.armed) {
+        // 절점 끌기는 '무슨 치수'인지 정할 수 없어 숫자를 받지 않는다
+        if (d?.armed && d.info.kind !== 'NODE') {
           if (/^[0-9]$/.test(e.key)) {
             setTyped((v) => (v + e.key).slice(0, 6));
             return;
@@ -613,7 +678,7 @@ export function SketchCanvas(): JSX.Element {
           const n = Math.hypot(d.x, d.y);
           if (L > 0 && n > 1) {
             const to = { x: pen.x + (d.x / n) * L, y: pen.y + (d.y / n) * L };
-            setSketch(addEdge(sketch, pen, to, snapOpts.nodeTol));
+            setSketch(addEdge(sketch, pen, to, joinTol));
             setPen(to);
             setTyped('');
             return;
@@ -664,8 +729,34 @@ export function SketchCanvas(): JSX.Element {
   ]);
 
   // ── 포인터 ───────────────────────────────────────────────
-  const beginDrag = (e: React.PointerEvent, info: NonNullable<DragInfo>): void => {
+  /**
+   * 끌기를 시작한다.
+   *
+   * pointer capture 에 기대지 않고 window 에 직접 귀를 단다.
+   * 캡처를 쓰면 끌리는 도형이 다시 그려질 때 캡처가 풀려 pointermove 가
+   * 끊긴다. window 라면 커서가 캔버스를 벗어나도 끌기가 이어지고
+   * 버튼을 떼면 반드시 끝난다.
+   */
+  const dragWin = useRef<(() => void) | null>(null);
+  const onMoveRef = useRef<(e: PointerLike) => void>(() => undefined);
+  const onUpRef = useRef<(e: PointerLike) => void>(() => undefined);
+  const beginDrag = (e: PointerLike, info: NonNullable<DragInfo>): void => {
+    dragWin.current?.();
+    // 네이티브 끌기가 시작되면 브라우저가 pointercancel 을 쏘고 우리 끌기가
+    // 한 번 만에 끝난다. 그래서 pointerdown 의 기본 동작을 막아 둔다.
+    (e as unknown as { preventDefault?: () => void }).preventDefault?.();
     dragRef.current = { info, armed: false, downX: e.clientX, downY: e.clientY };
+    const mv = (ev: PointerEvent): void => onMoveRef.current(ev);
+    const up = (ev: PointerEvent): void => onUpRef.current(ev);
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    dragWin.current = () => {
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      dragWin.current = null;
+    };
     setDragKind(info.kind);
   };
 
@@ -692,7 +783,7 @@ export function SketchCanvas(): JSX.Element {
 
     if (info.kind === 'MOVE') {
       if (info.mode === 'PUSH') {
-        setSketch(pushWall(info.base, info.id, sign * value, 0));
+        setSketchLive(pushWall(info.base, info.id, sign * value, 0));
       } else {
         const dir = d.live?.dir ?? { x: 1, y: 0 };
         const dx = dir.x * value;
@@ -703,10 +794,10 @@ export function SketchCanvas(): JSX.Element {
             : duplicateEdge(info.base, info.id, 0, 0);
           info.copyId = r.edgeId;
           info.base = r.sketch;
-          setSketch(translateEdge(r.sketch, r.edgeId, dx, dy));
+          setSketchLive(translateEdge(r.sketch, r.edgeId, dx, dy));
           select({ kind: 'WALL', id: r.edgeId });
         } else {
-          setSketch(translateEdge(detachEdge(info.base, info.id), info.id, dx, dy));
+          setSketchLive(translateEdge(detachEdge(info.base, info.id), info.id, dx, dy));
         }
       }
       d.locked = true;
@@ -720,9 +811,10 @@ export function SketchCanvas(): JSX.Element {
       const r = setEdgeLength(sketch, edge.id, value, anchor);
       if ('error' in r) {
         setBlocked(edge.id);
+        flash(r.error);
         return false;
       }
-      setSketch(r.sketch);
+      setSketchLive(r.sketch);
       d.locked = true;
       return true;
     }
@@ -731,7 +823,7 @@ export function SketchCanvas(): JSX.Element {
       const edge = sketch.edges.find((x) => x.id === info.wallId);
       const o = edge?.openings.find((x) => x.id === info.id);
       if (!edge || !o) return false;
-      setSketch(
+      setSketchLive(
         updateEdge(sketch, edge.id, {
           openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset: value } : x)),
         }),
@@ -747,7 +839,7 @@ export function SketchCanvas(): JSX.Element {
       // 잡지 않은 쪽 옆선을 그대로 두고 폭만 바꾼다
       const far = info.side === 'START' ? o.offset + o.width : o.offset;
       const offset = info.side === 'START' ? far - value : far;
-      setSketch(
+      setSketchLive(
         updateEdge(sketch, edge.id, {
           openings: edge.openings.map((x) =>
             x.id === o.id ? { ...x, offset, width: value } : x,
@@ -760,7 +852,7 @@ export function SketchCanvas(): JSX.Element {
     return false;
   };
 
-  const onMove = (e: React.PointerEvent): void => {
+  const onMove = (e: PointerLike): void => {
     const d = dragRef.current;
     // 숫자로 값을 확정했으면 손이 떨려도 그 값을 유지한다
     if (d?.locked) return;
@@ -820,7 +912,7 @@ export function SketchCanvas(): JSX.Element {
 
     if (tool === 'SPLIT' && !d) {
       let best: typeof splitAt = null;
-      let bestD = Math.max(400, fs(24));
+      let bestD = fs(14);
       for (const seg of segs) {
         const pr = projectOnSegment(raw, seg.a, seg.b, 1);
         if (pr.distance > bestD || !pr.interior) continue;
@@ -872,10 +964,12 @@ export function SketchCanvas(): JSX.Element {
         setSnapHits(r.hits);
       }
       const next = moveNode(sketch, info.id, to);
-      const bad = tooShortWalls(next);
+      // 끌고 있는 절점에 붙은 벽만 본다. 멀리 있는 짧은 벽 하나 때문에
+      // 평면 전체가 안 움직이던 문제를 막는다.
+      const bad = tooShortWalls(next).filter((x) => x.a === info.id || x.b === info.id);
       if (bad.length > 0) {
         setBlocked(bad[0]!.id);
-        return; // 개구부가 들어갈 자리가 없다 — 여기서 멈춘다
+        return;
       }
       setBlocked(null);
       setSketchLive(next);
@@ -961,6 +1055,20 @@ export function SketchCanvas(): JSX.Element {
     }
 
     if (info.kind === 'MOVE') {
+      // 보조키는 끌고 있는 중에도 바꿀 수 있다. 스케치업에서 Ctrl 을
+      // 도중에 눌러 복사로 바꾸는 손버릇을 그대로 쓸 수 있게.
+      const wantMode: 'PUSH' | 'FREE' | 'COPY' =
+        e.ctrlKey || e.metaKey ? 'COPY' : e.shiftKey ? 'FREE' : 'PUSH';
+      if (wantMode !== info.mode) {
+        if (info.mode === 'COPY' && info.copyId) {
+          // 복사를 취소하면 만들어 둔 복사본을 지운다
+          info.base = removeEdge(info.base, info.copyId);
+          delete info.copyId;
+          select({ kind: 'WALL', id: info.id });
+        }
+        info.mode = wantMode;
+      }
+      info.noSnap = e.altKey;
       const g = info.noSnap ? 0 : sketchGrid;
       const snapTo = (v: number): number => (g > 0 ? Math.round(v / g) * g : v);
       if (info.mode === 'PUSH') {
@@ -993,7 +1101,7 @@ export function SketchCanvas(): JSX.Element {
         if (e0 && a0 && b0) {
           const mv = [a0, b0, { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 }];
           const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]));
-          const r = snapTranslation(mv, anchors, { x: dx, y: dy }, snapOpts.nodeTol);
+          const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol);
           dx = r.delta.x;
           dy = r.delta.y;
           setSnapHits(r.hits);
@@ -1042,7 +1150,7 @@ export function SketchCanvas(): JSX.Element {
   const onDown = (e: React.PointerEvent): void => {
     if (e.button === 1 || e.button === 2 || spaceRef.current) {
       const v = toView(e);
-      capture(e.currentTarget as Element, e.pointerId);
+      capture(svgRef.current, e.pointerId);
       beginDrag(e, { kind: 'PAN', sx: v.x, sy: v.y, vb });
       return;
     }
@@ -1050,7 +1158,7 @@ export function SketchCanvas(): JSX.Element {
     const raw = toWorld(e);
 
     if (tool === 'RECT') {
-      capture(e.currentTarget as Element, e.pointerId);
+      capture(svgRef.current, e.pointerId);
       const sr = snap(sketch, raw, { ...snapOpts, from: null, ortho: false });
       beginDrag(e, { kind: 'RECT', a: sr.point });
       return;
@@ -1063,11 +1171,11 @@ export function SketchCanvas(): JSX.Element {
         setPen(sr.point);
       } else if (dist(pen, sr.point) > 1) {
         const before = sketch.edges.length;
-        const next = addEdge(sketch, pen, sr.point, snapOpts.nodeTol);
+        const next = addEdge(sketch, pen, sr.point, joinTol);
         if (next.edges.length === before) {
           flash(
             `끝점이 시작점에 붙어 벽이 생기지 않았습니다 — ` +
-              `${Math.round(snapOpts.nodeTol)}mm 보다 길게 찍거나 숫자를 입력하세요`,
+              `${Math.round(joinTol)}mm 보다 길게 찍거나 숫자를 입력하세요`,
           );
         } else {
           setSketch(next);
@@ -1077,7 +1185,7 @@ export function SketchCanvas(): JSX.Element {
         flash('같은 자리를 두 번 찍었습니다');
       }
       setTyped('');
-      capture(e.currentTarget as Element, e.pointerId);
+      capture(svgRef.current, e.pointerId);
       return;
     }
 
@@ -1114,7 +1222,7 @@ export function SketchCanvas(): JSX.Element {
     }
 
     // 빈 곳: 스케치업처럼 좌드래그는 범위 선택, 화면 이동은 가운데 버튼이나 스페이스
-    capture(e.currentTarget as Element, e.pointerId);
+    capture(svgRef.current, e.pointerId);
     if (spaceRef.current) {
       const v = toView(e);
       beginDrag(e, { kind: 'PAN', sx: v.x, sy: v.y, vb });
@@ -1132,7 +1240,8 @@ export function SketchCanvas(): JSX.Element {
     return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
   };
 
-  const onUp = (e: React.PointerEvent): void => {
+  const onUp = (e: PointerLike): void => {
+    dragWin.current?.();
     setBlocked(null);
     setVcb(null);
     setTyped('');
@@ -1146,7 +1255,7 @@ export function SketchCanvas(): JSX.Element {
       if (moved >= DRAG_THRESHOLD) {
         const sr = snap(sketch, toWorld(e), snapOpts);
         if (dist(pen, sr.point) > 1) {
-          setSketch(addEdge(sketch, pen, sr.point, snapOpts.nodeTol));
+          setSketch(addEdge(sketch, pen, sr.point, joinTol));
           setPen(sr.kind === 'NODE' ? null : sr.point);
         }
       }
@@ -1170,7 +1279,7 @@ export function SketchCanvas(): JSX.Element {
             { x: x0, y: y1 },
           ];
           for (let i = 0; i < 4; i++) {
-            next = addEdge(next, corners[i]!, corners[(i + 1) % 4]!, snapOpts.nodeTol);
+            next = addEdge(next, corners[i]!, corners[(i + 1) % 4]!, joinTol);
           }
           setSketch(next);
         }
@@ -1243,11 +1352,13 @@ export function SketchCanvas(): JSX.Element {
   const startNodeDrag = (e: React.PointerEvent, id: string): void => {
     if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
-    capture(e.target as Element, e.pointerId);
+    capture(svgRef.current, e.pointerId);
     beginDrag(e, { kind: 'NODE', id });
   };
 
   const onWallDown = (e: React.PointerEvent, id: string): void => {
+    // 오른쪽·가운데 버튼은 화면이동이다. 무엇도 지우거나 옮기지 않는다.
+    if (e.button !== 0) return;
     if (tool === 'ERASE') {
       e.stopPropagation();
       setSketch(removeEdge(sketch, id));
@@ -1257,7 +1368,7 @@ export function SketchCanvas(): JSX.Element {
     if (e.button !== 0) return;
     if (tool === 'MOVE') {
       e.stopPropagation();
-      capture(e.target as Element, e.pointerId);
+      capture(svgRef.current, e.pointerId);
       select({ kind: 'WALL', id });
       const mode: 'PUSH' | 'FREE' | 'COPY' = e.ctrlKey || e.metaKey
         ? 'COPY'
@@ -1303,12 +1414,13 @@ export function SketchCanvas(): JSX.Element {
   ): void => {
     if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
-    capture(e.target as Element, e.pointerId);
+    capture(svgRef.current, e.pointerId);
     select({ kind: 'OPENING', wallId, id: o.id });
     beginDrag(e, { kind: 'OPENING_EDGE', wallId, id: o.id, side });
   };
 
   const onOpeningDown = (e: React.PointerEvent, wallId: string, o: Opening): void => {
+    if (e.button !== 0) return;
     if (tool === 'ERASE') {
       e.stopPropagation();
       const edge = sketch.edges.find((x) => x.id === wallId);
@@ -1324,7 +1436,7 @@ export function SketchCanvas(): JSX.Element {
     }
     if (tool !== 'SELECT' || e.button !== 0) return;
     e.stopPropagation();
-    capture(e.target as Element, e.pointerId);
+    capture(svgRef.current, e.pointerId);
     select({ kind: 'OPENING', wallId, id: o.id });
     const seg = segs.find((x) => x.id === wallId);
     if (!seg) return;
@@ -1362,6 +1474,9 @@ export function SketchCanvas(): JSX.Element {
     }
   }
 
+  onMoveRef.current = onMove;
+  onUpRef.current = onUp;
+
   const preview = pen && hover ? { a: pen, b: hover.point } : null;
   const errorEdges = new Set(issues.filter((i) => i.severity === 'error').flatMap((i) => i.edgeIds));
   const warnEdges = new Set(issues.filter((i) => i.severity === 'warning').flatMap((i) => i.edgeIds));
@@ -1392,15 +1507,19 @@ export function SketchCanvas(): JSX.Element {
                 : 'default',
           background: p.surface,
         }}
-        onPointerMove={onMove}
+        onPointerMove={(e) => { if (!dragRef.current) onMove(e); }}
         onPointerDown={onDown}
         onPointerUp={onUp}
         onPointerLeave={() => {
-          dragRef.current = null;
-          setDragKind(null);
+          // 끌기 중이면 window 가 이어 받는다. 끌지 않을 때만 미리보기를 지운다.
+          if (dragRef.current) return;
+          setHover(null);
+          setHostHit(null);
+          setSnapHits([]);
         }}
         onDoubleClick={() => setPen(null)}
         onContextMenu={(e) => e.preventDefault()}
+        onDragStart={(e) => e.preventDefault()}
       >
         <g ref={gRef} transform="scale(1,-1)">
           <g opacity={0.6}>{gridLines}</g>
@@ -1693,7 +1812,6 @@ export function SketchCanvas(): JSX.Element {
             if (!seg || !edge) return null;
             const L = dist(seg.a, seg.b) || 1;
             const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
-            const nv = { x: -u.y, y: u.x };
             const mid = { x: (seg.a.x + seg.b.x) / 2, y: (seg.a.y + seg.b.y) / 2 };
             const r = fs(6);
             const ends: { p: Pt; nodeId: string }[] = [
@@ -1715,7 +1833,7 @@ export function SketchCanvas(): JSX.Element {
                     style={{ cursor: Math.abs(u.x) > 0.5 ? 'ew-resize' : 'ns-resize' }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      capture(e.target as Element, e.pointerId);
+                      capture(svgRef.current, e.pointerId);
                       beginDrag(e, { kind: 'END', wallId: selWall, nodeId: en.nodeId });
                     }}
                   />
@@ -1727,7 +1845,7 @@ export function SketchCanvas(): JSX.Element {
                   fill={p.selection}
                   stroke={p.surface}
                   strokeWidth={fs(1.6)}
-                  style={{ cursor: Math.abs(nv.x) > 0.5 ? 'ew-resize' : 'ns-resize' }}
+                  style={{ cursor: 'pointer' }}
                   onPointerDown={(e) => onWallDown(e, selWall)}
                 />
               </g>
@@ -1782,6 +1900,26 @@ export function SketchCanvas(): JSX.Element {
           )}
 
           {/* 벽 그리는 중 */}
+          {tool === 'WALL' && preview && (() => {
+            const dx = Math.abs(preview.b.x - preview.a.x);
+            const dy = Math.abs(preview.b.y - preview.a.y);
+            const skew = Math.min(dx, dy) > 1;
+            return skew ? (
+              <text
+                x={(preview.a.x + preview.b.x) / 2}
+                y={(preview.a.y + preview.b.y) / 2 - fs(26)}
+                fontSize={fs(11)}
+                fill={p.status.warning}
+                fontWeight={700}
+                textAnchor="middle"
+                transform={`scale(1,-1) translate(0,${-((preview.a.y + preview.b.y) - fs(52))})`}
+                style={{ pointerEvents: 'none' }}
+              >
+                직각이 아닙니다
+              </text>
+            ) : null;
+          })()}
+
           {tool === 'WALL' && preview && (
             <>
               <line
@@ -2094,6 +2232,7 @@ export function SketchCanvas(): JSX.Element {
             if (sketch.edges.length === 0) return;
             setSketch(emptySketch());
             select(null);
+            setView(null); // 빈 평면의 기본 화면으로 되돌린다
           }}
           disabled={sketch.edges.length === 0}
         >

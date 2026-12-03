@@ -183,8 +183,15 @@ export const useApp = create<AppState>((set, get) => ({
     set({ settings, design: compute(settings) });
   },
   select: (selection) => {
-    // 무언가를 고르면 속성 패널을 바로 띄운다
-    set(selection ? { selection, tab: 'modular' as const } : { selection });
+    // 무언가를 고르면 속성 패널을 띄운다. 다만 사용자가 구성·검토·물량을
+    // 보고 있는 중이라면 가만히 둔다 — 트리에서 연달아 고를 수 없게 된다.
+    const keep = new Set(['tree', 'review', 'bom', 'export', 'members']);
+    const tab = get().tab;
+    set(
+      selection && !keep.has(tab)
+        ? { selection, tab: 'modular' as const }
+        : { selection },
+    );
   },
   setDrill: (drillToMember) => set({ drillToMember, selection: null }),
   setOpeningDefaults: (p) => set(p),

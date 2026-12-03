@@ -569,3 +569,10 @@ em.kbd {
 .warn-note {
   color: var(--warning);
 }
+
+/* 평면에서 끌 때 글자가 선택되거나 네이티브 끌기가 시작되지 않게 */
+.plan-svg {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
