@@ -100,6 +100,9 @@ export interface AppState {
   undoSketch: () => void;
   redoSketch: () => void;
   setTool: (t: BimTool) => void;
+  /** 지금 뭔가 그리거나 방향을 정하는 중인가 — Esc 가 무엇을 취소할지 가른다 */
+  busy: boolean;
+  setBusy: (b: boolean) => void;
   setSketchGrid: (g: number) => void;
   setOpeningDefaults: (p: Partial<Pick<AppState,
     'doorWidth' | 'doorHeight' | 'windowWidth' | 'windowHeight' | 'windowSill'
@@ -127,6 +130,7 @@ export const useApp = create<AppState>((set, get) => ({
   visibleStoreys: initialDesign.spec.storeys.map((s) => s.index),
   selectedModuleId: null,
   selection: null,
+  busy: false,
   drillToMember: false,
   showJunctionLabels: false,
   showJunctions: false,
@@ -237,7 +241,8 @@ export const useApp = create<AppState>((set, get) => ({
       selection: null,
     });
   },
-  setTool: (tool) => set({ tool, selection: null }),
+  setTool: (tool) => set({ tool, selection: null, busy: false }),
+  setBusy: (busy) => set({ busy }),
   setSketchGrid: (sketchGrid) => set({ sketchGrid }),
   setTab: (tab) => set({ tab }),
 }));

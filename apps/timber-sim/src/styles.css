@@ -545,3 +545,14 @@ em.kbd {
   cursor: pointer;
 }
 .row-inline button:hover { border-color: var(--text-secondary); }
+
+/* 값 입력 상자 — 숫자를 치는 동안 눈에 띄게 */
+.vcb.typing {
+  border-color: var(--selection);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--selection) 25%, transparent);
+}
+.vcb-hint {
+  margin-left: 8px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}

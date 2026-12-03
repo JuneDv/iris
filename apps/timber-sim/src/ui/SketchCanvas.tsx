@@ -12,6 +12,7 @@ import {
   removeEdge,
   segments,
   snap,
+  setEdgeLength,
   splitEdge,
   updateEdge,
   validateSketch,
@@ -83,7 +84,12 @@ interface ActiveDrag {
   armed: boolean;
   downX: number;
   downY: number;
+  /** 숫자로 값을 확정했으면 더 이상 마우스를 따라가지 않는다 */
+  locked?: boolean;
+  /** 지금 끌고 있는 값 — 값 입력 상자에 보여 주고, 숫자 입력의 부호 기준이 된다 */
+  live?: { label: string; value: number; sign: number; dir?: Pt };
 }
+
 
 /** 벽 위 개구부 자리 */
 interface HostHit {
@@ -262,6 +268,8 @@ export function SketchCanvas(): JSX.Element {
   const [hoverId, setHoverId] = useState<string | null>(null);
   const dragRef = useRef<ActiveDrag | null>(null);
   const [dragKind, setDragKind] = useState<string | null>(null);
+  /** 값 입력 상자에 띄울 지금 치수 */
+  const [vcb, setVcb] = useState<number | null>(null);
   /** 벽 도구에서 누른 지점 — 눌러끌기로도 벽을 그릴 수 있게 */
   const penDownRef = useRef<{ x: number; y: number } | null>(null);
   /** Shift 를 누른 채 빈 곳을 끌면 화면 이동 (가운데 버튼과 같다) */
@@ -520,12 +528,39 @@ export function SketchCanvas(): JSX.Element {
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
 
       if (e.key === 'Escape') {
+        // 그리던 것이 있으면 그것만 끊는다. 없으면 리본이 선택 도구로 돌린다.
+        const wasBusy = !!pen || !!orient;
         setOrient(null);
         setPen(null);
+        if (!wasBusy) {
+          setTyped('');
+          select(null);
+          return;
+        }
         setTyped('');
         select(null);
         return;
       }
+      // 끌던 중: 숫자를 쳐서 치수를 확정한다 (VCB)
+      {
+        const d = dragRef.current;
+        if (d?.armed) {
+          if (/^[0-9]$/.test(e.key)) {
+            setTyped((v) => (v + e.key).slice(0, 6));
+            return;
+          }
+          if (e.key === 'Backspace') {
+            setTyped((v) => v.slice(0, -1));
+            return;
+          }
+          if (e.key === 'Enter') {
+            if (typed) applyTyped(Number(typed));
+            setTyped('');
+            return;
+          }
+        }
+      }
+
       // 나누기: 숫자를 쳐서 시작점에서의 거리를 지정한다
       if (tool === 'SPLIT' && splitAt) {
         if (/^[0-9]$/.test(e.key)) {
@@ -623,8 +658,97 @@ export function SketchCanvas(): JSX.Element {
     setOrient(null);
   }, [tool]);
 
+  // 그리는 중인지 스토어에 알린다 — Esc 가 무엇을 취소할지 가른다
+  const setBusy = useApp((st) => st.setBusy);
+  useEffect(() => {
+    setBusy(!!pen || !!orient);
+  }, [pen, orient, setBusy]);
+
+  /**
+   * 값 입력 상자 — 끌던 중에 숫자를 치고 Enter 하면 그 값으로 확정한다.
+   * 스케치업의 VCB, 캐드의 직접 거리 입력과 같은 자리다.
+   * 확정한 뒤에는 마우스를 더 움직여도 값이 흔들리지 않는다.
+   */
+  const applyTyped = (value: number): boolean => {
+    const d = dragRef.current;
+    if (!d || !d.armed || !(value > 0)) return false;
+    const info = d.info;
+    const sign = d.live?.sign ?? 1;
+
+    if (info.kind === 'MOVE') {
+      if (info.mode === 'PUSH') {
+        setSketch(pushWall(info.base, info.id, sign * value, 0));
+      } else {
+        const dir = d.live?.dir ?? { x: 1, y: 0 };
+        const dx = dir.x * value;
+        const dy = dir.y * value;
+        if (info.mode === 'COPY') {
+          const r = info.copyId
+            ? { sketch: info.base, edgeId: info.copyId }
+            : duplicateEdge(info.base, info.id, 0, 0);
+          info.copyId = r.edgeId;
+          info.base = r.sketch;
+          setSketch(translateEdge(r.sketch, r.edgeId, dx, dy));
+          select({ kind: 'WALL', id: r.edgeId });
+        } else {
+          setSketch(translateEdge(detachEdge(info.base, info.id), info.id, dx, dy));
+        }
+      }
+      d.locked = true;
+      return true;
+    }
+
+    if (info.kind === 'END') {
+      const edge = sketch.edges.find((x) => x.id === info.wallId);
+      if (!edge) return false;
+      const anchor = info.nodeId === edge.a ? 'END' : 'START';
+      const r = setEdgeLength(sketch, edge.id, value, anchor);
+      if ('error' in r) {
+        setBlocked(edge.id);
+        return false;
+      }
+      setSketch(r.sketch);
+      d.locked = true;
+      return true;
+    }
+
+    if (info.kind === 'OPENING') {
+      const edge = sketch.edges.find((x) => x.id === info.wallId);
+      const o = edge?.openings.find((x) => x.id === info.id);
+      if (!edge || !o) return false;
+      setSketch(
+        updateEdge(sketch, edge.id, {
+          openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset: value } : x)),
+        }),
+      );
+      d.locked = true;
+      return true;
+    }
+
+    if (info.kind === 'OPENING_EDGE') {
+      const edge = sketch.edges.find((x) => x.id === info.wallId);
+      const o = edge?.openings.find((x) => x.id === info.id);
+      if (!edge || !o) return false;
+      // 잡지 않은 쪽 옆선을 그대로 두고 폭만 바꾼다
+      const far = info.side === 'START' ? o.offset + o.width : o.offset;
+      const offset = info.side === 'START' ? far - value : far;
+      setSketch(
+        updateEdge(sketch, edge.id, {
+          openings: edge.openings.map((x) =>
+            x.id === o.id ? { ...x, offset, width: value } : x,
+          ),
+        }),
+      );
+      d.locked = true;
+      return true;
+    }
+    return false;
+  };
+
   const onMove = (e: React.PointerEvent): void => {
     const d = dragRef.current;
+    // 숫자로 값을 확정했으면 손이 떨려도 그 값을 유지한다
+    if (d?.locked) return;
 
     if (d && !d.armed) {
       const moved = Math.hypot(e.clientX - d.downX, e.clientY - d.downY);
@@ -748,6 +872,8 @@ export function SketchCanvas(): JSX.Element {
       } else {
         setBlocked(null);
       }
+      d.live = { label: '길이', value: Math.abs(g), sign: sgn };
+      setVcb(Math.round(Math.abs(g)));
       setSketchLive(
         moveNode(sketch, info.nodeId, { x: other.x + u.x * g, y: other.y + u.y * g }),
       );
@@ -776,6 +902,8 @@ export function SketchCanvas(): JSX.Element {
         const next = Math.max(Math.min(at, L - clear), o.offset + MIN_OPENING);
         width = next - o.offset;
       }
+      d.live = { label: '폭', value: width, sign: 1 };
+      setVcb(Math.round(width));
       setSketchLive(
         updateEdge(sketch, edge.id, {
           openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset, width } : x)),
@@ -794,6 +922,8 @@ export function SketchCanvas(): JSX.Element {
       const L = dist(seg.a, seg.b);
       const next = Math.round((pr.t - info.grab) / 10) * 10;
       const offset = Math.min(Math.max(next, 100), L - o.width - 100);
+      d.live = { label: '위치', value: offset, sign: 1 };
+      setVcb(Math.round(offset));
       setSketchLive(
         updateEdge(sketch, edge.id, {
           openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset } : x)),
@@ -816,6 +946,8 @@ export function SketchCanvas(): JSX.Element {
         const t = (raw.x - info.start.x) * nv.x + (raw.y - info.start.y) * nv.y;
         const next = pushWall(info.base, info.id, t, g);
         setSketchLive(next);
+        d.live = { label: '밀기', value: Math.abs(t), sign: t < 0 ? -1 : 1 };
+        setVcb(Math.round(Math.abs(t)));
         return;
       }
       // 자유 이동 / 복사 — 직각을 지키려고 더 많이 움직인 축으로만 간다
@@ -825,6 +957,14 @@ export function SketchCanvas(): JSX.Element {
       else if (!e.shiftKey) dx = 0;
       dx = snapTo(dx);
       dy = snapTo(dy);
+      const mag = Math.hypot(dx, dy);
+      d.live = {
+        label: info.mode === 'COPY' ? '복사 거리' : '이동',
+        value: mag,
+        sign: dx + dy < 0 ? -1 : 1,
+        dir: mag > 0 ? { x: dx / mag, y: dy / mag } : { x: 1, y: 0 },
+      };
+      setVcb(Math.round(Math.hypot(dx, dy)));
       if (info.mode === 'COPY') {
         if (!info.copyId) {
           const r = duplicateEdge(info.base, info.id, 0, 0);
@@ -941,6 +1081,8 @@ export function SketchCanvas(): JSX.Element {
 
   const onUp = (e: React.PointerEvent): void => {
     setBlocked(null);
+    setVcb(null);
+    setTyped('');
     // 벽 도구: 눌러끌기로도 한 구간이 그어진다
     if (tool === 'WALL' && pen && penDownRef.current) {
       const moved = Math.hypot(
@@ -1444,6 +1586,51 @@ export function SketchCanvas(): JSX.Element {
                 );
               })}
 
+          {/* 고른 벽의 경계상자와 스냅점 — 이동·편집의 기준이 된다 */}
+          {selWall && (tool === 'SELECT' || tool === 'MOVE') && (() => {
+            const seg = segs.find((x) => x.id === selWall);
+            if (!seg) return null;
+            const L = dist(seg.a, seg.b) || 1;
+            const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
+            const nv = { x: -u.y, y: u.x };
+            const h = thicknessOf(selWall) / 2;
+            const c = [
+              { x: seg.a.x + nv.x * h, y: seg.a.y + nv.y * h },
+              { x: seg.b.x + nv.x * h, y: seg.b.y + nv.y * h },
+              { x: seg.b.x - nv.x * h, y: seg.b.y - nv.y * h },
+              { x: seg.a.x - nv.x * h, y: seg.a.y - nv.y * h },
+            ];
+            const mids = [
+              { x: (seg.a.x + seg.b.x) / 2 + nv.x * h, y: (seg.a.y + seg.b.y) / 2 + nv.y * h },
+              { x: (seg.a.x + seg.b.x) / 2 - nv.x * h, y: (seg.a.y + seg.b.y) / 2 - nv.y * h },
+            ];
+            const r = fs(2.6);
+            return (
+              <g style={{ pointerEvents: 'none' }}>
+                <polygon
+                  points={c.map((q) => `${q.x},${q.y}`).join(' ')}
+                  fill="none"
+                  stroke={p.pick}
+                  strokeWidth={fs(1)}
+                  strokeDasharray={`${fs(7)} ${fs(4)}`}
+                  opacity={0.9}
+                />
+                {[...c, ...mids].map((q, i) => (
+                  <rect
+                    key={i}
+                    x={q.x - r}
+                    y={q.y - r}
+                    width={r * 2}
+                    height={r * 2}
+                    fill={p.pick}
+                    stroke={p.surface}
+                    strokeWidth={fs(0.8)}
+                  />
+                ))}
+              </g>
+            );
+          })()}
+
           {/* 선택한 벽의 조작점 */}
           {(() => {
             if (tool !== 'SELECT' || !selWall) return null;
@@ -1756,18 +1943,29 @@ export function SketchCanvas(): JSX.Element {
         )}
       </div>
 
-      <div className="vcb">
-        <span className="vcb-label">길이</span>
+      <div className={`vcb${typed ? ' typing' : ''}`}>
+        <span className="vcb-label">
+          {dragKind && vcb !== null
+            ? (dragRef.current?.live?.label ?? '치수')
+            : tool === 'SPLIT'
+              ? '나누는 거리'
+              : '길이'}
+        </span>
         <span className="vcb-value">
           {typed
             ? `${typed}`
-            : preview
-              ? `${Math.round(dist(preview.a, preview.b))}`
-              : selWall
-                ? `${Math.round(dist(segs.find((x) => x.id === selWall)!.a, segs.find((x) => x.id === selWall)!.b))}`
-                : '—'}
+            : vcb !== null && dragKind
+              ? `${vcb}`
+              : preview
+                ? `${Math.round(dist(preview.a, preview.b))}`
+                : selWall
+                  ? `${Math.round(dist(segs.find((x) => x.id === selWall)!.a, segs.find((x) => x.id === selWall)!.b))}`
+                  : '—'}
         </span>
         <span className="vcb-unit">mm</span>
+        {(dragKind || preview || (tool === 'SPLIT' && splitAt)) && (
+          <span className="vcb-hint">{typed ? '⏎ 확정' : '숫자 입력'}</span>
+        )}
       </div>
 
       <div className="legend">

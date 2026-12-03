@@ -100,6 +100,25 @@ export function Ribbon(): JSX.Element {
       s: 'SPACE',
       e: 'ERASE',
     };
+    /**
+     * 레빗식 두 글자 별칭. 한 글자는 즉시 먹고, 900ms 안에 한 글자를 더
+     * 치면 두 글자 쪽으로 넘어간다. 그래서 둘 다 받을 수 있다.
+     */
+    const alias: Record<string, BimTool> = {
+      wa: 'WALL',
+      dr: 'DOOR',
+      wn: 'WINDOW',
+      op: 'CASED',
+      mv: 'MOVE',
+      sl: 'SPLIT',
+      rm: 'SPACE',
+      de: 'ERASE',
+      md: 'SELECT',
+      re: 'RECT',
+    };
+    let buf = '';
+    let bufAt = 0;
+
     const onKey = (ev: KeyboardEvent): void => {
       const t = ev.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
@@ -140,7 +159,25 @@ export function Ribbon(): JSX.Element {
         setTool('SELECT');
         return;
       }
-      const next = keyToTool[ev.key.toLowerCase()];
+      // Esc — 그리는 중이면 캔버스가 받고, 아니면 선택 도구로 돌아온다
+      if (ev.key === 'Escape') {
+        if (!useApp.getState().busy) setTool('SELECT');
+        buf = '';
+        return;
+      }
+
+      const k = ev.key.toLowerCase();
+      if (!/^[a-z]$/.test(k)) return;
+      const now = Date.now();
+      buf = now - bufAt < 900 ? (buf + k).slice(-2) : k;
+      bufAt = now;
+      const two = buf.length === 2 ? alias[buf] : undefined;
+      if (two) {
+        setTool(two);
+        buf = '';
+        return;
+      }
+      const next = keyToTool[k];
       if (next) setTool(next);
     };
     window.addEventListener('keydown', onKey);
