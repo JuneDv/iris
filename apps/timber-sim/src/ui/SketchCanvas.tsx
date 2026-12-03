@@ -9,6 +9,7 @@ import {
   removeEdge,
   segments,
   snap,
+  splitEdge,
   updateEdge,
   validateSketch,
   minWallLength,
@@ -20,6 +21,7 @@ import { autoName, detectRooms, roomAt, type Room } from '../core/sketch/rooms';
 import { SECTIONS } from '../core/lumber';
 import { OPENING_LABEL, type Hinge, type Opening, type Pt, type Swing, type WallRole } from '../core/model/types';
 import { dist, projectOnSegment } from '../core/model/geometry';
+import { OPENING } from '../core/kds/code-data';
 import { useApp } from './store';
 import { palette } from './theme';
 
@@ -33,6 +35,10 @@ interface ViewBox {
 
 /** 이만큼 움직여야 '끌기'로 본다. 손떨림으로 벽이 밀리는 걸 막는다. */
 const DRAG_THRESHOLD = 5;
+/** 개구부 최소 폭 — 이보다 좁게는 못 줄인다 */
+const MIN_OPENING = 300;
+/** 벽 끝에서 개구부까지 최소 거리 (골조 단부 여유와 같게) */
+const OPENING_CLEAR = OPENING.endClearance.value;
 
 type DragInfo =
   | { kind: 'NODE'; id: string }
@@ -45,6 +51,8 @@ type DragInfo =
     }
   /** 개구부를 벽 위에서 미끄러뜨린다 */
   | { kind: 'OPENING'; wallId: string; id: string; grab: number }
+  /** 개구부 옆선을 끌어 폭을 바꾼다 */
+  | { kind: 'OPENING_EDGE'; wallId: string; id: string; side: 'START' | 'END' }
   /** 벽 끝을 축방향으로 늘이고 줄인다 */
   | { kind: 'END'; wallId: string; nodeId: string }
   | { kind: 'PAN'; sx: number; sy: number; vb: ViewBox }
@@ -266,6 +274,11 @@ export function SketchCanvas(): JSX.Element {
   // 문을 놓은 뒤 마우스로 개방방향을 정하는 단계
   // 개구부 때문에 더 줄일 수 없을 때, 걸린 벽
   const [blocked, setBlocked] = useState<string | null>(null);
+  // 나누기 도구 — 커서가 가리키는 벽 위 자리
+  const [splitAt, setSplitAt] = useState<{
+    wallId: string; station: number; point: Pt; length: number;
+  } | null>(null);
+  const [splitErr, setSplitErr] = useState<string | null>(null);
   const [orient, setOrient] = useState<{
     wallId: string; id: string; c: Pt; u: Pt; n: Pt;
   } | null>(null);
@@ -497,6 +510,28 @@ export function SketchCanvas(): JSX.Element {
         select(null);
         return;
       }
+      // 나누기: 숫자를 쳐서 시작점에서의 거리를 지정한다
+      if (tool === 'SPLIT' && splitAt) {
+        if (/^[0-9]$/.test(e.key)) {
+          setTyped((v) => (v + e.key).slice(0, 6));
+          return;
+        }
+        if (e.key === 'Backspace') {
+          setTyped((v) => v.slice(0, -1));
+          return;
+        }
+        if (e.key === 'Enter' && typed) {
+          const r = splitEdge(sketch, splitAt.wallId, Number(typed));
+          if ('error' in r) setSplitErr(r.error);
+          else {
+            setSketch(r.sketch);
+            select({ kind: 'WALL', id: r.edgeIds[0] });
+            setSplitErr(null);
+          }
+          setTyped('');
+          return;
+        }
+      }
       if (pen && /^[0-9]$/.test(e.key)) {
         setTyped((v) => (v + e.key).slice(0, 6));
         return;
@@ -558,7 +593,7 @@ export function SketchCanvas(): JSX.Element {
       window.removeEventListener('keyup', onSpaceUp);
     };
   }, [
-    sketch, pen, typed, hover, selection, segs, sketchGrid,
+    sketch, pen, typed, hover, selection, segs, sketchGrid, tool, splitAt,
     setSketch, select, undoSketch, redoSketch, snapOpts.nodeTol, fitView, setTool,
   ]);
 
@@ -628,6 +663,34 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
 
+    if (tool === 'SPLIT' && !d) {
+      let best: typeof splitAt = null;
+      let bestD = Math.max(400, fs(24));
+      for (const seg of segs) {
+        const pr = projectOnSegment(raw, seg.a, seg.b, 1);
+        if (pr.distance > bestD || !pr.interior) continue;
+        bestD = pr.distance;
+        const L = dist(seg.a, seg.b);
+        const g = sketchGrid > 0 ? sketchGrid : 10;
+        const station = Math.min(Math.max(Math.round(pr.t / g) * g, 0), L);
+        best = {
+          wallId: seg.id,
+          station,
+          length: L,
+          point: {
+            x: seg.a.x + ((seg.b.x - seg.a.x) / L) * station,
+            y: seg.a.y + ((seg.b.y - seg.a.y) / L) * station,
+          },
+        };
+      }
+      setSplitAt(best);
+      if (best) {
+        const r = splitEdge(sketch, best.wallId, best.station);
+        setSplitErr('error' in r ? r.error : null);
+      } else setSplitErr(null);
+      return;
+    }
+
     if (placing && !d) {
       setHostHit(findHost(raw, newW));
       return;
@@ -671,6 +734,36 @@ export function SketchCanvas(): JSX.Element {
       }
       setSketchLive(
         moveNode(sketch, info.nodeId, { x: other.x + u.x * g, y: other.y + u.y * g }),
+      );
+      return;
+    }
+
+    if (info.kind === 'OPENING_EDGE') {
+      const edge = sketch.edges.find((x) => x.id === info.wallId);
+      const seg = segs.find((x) => x.id === info.wallId);
+      if (!edge || !seg) return;
+      const o = edge.openings.find((x) => x.id === info.id);
+      if (!o) return;
+      const pr = projectOnSegment(raw, seg.a, seg.b, 1);
+      const L = dist(seg.a, seg.b);
+      const clear = OPENING_CLEAR;
+      const g = sketchGrid > 0 ? sketchGrid : 10;
+      const at = Math.round(pr.t / g) * g;
+      let offset = o.offset;
+      let width = o.width;
+      if (info.side === 'START') {
+        const far = o.offset + o.width;
+        const next = Math.min(Math.max(at, clear), far - MIN_OPENING);
+        offset = next;
+        width = far - next;
+      } else {
+        const next = Math.max(Math.min(at, L - clear), o.offset + MIN_OPENING);
+        width = next - o.offset;
+      }
+      setSketchLive(
+        updateEdge(sketch, edge.id, {
+          openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset, width } : x)),
+        }),
       );
       return;
     }
@@ -738,6 +831,19 @@ export function SketchCanvas(): JSX.Element {
       }
       setTyped('');
       capture(e.currentTarget as Element, e.pointerId);
+      return;
+    }
+
+    if (tool === 'SPLIT') {
+      if (!splitAt) return;
+      const r = splitEdge(sketch, splitAt.wallId, splitAt.station);
+      if ('error' in r) {
+        setSplitErr(r.error);
+        return;
+      }
+      setSketch(r.sketch);
+      select({ kind: 'WALL', id: r.edgeIds[0] });
+      setTyped('');
       return;
     }
 
@@ -915,6 +1021,20 @@ export function SketchCanvas(): JSX.Element {
       n: { x: -u.y, y: u.x },
       base: sketch,
     });
+  };
+
+  /** 개구부 옆선 그립 — 끌면 폭이 바뀐다 */
+  const onOpeningEdgeDown = (
+    e: React.PointerEvent,
+    wallId: string,
+    o: Opening,
+    side: 'START' | 'END',
+  ): void => {
+    if (tool !== 'SELECT' || e.button !== 0) return;
+    e.stopPropagation();
+    capture(e.target as Element, e.pointerId);
+    select({ kind: 'OPENING', wallId, id: o.id });
+    beginDrag(e, { kind: 'OPENING_EDGE', wallId, id: o.id, side });
   };
 
   const onOpeningDown = (e: React.PointerEvent, wallId: string, o: Opening): void => {
@@ -1173,6 +1293,27 @@ export function SketchCanvas(): JSX.Element {
                         onPointerDown={(e) => onOpeningDown(e, seg.id, o)}
                       />
                       {on && (
+                        <>
+                          {([
+                            ['START', oa],
+                            ['END', ob],
+                          ] as const).map(([side, pt]) => (
+                            <rect
+                              key={side}
+                              x={pt.x - fs(3)}
+                              y={pt.y - fs(3)}
+                              width={fs(6)}
+                              height={fs(6)}
+                              fill={p.surface}
+                              stroke={p.pick}
+                              strokeWidth={fs(1.6)}
+                              style={{ cursor: 'ew-resize' }}
+                              onPointerDown={(e) => onOpeningEdgeDown(e, seg.id, o, side)}
+                            />
+                          ))}
+                        </>
+                      )}
+                      {on && (
                         <text
                           x={(oa.x + ob.x) / 2 - n.x * (th + fs(10))}
                           y={(oa.y + ob.y) / 2 - n.y * (th + fs(10))}
@@ -1416,6 +1557,49 @@ export function SketchCanvas(): JSX.Element {
             );
           })()}
 
+          {/* 나누기 자리 */}
+          {tool === 'SPLIT' && splitAt && (() => {
+            const seg = segs.find((x) => x.id === splitAt.wallId);
+            if (!seg) return null;
+            const L = dist(seg.a, seg.b) || 1;
+            const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
+            const nv = { x: -u.y, y: u.x };
+            const th = thicknessOf(splitAt.wallId);
+            const bad = !!splitErr;
+            const c = bad ? p.status.critical : p.pick;
+            const r = th / 2 + fs(6);
+            return (
+              <g style={{ pointerEvents: 'none' }}>
+                <line
+                  x1={splitAt.point.x + nv.x * r} y1={splitAt.point.y + nv.y * r}
+                  x2={splitAt.point.x - nv.x * r} y2={splitAt.point.y - nv.y * r}
+                  stroke={c} strokeWidth={fs(2.4)}
+                />
+                <circle cx={splitAt.point.x} cy={splitAt.point.y} r={fs(4)} fill="none" stroke={c} strokeWidth={fs(1.6)} />
+                {!bad && (
+                  <>
+                    <text
+                      x={splitAt.point.x - u.x * (splitAt.station / 2) - nv.x * (th / 2 + fs(12))}
+                      y={splitAt.point.y - u.y * (splitAt.station / 2) - nv.y * (th / 2 + fs(12))}
+                      fontSize={fs(12)} fill={c} fontWeight={700} textAnchor="middle"
+                      transform={`scale(1,-1) translate(0,${-2 * (splitAt.point.y - u.y * (splitAt.station / 2) - nv.y * (th / 2 + fs(12)))})`}
+                    >
+                      {typed ? `${typed} ⏎` : Math.round(splitAt.station)}
+                    </text>
+                    <text
+                      x={splitAt.point.x + u.x * ((splitAt.length - splitAt.station) / 2) - nv.x * (th / 2 + fs(12))}
+                      y={splitAt.point.y + u.y * ((splitAt.length - splitAt.station) / 2) - nv.y * (th / 2 + fs(12))}
+                      fontSize={fs(12)} fill={p.textSecondary} textAnchor="middle"
+                      transform={`scale(1,-1) translate(0,${-2 * (splitAt.point.y + u.y * ((splitAt.length - splitAt.station) / 2) - nv.y * (th / 2 + fs(12)))})`}
+                    >
+                      {Math.round(splitAt.length - splitAt.station)}
+                    </text>
+                  </>
+                )}
+              </g>
+            );
+          })()}
+
           {/* 범위 선택 */}
           {band && (
             <g style={{ pointerEvents: 'none' }}>
@@ -1441,6 +1625,8 @@ export function SketchCanvas(): JSX.Element {
             ? '벽'
             : tool === 'RECT'
               ? '사각형'
+              : tool === 'SPLIT'
+              ? '나누기'
               : tool === 'CASED'
                 ? '개구부'
                 : tool === 'DOOR'
@@ -1454,7 +1640,13 @@ export function SketchCanvas(): JSX.Element {
                       : '선택'}
         </span>
         <span className="cs-step">
-          {blocked
+          {tool === 'SPLIT'
+            ? splitErr
+              ? splitErr
+              : splitAt
+                ? '클릭하면 여기서 나뉩니다 · 숫자 입력 후 Enter 로 거리 지정'
+                : '나눌 벽 위로 가져가세요'
+            : blocked
             ? '개구부가 들어갈 자리가 없습니다 — 여기까지만 줄어듭니다'
             : orient
             ? '마우스를 움직여 경첩·열림 방향을 고르고 다시 클릭하세요'

@@ -4,6 +4,7 @@ import {
   autoRole,
   edgeLength,
   emptySketch,
+  exteriorEdgeIds,
   mergeNodes,
   moveNode,
   rectSketch,
@@ -17,6 +18,8 @@ import {
   minWallLength,
   tooShortWalls,
   pushWall,
+  splitEdge,
+  setEdgeLength,
   nodePt,
   MIN_WALL_LENGTH,
   type Sketch,
@@ -342,5 +345,107 @@ describe('개구부가 있는 벽은 더 줄지 않는다', () => {
       (e) => Math.abs(nodePt(pushed, e.a)!.x - 8000) < 1 && Math.abs(nodePt(pushed, e.b)!.x - 8000) < 1,
     )!;
     expect(edgeLength(pushed, east)).toBe(1000);
+  });
+});
+
+describe('벽 나누기', () => {
+  const south = (s: Sketch) =>
+    segments(s).find((g) => Math.abs(g.a.y) < 1 && Math.abs(g.b.y) < 1)!;
+
+  it('둘로 나뉘고 절점이 하나 는다', () => {
+    const s = rectSketch(8000, 6000);
+    const r = splitEdge(s, south(s).id, 3000);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    expect(r.sketch.edges).toHaveLength(s.edges.length + 1);
+    expect(r.sketch.nodes).toHaveLength(s.nodes.length + 1);
+    const e1 = r.sketch.edges.find((x) => x.id === r.edgeIds[0])!;
+    const e2 = r.sketch.edges.find((x) => x.id === r.edgeIds[1])!;
+    expect(edgeLength(r.sketch, e1)).toBeCloseTo(3000, 6);
+    expect(edgeLength(r.sketch, e2)).toBeCloseTo(5000, 6);
+  });
+
+  it('개구부는 제 쪽으로 따라가고 뒷조각은 offset 을 다시 잰다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = south(s).id;
+    s = updateEdge(s, id, {
+      openings: [
+        { id: 'a', kind: 'WINDOW', offset: 500, width: 1000, sillHeight: 900, height: 1200 },
+        { id: 'b', kind: 'DOOR', offset: 5000, width: 900, sillHeight: 0, height: 2100 },
+      ],
+    });
+    const r = splitEdge(s, id, 3000);
+    if ('error' in r) throw new Error(r.error);
+    const e1 = r.sketch.edges.find((q) => q.id === r.edgeIds[0])!;
+    const e2 = r.sketch.edges.find((q) => q.id === r.edgeIds[1])!;
+    expect(e1.openings.map((o) => o.id)).toEqual(['a']);
+    expect(e1.openings[0]!.offset).toBe(500);
+    expect(e2.openings.map((o) => o.id)).toEqual(['b']);
+    expect(e2.openings[0]!.offset).toBe(2000); // 5000 − 3000
+  });
+
+  it('개구부에 걸치는 자리는 거절하고 이유를 말한다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = south(s).id;
+    s = updateEdge(s, id, {
+      openings: [{ id: 'a', kind: 'DOOR', offset: 2800, width: 900, sillHeight: 0, height: 2100 }],
+    });
+    const r = splitEdge(s, id, 3000);
+    expect('error' in r).toBe(true);
+    if ('error' in r) expect(r.error).toContain('개구부');
+  });
+
+  it('끝에 너무 가까우면 거절한다', () => {
+    const s = rectSketch(8000, 6000);
+    const r = splitEdge(s, south(s).id, 100);
+    expect('error' in r).toBe(true);
+  });
+
+  it('나눈 뒤에도 외벽 판정이 유지된다', () => {
+    const s = rectSketch(8000, 6000);
+    const r = splitEdge(s, south(s).id, 3000);
+    if ('error' in r) throw new Error(r.error);
+    const ext = exteriorEdgeIds(r.sketch);
+    expect(ext.size).toBe(r.sketch.edges.length);
+  });
+});
+
+describe('벽 길이를 숫자로 지정', () => {
+  const south = (s: Sketch) =>
+    segments(s).find((g) => Math.abs(g.a.y) < 1 && Math.abs(g.b.y) < 1)!;
+
+  it('시작점을 붙잡고 끝점을 민다', () => {
+    const s = rectSketch(8000, 6000);
+    const r = setEdgeLength(s, south(s).id, 5000);
+    if ('error' in r) throw new Error(r.error);
+    const id = south(s).id;
+    const e = r.sketch.edges.find((x) => x.id === id)!;
+    expect(Math.round(edgeLength(r.sketch, e))).toBe(5000);
+    // 시작점은 그대로
+    expect(nodePt(r.sketch, e.a)).toEqual(nodePt(s, e.a));
+  });
+
+  it('끝점을 붙잡으면 개구부가 세계좌표상 제자리에 남는다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = south(s).id;
+    s = updateEdge(s, id, {
+      openings: [{ id: 'a', kind: 'DOOR', offset: 6000, width: 900, sillHeight: 0, height: 2100 }],
+    });
+    const before = nodePt(s, s.edges.find((x) => x.id === id)!.a)!.x + 6000;
+    const r = setEdgeLength(s, id, 7000, 'END');
+    if ('error' in r) throw new Error(r.error);
+    const e = r.sketch.edges.find((x) => x.id === id)!;
+    const after = nodePt(r.sketch, e.a)!.x + e.openings[0]!.offset;
+    expect(after).toBeCloseTo(before, 6);
+  });
+
+  it('개구부가 들어갈 자리보다 짧게는 못 줄인다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = south(s).id;
+    s = updateEdge(s, id, {
+      openings: [{ id: 'a', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 }],
+    });
+    const r = setEdgeLength(s, id, 1500);
+    expect('error' in r).toBe(true);
   });
 });

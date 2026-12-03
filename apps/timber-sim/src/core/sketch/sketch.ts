@@ -121,6 +121,113 @@ export function addEdge(s: Sketch, from: Pt, to: Pt, tol = 120): Sketch {
   };
 }
 
+/**
+ * 벽을 한 점에서 둘로 나눈다 (캐드의 break).
+ *
+ * 개구부는 어느 쪽에 걸치느냐에 따라 나뉘어 따라가고, 뒷조각의 offset 은
+ * 새 시작점 기준으로 다시 잰다. 나누는 점에 걸친 개구부는 나눌 수 없으므로
+ * 그대로 둔 채 null 을 돌려준다 — 부르는 쪽에서 왜 안 되는지 알려야 한다.
+ *
+ * station 은 벽 시작점에서 잰 거리.
+ */
+export function splitEdge(
+  s: Sketch,
+  edgeId: string,
+  station: number,
+): { sketch: Sketch; nodeId: string; edgeIds: [string, string] } | { error: string } {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return { error: '그런 벽이 없다' };
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return { error: '벽 끝점을 찾지 못했다' };
+  const L = dist(a, b);
+  if (L < 2 * MIN_WALL_LENGTH) {
+    return { error: `벽이 ${Math.round(L)}mm 라 둘로 나누면 ${MIN_WALL_LENGTH}mm 보다 짧아진다` };
+  }
+  if (station < MIN_WALL_LENGTH || station > L - MIN_WALL_LENGTH) {
+    return {
+      error:
+        `나누는 자리가 벽 끝에서 ${MIN_WALL_LENGTH}mm 안쪽이어야 한다 ` +
+        `(지금 ${Math.round(station)}mm / 벽 길이 ${Math.round(L)}mm)`,
+    };
+  }
+  const clear = OPENING.endClearance.value;
+  const straddling = e.openings.find(
+    (o) => o.offset - clear < station && station < o.offset + o.width + clear,
+  );
+  if (straddling) {
+    return {
+      error:
+        `그 자리는 개구부(${Math.round(straddling.offset)}~` +
+        `${Math.round(straddling.offset + straddling.width)}mm)와 단부 여유에 걸린다`,
+    };
+  }
+
+  const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  const mid = { x: a.x + u.x * station, y: a.y + u.y * station };
+  const node: SketchNode = { id: nid(), x: mid.x, y: mid.y };
+
+  const front = e.openings.filter((o) => o.offset + o.width <= station);
+  const back = e.openings
+    .filter((o) => o.offset >= station)
+    .map((o) => ({ ...o, offset: o.offset - station }));
+
+  const e1: SketchEdge = { ...e, id: eid(), b: node.id, openings: front };
+  const e2: SketchEdge = { ...e, id: eid(), a: node.id, openings: back };
+  return {
+    sketch: {
+      nodes: [...s.nodes, node],
+      edges: s.edges.flatMap((x) => (x.id === edgeId ? [e1, e2] : [x])),
+    },
+    nodeId: node.id,
+    edgeIds: [e1.id, e2.id],
+  };
+}
+
+/**
+ * 벽 길이를 숫자로 지정한다. 캐드에서 치수를 고쳐 넣는 것과 같다.
+ *
+ * anchor 쪽 끝은 가만히 두고 반대쪽 끝을 축 위에서 민다. 그 끝에 붙어 있는
+ * 다른 벽은 절점을 공유하므로 함께 따라온다.
+ * 개구부가 들어갈 자리가 모자라면 줄이지 않는다.
+ */
+export function setEdgeLength(
+  s: Sketch,
+  edgeId: string,
+  length: number,
+  anchor: 'START' | 'END' = 'START',
+): { sketch: Sketch } | { error: string } {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return { error: '그런 벽이 없다' };
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return { error: '벽 끝점을 찾지 못했다' };
+  const L = dist(a, b);
+  if (L < 1) return { error: '길이가 0 인 벽' };
+  // 시작점을 붙잡으면 개구부는 제자리(offset 그대로)이므로 가장 먼 개구부 끝이 한계다.
+  // 끝점을 붙잡으면 개구부가 함께 당겨지므로 그 검사는 아래에서 따로 한다.
+  const need = anchor === 'START' ? minWallLength(e) : MIN_WALL_LENGTH;
+  if (length < need) {
+    return {
+      error: `개구부와 단부 여유 때문에 ${Math.round(need)}mm 보다 짧게 할 수 없다`,
+    };
+  }
+  const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  if (anchor === 'START') {
+    return { sketch: moveNode(s, e.b, { x: a.x + u.x * length, y: a.y + u.y * length }) };
+  }
+  // 끝점을 붙잡고 시작점을 당기면 개구부가 세계좌표상 제자리에 남도록 offset 을 고친다
+  const shift = L - length;
+  const next = moveNode(s, e.a, { x: b.x - u.x * length, y: b.y - u.y * length });
+  if (e.openings.length === 0) return { sketch: next };
+  const moved = e.openings.map((o) => ({ ...o, offset: o.offset - shift }));
+  const clear = OPENING.endClearance.value;
+  if (moved.some((o) => o.offset < clear)) {
+    return { error: '시작점을 그만큼 당기면 개구부가 벽 끝에 너무 붙는다' };
+  }
+  return { sketch: updateEdge(next, e.id, { openings: moved }) };
+}
+
 export function removeEdge(s: Sketch, edgeId: string): Sketch {
   const edges = s.edges.filter((e) => e.id !== edgeId);
   const used = new Set(edges.flatMap((e) => [e.a, e.b]));

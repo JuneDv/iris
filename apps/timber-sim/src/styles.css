@@ -526,3 +526,22 @@ em.kbd {
   white-space: nowrap;
 }
 .pane-cta button:hover { border-color: var(--text-secondary); }
+
+/* 속성 패널에서 숫자 입력과 단추를 한 줄에 */
+.row-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.row-inline button {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.row-inline button:hover { border-color: var(--text-secondary); }

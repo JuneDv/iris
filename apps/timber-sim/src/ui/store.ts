@@ -17,6 +17,7 @@ export type BimTool =
   | 'DOOR'
   | 'WINDOW'
   | 'CASED'
+  | 'SPLIT'
   | 'SPACE'
   | 'ERASE';
 
@@ -27,6 +28,7 @@ export const TOOL_LABEL: Record<BimTool, string> = {
   DOOR: '문',
   WINDOW: '창',
   CASED: '개구부',
+  SPLIT: '나누기',
   SPACE: '공간',
   ERASE: '지우기',
 };

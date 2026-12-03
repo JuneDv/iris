@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { detectRooms, autoName } from '../core/sketch/rooms';
-import { exteriorEdgeIds, removeEdge, updateEdge } from '../core/sketch/sketch';
+import {
+  exteriorEdgeIds,
+  removeEdge,
+  setEdgeLength,
+  splitEdge,
+  updateEdge,
+} from '../core/sketch/sketch';
 import { SECTIONS, type SectionId } from '../core/lumber';
 import {
   MEMBER_LABEL,
@@ -22,6 +28,7 @@ const TOOL_ICON: Record<BimTool, string> = {
   DOOR: '◧',
   WINDOW: '▤',
   CASED: '⊓',
+  SPLIT: '⊥',
   SPACE: '⬚',
   ERASE: '⌫',
 };
@@ -32,13 +39,14 @@ const TOOL_HINT: Record<BimTool, string> = {
   RECT: '끌어서 사각형 방을 한 번에 만듭니다.',
   DOOR: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 문이 달리고 3D 에 개구부와 문짝이 생깁니다.',
   WINDOW: '벽 위를 지나가면 자리가 잡힙니다. 클릭하면 창이 달립니다.',
+  SPLIT: '벽을 클릭한 자리에서 둘로 나눕니다. 숫자를 치고 Enter 로 시작점에서의 거리를 정할 수 있습니다.',
   CASED: '문짝 없이 뚫어 두는 자리입니다. 거실과 식당 사이처럼 공간을 트되 벽은 남길 때 씁니다. 골조는 문과 같고 문짝만 없습니다.',
   SPACE: '벽으로 둘러싸인 곳을 클릭하면 공간이 잡힙니다. 이름을 붙일 수 있습니다.',
   ERASE: '벽이나 개구부를 클릭하면 지워집니다.',
 };
 
 const GRIDS = [50, 100, 200, 300, 406, 500, 610];
-const TOOLS: BimTool[] = ['SELECT', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'CASED', 'SPACE', 'ERASE'];
+const TOOLS: BimTool[] = ['SELECT', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'CASED', 'SPLIT', 'SPACE', 'ERASE'];
 const TOOL_KEY: Record<BimTool, string> = {
   SELECT: 'Space',
   WALL: 'L',
@@ -46,6 +54,7 @@ const TOOL_KEY: Record<BimTool, string> = {
   DOOR: 'D',
   WINDOW: 'W',
   CASED: 'O',
+  SPLIT: 'K',
   SPACE: 'S',
   ERASE: 'E',
 };
@@ -83,6 +92,7 @@ export function Ribbon(): JSX.Element {
       d: 'DOOR',
       w: 'WINDOW',
       o: 'CASED',
+      k: 'SPLIT',
       s: 'SPACE',
       e: 'ERASE',
     };
@@ -486,6 +496,10 @@ export function PropertiesPanel(): JSX.Element {
   const p = palette(theme);
   const sketch = settings.sketch;
   const rooms = useMemo(() => detectRooms(sketch), [sketch]);
+  // 길이·나누기 입력 상태 — 거절 사유를 그 자리에 보여 준다
+  const [anchor, setAnchor] = useState<'START' | 'END'>('START');
+  const [lenErr, setLenErr] = useState<string | null>(null);
+  const [splitStation, setSplitStation] = useState(1000);
 
   if (!selection) {
     return (
@@ -672,9 +686,49 @@ export function PropertiesPanel(): JSX.Element {
       <div className="panel-body">
         <section>
           <h3>벽 · {edge.id}</h3>
-          <Field label="길이">
-            <span className="num">
-              <em>{Math.round(L)} mm</em>
+          <Field label="길이" hint={lenErr ?? '고정할 끝을 고르고 숫자를 넣으면 반대쪽이 움직입니다'}>
+            <Num
+              value={Math.round(L)}
+              step={100}
+              min={300}
+              suffix="mm"
+              onChange={(v) => {
+                const r = setEdgeLength(sketch, edge.id, v, anchor);
+                if ('error' in r) setLenErr(r.error);
+                else {
+                  setLenErr(null);
+                  setSketch(r.sketch);
+                }
+              }}
+            />
+          </Field>
+          <Field label="고정할 끝">
+            <Select
+              value={anchor}
+              options={[
+                { value: 'START' as const, label: '시작점 고정 (끝점이 움직임)' },
+                { value: 'END' as const, label: '끝점 고정 (시작점이 움직임)' },
+              ]}
+              onChange={(v) => setAnchor(v)}
+            />
+          </Field>
+          <Field label="나누기" hint={`${Math.round(L)}mm 중 시작점에서의 거리`}>
+            <span className="row-inline">
+              <Num value={splitStation} step={100} min={0} suffix="mm" onChange={setSplitStation} />
+              <button
+                type="button"
+                onClick={() => {
+                  const r = splitEdge(sketch, edge.id, splitStation);
+                  if ('error' in r) setLenErr(r.error);
+                  else {
+                    setLenErr(null);
+                    setSketch(r.sketch);
+                    select({ kind: 'WALL', id: r.edgeIds[0] });
+                  }
+                }}
+              >
+                여기서 나누기
+              </button>
             </span>
           </Field>
           <Field label="역할">
