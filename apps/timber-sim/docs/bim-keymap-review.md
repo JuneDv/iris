@@ -83,7 +83,7 @@ Revit · ArchiCAD · AutoCAD 는 요소에서 우클릭하면
 | 평행 복사 (offset) | OF | O | — | **없음** |
 | 잇기·자르기 (trim/extend) | TR | TR / EX | — | **J** (두 벽 고르고) |
 | 모깎기 (fillet) | — | F | — | 없음 (직각만 쓰므로 급하지 않음) |
-| 거울 (mirror) | MM / DM | MI | 축척 −1 | **없음** |
+| 거울 (mirror) | MM / DM | MI | 축척 −1 | **G** · Ctrl+G 대칭 복사 |
 | 배열 (array) | AR | AR | Ctrl복사 후 ×n | **있음** (복사 직후 `3x` · `3/`) |
 | 회전 (rotate) | RO | RO | Q | 없음 (직각만) |
 | 정렬 (align) | AL | AL | — | **없음** |
@@ -93,7 +93,7 @@ Revit · ArchiCAD · AutoCAD 는 요소에서 우클릭하면
 배열은 복사 직후 `3x`(3벌) · `3/`(3등분)이다. 여러 매를 골라 두면 묶음째
 복사되므로 모듈 네 벽을 한 번에 늘어놓을 수 있다. 떠내기·붙여넣기는
 **Ctrl+C / Ctrl+V**(커서 자리) · **Ctrl+Shift+V**(같은 자리)다.
-남은 것은 거울(mirror)과 정렬(align)이다.
+남은 것은 정렬(align)과 회전이다 (거울은 G·Ctrl+G 로 넣었다).
 
 ### 2.6 고정 (pin / lock)
 

@@ -13,6 +13,8 @@ import {
   duplicateEdge,
   collinearChain,
   cornerEdges,
+  mirrorEdges,
+  edgesBounds,
   copyEdges,
   duplicateEdges,
   openingId,
@@ -758,6 +760,23 @@ export function SketchCanvas(): JSX.Element {
         );
         return;
       }
+      // G — 거울. 제자리 뒤집기(G · Shift+G)와 대칭 복사(Ctrl 과 함께).
+      // 모듈 유닛을 좌우 반전해 붙이는 일이 흔하다.
+      if (e.key === 'g' || e.key === 'G') {
+        const ids =
+          selection?.kind === 'WALLS'
+            ? selection.ids
+            : selection?.kind === 'WALL'
+              ? [selection.id]
+              : null;
+        if (!ids) {
+          flash('뒤집을 벽을 먼저 고르세요');
+          return;
+        }
+        e.preventDefault();
+        mirrorSel(ids, e.shiftKey ? 'Y' : 'X', e.ctrlKey || e.metaKey);
+        return;
+      }
       // 그 밖에 Ctrl/Cmd 가 붙은 키는 브라우저·리본 몫이다.
       // (Ctrl+F 가 화면맞춤까지 하고, Cmd+← 가 뒤로가기와 함께 벽을 밀던 것)
       if ((e.ctrlKey || e.metaKey) && e.key !== 'Escape') return;
@@ -1251,6 +1270,48 @@ export function SketchCanvas(): JSX.Element {
       r.moved > 0
         ? `모서리로 이었습니다 — 끝을 ${r.moved}mm 옮겼습니다`
         : '모서리로 이었습니다',
+    );
+  };
+
+  /** 고른 벽을 뒤집는다 (G · Shift+G · Ctrl+G) */
+  const mirrorSel = (ids: string[], axis: 'X' | 'Y', copy: boolean): void => {
+    const sk = useApp.getState().settings.sketch;
+    const b = edgesBounds(sk, ids);
+    if (!b) {
+      flash('뒤집을 벽이 없습니다');
+      return;
+    }
+    // 제자리 뒤집기는 경계상자 가운데를 축으로 삼는다.
+    //
+    // 대칭 복사는 경계선에서 **벽 두께만큼** 더 나간 선을 축으로 삼는다.
+    // 중심선에 그대로 비추면 두 모듈의 경계벽이 같은 자리에서 겹쳐
+    // ("몸이 겹친다") 공간도 하나로 붙어 버린다. 두께만큼 띄우면 두 벽이
+    // 면끼리 맞닿은 — 모듈 두 채를 실제로 붙여 놓은 — 모습이 된다.
+    const edgeOnLine = (v: number): string | null => {
+      for (const e of sk.edges) {
+        if (!ids.includes(e.id)) continue;
+        const qa = nodePt(sk, e.a);
+        const qb = nodePt(sk, e.b);
+        if (!qa || !qb) continue;
+        const c = axis === 'X' ? [qa.x, qb.x] : [qa.y, qb.y];
+        if (Math.abs(c[0]! - v) < 1 && Math.abs(c[1]! - v) < 1) return e.id;
+      }
+      return null;
+    };
+    const far = axis === 'X' ? b.maxX : b.maxY;
+    const onLine = copy ? edgeOnLine(far) : null;
+    const half = onLine ? thicknessOf(onLine) / 2 : 0;
+    const at = copy ? far + half : axis === 'X' ? (b.minX + b.maxX) / 2 : (b.minY + b.maxY) / 2;
+    const r = mirrorEdges(sk, ids, axis, at, copy);
+    if ('error' in r) {
+      flash(r.error);
+      return;
+    }
+    commitWalls(r.sketch, false, r.edgeIds);
+    flash(
+      copy
+        ? `${r.edgeIds.length}매를 ${axis === 'X' ? '좌우' : '상하'}로 대칭 복사했습니다 — 화살표나 M 으로 다듬으세요`
+        : `${r.edgeIds.length}매를 ${axis === 'X' ? '좌우' : '상하'}로 뒤집었습니다`,
     );
   };
 
@@ -2943,6 +3004,21 @@ export function SketchCanvas(): JSX.Element {
                 });
               }
               if (selIds.length > 0) {
+                items.push({
+                  label: '좌우 뒤집기',
+                  hint: 'G',
+                  run: () => mirrorSel(selIds, 'X', false),
+                });
+                items.push({
+                  label: '상하 뒤집기',
+                  hint: 'Shift+G',
+                  run: () => mirrorSel(selIds, 'Y', false),
+                });
+                items.push({
+                  label: '좌우 대칭 복사',
+                  hint: 'Ctrl+G',
+                  run: () => mirrorSel(selIds, 'X', true),
+                });
                 items.push({
                   label: `${selIds.length}매 떠내기`,
                   hint: 'Ctrl+C',

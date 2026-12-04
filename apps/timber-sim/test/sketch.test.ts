@@ -35,6 +35,8 @@ import {
   MIN_WALL_LENGTH,
   collinearChain,
   cornerEdges,
+  mirrorEdges,
+  edgesBounds,
   collinearOverlaps,
   copyEdges,
   pasteEdges,
@@ -1096,5 +1098,68 @@ describe('모서리로 잇기 (잇기·자르기)', () => {
     s = addEdge(s, { x: 0, y: 3000 }, { x: 40000, y: 2000 }, 1);
     const r = cornerEdges(s, s.edges[0]!.id, s.edges[1]!.id);
     expect('error' in r && r.error).toMatch(/떨어져/);
+  });
+});
+
+describe('거울 · 대칭 복사', () => {
+  it('좌우로 뒤집으면 개구부도 따라 뒤집힌다', () => {
+    let s = rectSketch(8000, 6000);
+    // 남쪽 벽(아래) 에 시작점에서 1000 떨어진 문
+    const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    s = updateEdge(s, south.id, {
+      openings: [
+        { id: 'd1', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 },
+      ],
+    });
+    const before = segments(s).find((x) => x.id === south.id)!;
+    const dir = before.b.x > before.a.x ? 1 : -1;
+    const doorMidBefore = before.a.x + dir * 1450;
+    const b = edgesBounds(s, s.edges.map((e) => e.id))!;
+    const mid = (b.minX + b.maxX) / 2;
+    const r = mirrorEdges(s, s.edges.map((e) => e.id), 'X', mid, false);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    const after = segments(r.sketch).find((x) => x.id === south.id)!;
+    const dir2 = after.b.x > after.a.x ? 1 : -1;
+    const doorMidAfter = after.a.x + dir2 * 1450;
+    // 문이 축을 기준으로 반대편에 가 있다
+    expect(Math.round(doorMidAfter)).toBe(Math.round(2 * mid - doorMidBefore));
+  });
+
+  it('대칭 복사는 원본을 그대로 두고 한 벌을 만든다', () => {
+    const s = rectSketch(4000, 3000);
+    const ids = s.edges.map((e) => e.id);
+    const b = edgesBounds(s, ids)!;
+    const r = mirrorEdges(s, ids, 'X', b.maxX, true);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    expect(r.sketch.edges).toHaveLength(8);
+    expect(r.edgeIds).toHaveLength(4);
+    // 복사본은 원본 오른쪽에 붙는다 (4000 ~ 8000)
+    const cb = edgesBounds(r.sketch, r.edgeIds)!;
+    expect(Math.round(cb.minX)).toBe(4000);
+    expect(Math.round(cb.maxX)).toBe(8000);
+    // 원본은 그대로
+    const ob = edgesBounds(r.sketch, ids)!;
+    expect(Math.round(ob.minX)).toBe(0);
+    expect(Math.round(ob.maxX)).toBe(4000);
+  });
+
+  it('상하 뒤집기도 같은 방식이다', () => {
+    const s = rectSketch(4000, 3000);
+    const ids = s.edges.map((e) => e.id);
+    const b = edgesBounds(s, ids)!;
+    const r = mirrorEdges(s, ids, 'Y', b.maxY, true);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    const cb = edgesBounds(r.sketch, r.edgeIds)!;
+    expect(Math.round(cb.minY)).toBe(3000);
+    expect(Math.round(cb.maxY)).toBe(6000);
+  });
+
+  it('없는 벽만 주면 거절한다', () => {
+    const s = rectSketch(4000, 3000);
+    const r = mirrorEdges(s, ['없는벽'], 'X', 0, false);
+    expect('error' in r && r.error).toMatch(/없습니다/);
   });
 });

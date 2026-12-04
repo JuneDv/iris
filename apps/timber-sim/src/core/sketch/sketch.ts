@@ -466,6 +466,78 @@ export function cornerEdges(
   return { sketch: mergeNodes(cur, n1, n2), moved: Math.round(Math.max(reach1, reach2)) };
 }
 
+/**
+ * 고른 벽들을 축에 대해 뒤집는다 (거울 · 대칭 복사).
+ *
+ * 모듈 유닛을 좌우 반전해 붙이는 일이 흔하므로 복사 쪽도 함께 둔다.
+ * - axis 'X' 는 세로선 x = at 에 대한 좌우 뒤집기, 'Y' 는 가로선 y = at 에 대한 상하 뒤집기
+ * - 개구부 위치(offset)는 시작점에서 재므로, 두 끝점이 함께 뒤집히면 저절로 따라간다
+ * - 고른 벽의 절점만 옮긴다 — 그 절점을 함께 쓰는 이웃 벽은 벽을 밀 때처럼 따라온다
+ */
+export function mirrorEdges(
+  s: Sketch,
+  edgeIds: string[],
+  axis: 'X' | 'Y',
+  at: number,
+  copy: boolean,
+): { sketch: Sketch; edgeIds: string[] } | { error: string } {
+  const want = new Set(edgeIds.filter((id) => s.edges.some((e) => e.id === id)));
+  if (want.size === 0) return { error: '뒤집을 벽이 없습니다' };
+  let cur = s;
+  let target = [...want];
+  if (copy) {
+    const r = duplicateEdges(s, target, 0, 0);
+    if (r.edgeIds.length === 0) return { error: '복사하지 못했습니다' };
+    cur = r.sketch;
+    target = r.edgeIds;
+  }
+  const pick = new Set(target);
+  const nodeIds = new Set<string>();
+  for (const e of cur.edges) {
+    if (!pick.has(e.id)) continue;
+    nodeIds.add(e.a);
+    nodeIds.add(e.b);
+  }
+  const nodes = cur.nodes.map((n) =>
+    nodeIds.has(n.id)
+      ? axis === 'X'
+        ? { ...n, x: 2 * at - n.x }
+        : { ...n, y: 2 * at - n.y }
+      : n,
+  );
+  const next: Sketch = { ...cur, nodes };
+  // 이웃 벽이 딸려 와 찌그러지는 경우를 막는다 (밀기·길이 바꾸기와 같은 규칙)
+  const wasShort = new Set(tooShortWalls(s).map((x) => x.id));
+  const crushed = tooShortWalls(next).filter((x) => !wasShort.has(x.id) && !pick.has(x.id));
+  if (crushed.length > 0) {
+    return { error: `옆 벽(${crushed.map((x) => x.id).join(', ')})이 한계보다 짧아진다` };
+  }
+  return { sketch: next, edgeIds: target };
+}
+
+/** 고른 벽들의 중심선 경계상자 */
+export function edgesBounds(
+  s: Sketch,
+  edgeIds: string[],
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  const want = new Set(edgeIds);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const e of s.edges) {
+    if (!want.has(e.id)) continue;
+    for (const q of [nodePt(s, e.a), nodePt(s, e.b)]) {
+      if (!q) continue;
+      minX = Math.min(minX, q.x);
+      minY = Math.min(minY, q.y);
+      maxX = Math.max(maxX, q.x);
+      maxY = Math.max(maxY, q.y);
+    }
+  }
+  return minX === Infinity ? null : { minX, minY, maxX, maxY };
+}
+
 export function collinearChain(s: Sketch, edgeId: string): string[] {
   const start = s.edges.find((e) => e.id === edgeId);
   if (!start) return [];
