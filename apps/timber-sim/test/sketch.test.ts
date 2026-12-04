@@ -36,6 +36,7 @@ import {
   collinearChain,
   cornerEdges,
   mirrorEdges,
+  rotateEdges,
   edgesBounds,
   collinearOverlaps,
   copyEdges,
@@ -1160,6 +1161,59 @@ describe('거울 · 대칭 복사', () => {
   it('없는 벽만 주면 거절한다', () => {
     const s = rectSketch(4000, 3000);
     const r = mirrorEdges(s, ['없는벽'], 'X', 0, false);
+    expect('error' in r && r.error).toMatch(/없습니다/);
+  });
+});
+
+describe('90° 돌리기', () => {
+  it('반시계로 돌리면 가로세로가 바뀐다', () => {
+    const s = rectSketch(6000, 3000);
+    const ids = s.edges.map((e) => e.id);
+    const b = edgesBounds(s, ids)!;
+    const r = rotateEdges(s, ids, 1, (b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    const nb = edgesBounds(r.sketch, ids)!;
+    expect(Math.round(nb.maxX - nb.minX)).toBe(3000);
+    expect(Math.round(nb.maxY - nb.minY)).toBe(6000);
+  });
+
+  it('네 번 돌리면 제자리로 온다', () => {
+    const s = rectSketch(6000, 3000);
+    const ids = s.edges.map((e) => e.id);
+    const b = edgesBounds(s, ids)!;
+    const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+    let cur = s;
+    for (let i = 0; i < 4; i++) {
+      const r = rotateEdges(cur, ids, 1, c.x, c.y);
+      expect('error' in r).toBe(false);
+      if ('error' in r) return;
+      cur = r.sketch;
+    }
+    const nb = edgesBounds(cur, ids)!;
+    expect(Math.round(nb.minX)).toBe(Math.round(b.minX));
+    expect(Math.round(nb.maxY)).toBe(Math.round(b.maxY));
+  });
+
+  it('개구부는 벽을 따라 같은 자리에 남는다', () => {
+    let s = rectSketch(6000, 3000);
+    const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    s = updateEdge(s, south.id, {
+      openings: [
+        { id: 'd1', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 },
+      ],
+    });
+    const b = edgesBounds(s, s.edges.map((e) => e.id))!;
+    const r = rotateEdges(s, s.edges.map((e) => e.id), 1, (b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    const e = r.sketch.edges.find((x) => x.id === south.id)!;
+    expect(e.openings[0]!.offset).toBe(1000);
+  });
+
+  it('없는 벽만 주면 거절한다', () => {
+    const s = rectSketch(4000, 3000);
+    const r = rotateEdges(s, ['없는벽'], 1, 0, 0);
     expect('error' in r && r.error).toMatch(/없습니다/);
   });
 });

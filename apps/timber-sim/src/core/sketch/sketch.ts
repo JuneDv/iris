@@ -213,7 +213,10 @@ export function setEdgeLength(
   const need = anchor === 'START' ? minWallLength(e) : MIN_WALL_LENGTH;
   if (length < need) {
     return {
-      error: `개구부와 단부 여유 때문에 ${Math.round(need)}mm 보다 짧게 할 수 없다`,
+      error:
+        need > MIN_WALL_LENGTH
+          ? `개구부와 단부 여유 때문에 ${Math.round(need)}mm 보다 짧게 할 수 없다`
+          : `벽은 ${MIN_WALL_LENGTH}mm 보다 짧게 할 수 없다`,
     };
   }
   const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
@@ -513,6 +516,45 @@ export function mirrorEdges(
     return { error: `옆 벽(${crushed.map((x) => x.id).join(', ')})이 한계보다 짧아진다` };
   }
   return { sketch: next, edgeIds: target };
+}
+
+/**
+ * 고른 벽들을 90° 돌린다 (직각만 다루므로 90° 단위면 충분하다).
+ *
+ * turns = 1 이면 반시계, -1 이면 시계 방향. 중심은 부르는 쪽이 정한다
+ * (보통 선택 경계상자 가운데를 격자에 맞춰 넘긴다).
+ */
+export function rotateEdges(
+  s: Sketch,
+  edgeIds: string[],
+  turns: 1 | -1,
+  cx: number,
+  cy: number,
+): { sketch: Sketch; edgeIds: string[] } | { error: string } {
+  const pick = new Set(edgeIds.filter((id) => s.edges.some((e) => e.id === id)));
+  if (pick.size === 0) return { error: '돌릴 벽이 없습니다' };
+  const nodeIds = new Set<string>();
+  for (const e of s.edges) {
+    if (!pick.has(e.id)) continue;
+    nodeIds.add(e.a);
+    nodeIds.add(e.b);
+  }
+  const nodes = s.nodes.map((n) => {
+    if (!nodeIds.has(n.id)) return n;
+    const dx = n.x - cx;
+    const dy = n.y - cy;
+    // 반시계 90°: (dx, dy) → (−dy, dx)
+    const rx = turns > 0 ? -dy : dy;
+    const ry = turns > 0 ? dx : -dx;
+    return { ...n, x: Math.round(cx + rx), y: Math.round(cy + ry) };
+  });
+  const next: Sketch = { ...s, nodes };
+  const wasShort = new Set(tooShortWalls(s).map((x) => x.id));
+  const crushed = tooShortWalls(next).filter((x) => !wasShort.has(x.id) && !pick.has(x.id));
+  if (crushed.length > 0) {
+    return { error: `옆 벽(${crushed.map((x) => x.id).join(', ')})이 한계보다 짧아진다` };
+  }
+  return { sketch: next, edgeIds: [...pick] };
 }
 
 /** 고른 벽들의 중심선 경계상자 */

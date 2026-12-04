@@ -14,6 +14,7 @@ import {
   collinearChain,
   cornerEdges,
   mirrorEdges,
+  rotateEdges,
   edgesBounds,
   copyEdges,
   duplicateEdges,
@@ -431,6 +432,8 @@ export function SketchCanvas(): JSX.Element {
   const pannedRef = useRef(0);
   /** 우클릭 메뉴 — 화면 좌표와 그때의 평면 좌표 */
   const [menu, setMenu] = useState<{ x: number; y: number; at: Pt } | null>(null);
+  /** 도면 위 치수 고치기 — 벽 길이 글자를 눌러 바로 숫자를 친다 */
+  const [dimEdit, setDimEdit] = useState<{ id: string; draft: string } | null>(null);
   /** 줄자 — 두 점 사이 거리를 재기만 한다. 아무것도 바꾸지 않는다. */
   const [tape, setTape] = useState<{ a: Pt; b: Pt; done: boolean } | null>(null);
   const [view, setView] = useState<ViewBox | null>(null);
@@ -442,6 +445,7 @@ export function SketchCanvas(): JSX.Element {
     setPen(null);
     setTyped('');
     setMenu(null);
+    setDimEdit(null);
   }, [tool]);
 
   const ext = useMemo(() => exteriorEdgeIds(sketch), [sketch]);
@@ -758,6 +762,24 @@ export function SketchCanvas(): JSX.Element {
             ? `${r.edgeIds.length}매를 붙였습니다 — 선택된 채이니 화살표나 M 으로 다듬으세요`
             : `${r.edgeIds.length}매를 같은 자리에 붙였습니다`,
         );
+        return;
+      }
+      // Q — 90° 돌리기 (스케치업의 Q 와 같은 자리). Shift 로 반대 방향.
+      // 직각만 다루므로 90° 단위면 충분하다.
+      if (e.key === 'q' || e.key === 'Q') {
+        if (e.ctrlKey || e.metaKey) return; // Ctrl+Q 는 건드리지 않는다
+        const ids =
+          selection?.kind === 'WALLS'
+            ? selection.ids
+            : selection?.kind === 'WALL'
+              ? [selection.id]
+              : null;
+        if (!ids) {
+          flash('돌릴 벽을 먼저 고르세요');
+          return;
+        }
+        e.preventDefault();
+        rotateSel(ids, e.shiftKey ? -1 : 1);
         return;
       }
       // G — 거울. 제자리 뒤집기(G · Shift+G)와 대칭 복사(Ctrl 과 함께).
@@ -1313,6 +1335,52 @@ export function SketchCanvas(): JSX.Element {
         ? `${r.edgeIds.length}매를 ${axis === 'X' ? '좌우' : '상하'}로 대칭 복사했습니다 — 화살표나 M 으로 다듬으세요`
         : `${r.edgeIds.length}매를 ${axis === 'X' ? '좌우' : '상하'}로 뒤집었습니다`,
     );
+  };
+
+  /** 고른 벽을 90° 돌린다 (Q · Shift+Q) */
+  const rotateSel = (ids: string[], turns: 1 | -1): void => {
+    const sk = useApp.getState().settings.sketch;
+    const b = edgesBounds(sk, ids);
+    if (!b) {
+      flash('돌릴 벽이 없습니다');
+      return;
+    }
+    // 중심을 격자에 맞춰 두면 격자에 맞던 평면이 돌린 뒤에도 맞는다
+    const g = sketchGrid;
+    const snapC = (v: number): number => (g > 0 ? Math.round(v / g) * g : v);
+    const r = rotateEdges(
+      sk,
+      ids,
+      turns,
+      snapC((b.minX + b.maxX) / 2),
+      snapC((b.minY + b.maxY) / 2),
+    );
+    if ('error' in r) {
+      flash(r.error);
+      return;
+    }
+    commitWalls(r.sketch, false, r.edgeIds);
+    flash(`${r.edgeIds.length}매를 ${turns > 0 ? '반시계' : '시계'} 방향으로 90° 돌렸습니다`);
+  };
+
+  /** 도면 위에서 고친 치수를 먹인다 (시작점을 붙잡고 끝점을 옮긴다) */
+  const applyDim = (): void => {
+    const d = dimEdit;
+    if (!d) return;
+    setDimEdit(null);
+    const v = Number(d.draft);
+    if (!Number.isFinite(v) || v <= 0) return;
+    const sk = useApp.getState().settings.sketch;
+    const now = sk.edges.find((x) => x.id === d.id);
+    const seg0 = now ? segments(sk).find((x) => x.id === d.id) : null;
+    if (seg0 && Math.abs(dist(seg0.a, seg0.b) - v) < 0.5) return; // 바뀐 것이 없다
+    const r = setEdgeLength(sk, d.id, v, 'START');
+    if ('error' in r) {
+      flash(r.error);
+      return;
+    }
+    commitWalls(r.sketch, false, [d.id]);
+    flash(`길이를 ${Math.round(v)}mm 로 고쳤습니다`);
   };
 
   const onMove = (e: PointerLike): void => {
@@ -2392,19 +2460,76 @@ export function SketchCanvas(): JSX.Element {
                   );
                 })}
 
-                <text
-                  x={lx} y={ly} fontSize={fs(13)}
-                  fill={active ? p.selection : p.textPrimary}
-                  fontWeight={active ? 700 : 400}
-                  textAnchor="middle" dominantBaseline="middle"
-                  transform={`scale(1,-1) translate(0,${-2 * ly})`}
-                  stroke={p.surface}
-                  strokeWidth={fs(4)}
-                  strokeLinejoin="round"
-                  style={{ pointerEvents: 'none', paintOrder: 'stroke' }}
-                >
-                  {Math.round(L)}
-                </text>
+                {dimEdit?.id === seg.id ? (
+                  <foreignObject
+                    x={lx - fs(50)}
+                    y={ly - fs(13)}
+                    width={fs(100)}
+                    height={fs(26)}
+                    transform={`scale(1,-1) translate(0,${-2 * ly})`}
+                  >
+                    <input
+                      className="dim-input"
+                      autoFocus
+                      type="number"
+                      value={dimEdit.draft}
+                      style={{ fontSize: `${fs(14)}px`, height: `${fs(24)}px` }}
+                      onChange={(ev) => setDimEdit({ id: seg.id, draft: ev.target.value })}
+                      onBlur={applyDim}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter') {
+                          ev.preventDefault();
+                          applyDim();
+                        } else if (
+                          ev.key === 'Escape' ||
+                          ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z')
+                        ) {
+                          ev.preventDefault();
+                          ev.stopPropagation();
+                          setDimEdit(null);
+                        }
+                      }}
+                    />
+                  </foreignObject>
+                ) : (
+                  <>
+                    {/* 글자를 누르면 그 자리에서 치수를 고친다 (레빗·캐드의 치수 편집) */}
+                    {tool === 'SELECT' && (
+                      <rect
+                        x={lx - fs(26)}
+                        y={ly - fs(10)}
+                        width={fs(52)}
+                        height={fs(20)}
+                        fill="transparent"
+                        transform={`scale(1,-1) translate(0,${-2 * ly})`}
+                        style={{ cursor: 'text' }}
+                        onPointerDown={(ev) => {
+                          // 벽을 끌어 버리지 않도록 캔버스로는 넘기지 않는다.
+                          // 입력칸은 클릭(뗀 뒤)에 연다 — 누를 때 열면 이어지는
+                          // pointerup 이 포커스를 빼앗아 그 자리에서 닫혔다.
+                          ev.stopPropagation();
+                        }}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setDimEdit({ id: seg.id, draft: String(Math.round(L)) });
+                        }}
+                      />
+                    )}
+                    <text
+                      x={lx} y={ly} fontSize={fs(13)}
+                      fill={active ? p.selection : p.textPrimary}
+                      fontWeight={active ? 700 : 400}
+                      textAnchor="middle" dominantBaseline="middle"
+                      transform={`scale(1,-1) translate(0,${-2 * ly})`}
+                      stroke={p.surface}
+                      strokeWidth={fs(4)}
+                      strokeLinejoin="round"
+                      style={{ pointerEvents: 'none', paintOrder: 'stroke' }}
+                    >
+                      {Math.round(L)}
+                    </text>
+                  </>
+                )}
               </g>
             );
           })}
@@ -3018,6 +3143,11 @@ export function SketchCanvas(): JSX.Element {
                   label: '좌우 대칭 복사',
                   hint: 'Ctrl+G',
                   run: () => mirrorSel(selIds, 'X', true),
+                });
+                items.push({
+                  label: '90° 돌리기',
+                  hint: 'Q · Shift+Q 반대',
+                  run: () => rotateSel(selIds, 1),
                 });
                 items.push({
                   label: `${selIds.length}매 떠내기`,

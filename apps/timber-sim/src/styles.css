@@ -627,3 +627,18 @@ em.kbd {
   -webkit-user-select: none;
   touch-action: none;
 }
+
+/* 도면 위 치수 고치기 — 길이 글자 자리에 뜨는 입력칸 */
+.dim-input {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: center;
+  padding: 0 2px;
+  border: 1px solid var(--selection);
+  border-radius: 3px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.dim-input::-webkit-outer-spin-button,
+.dim-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
