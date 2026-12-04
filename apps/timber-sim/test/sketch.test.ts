@@ -1158,6 +1158,63 @@ describe('거울 · 대칭 복사', () => {
     expect(Math.round(cb.maxY)).toBe(6000);
   });
 
+  it('뒤집으면 문 열림 방향도 뒤집힌다', () => {
+    let s = rectSketch(8000, 6000);
+    const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    s = updateEdge(s, south.id, {
+      openings: [
+        { id: 'd1', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 },
+        { id: 'w1', kind: 'WINDOW', offset: 3000, width: 1200, sillHeight: 900, height: 1200 },
+      ],
+    });
+    const ids = s.edges.map((e) => e.id);
+    const b = edgesBounds(s, ids)!;
+    const r = mirrorEdges(s, ids, 'X', (b.minX + b.maxX) / 2, false);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    const e = r.sketch.edges.find((x) => x.id === south.id)!;
+    // 거울은 좌우를 바꾼다 — 문은 거울에 비친 쪽으로 열려야 한다
+    expect(e.openings.find((o) => o.id === 'd1')!.swing).toBe('NEG');
+    // 창은 열림 방향이 없다 — 손대지 않는다
+    expect(e.openings.find((o) => o.id === 'w1')!.swing).toBeUndefined();
+    // 두 번 뒤집으면 제자리
+    const r2 = mirrorEdges(r.sketch, ids, 'X', (b.minX + b.maxX) / 2, false);
+    if ('error' in r2) throw new Error(r2.error);
+    const e2 = r2.sketch.edges.find((x) => x.id === south.id)!;
+    expect(e2.openings.find((o) => o.id === 'd1')!.swing).toBe('POS');
+  });
+
+  it('90° 돌리기는 문 열림 방향을 건드리지 않는다', () => {
+    let s = rectSketch(8000, 6000);
+    const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    s = updateEdge(s, south.id, {
+      openings: [
+        { id: 'd1', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100, swing: 'NEG' },
+      ],
+    });
+    const ids = s.edges.map((e) => e.id);
+    const r = rotateEdges(s, ids, 1, 4000, 3000);
+    if ('error' in r) throw new Error(r.error);
+    const e = r.sketch.edges.find((x) => x.id === south.id)!;
+    expect(e.openings[0]?.swing).toBe('NEG');
+  });
+
+  it('이웃 벽과 끝점을 함께 쓰는 선택은 거절한다 (평면이 조용히 망가지는 것을 막는다)', () => {
+    const s = rectSketch(6000, 4000);
+    const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    const r = mirrorEdges(s, [south.id], 'X', 3000, false);
+    expect('error' in r && r.error).toMatch(/끝점을 함께 씁니다/);
+    // 거절했으므로 벽 수도 그대로다 (가로지르며 쪼개지지 않았다)
+    expect(s.edges).toHaveLength(4);
+  });
+
+  it('90° 돌리기도 끝점을 함께 쓰면 거절한다', () => {
+    const s = rectSketch(6000, 4000);
+    const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    const r = rotateEdges(s, [south.id], 1, 3000, 0);
+    expect('error' in r && r.error).toMatch(/끝점을 함께 씁니다/);
+  });
+
   it('없는 벽만 주면 거절한다', () => {
     const s = rectSketch(4000, 3000);
     const r = mirrorEdges(s, ['없는벽'], 'X', 0, false);

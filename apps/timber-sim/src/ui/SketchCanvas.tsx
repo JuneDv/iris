@@ -315,6 +315,15 @@ function doorSymbol(
   };
 }
 
+/**
+ * 글자키 판정 — 한글 입력기가 켜져 있으면 `e.key` 로 자모(ㅎ·ㅂ·ㅓ)가 들어올 수
+ * 있다. 물리 키 자리(`e.code`)를 함께 보면 입력기 상태와 무관하게 먹는다
+ * (영문 자판이 아닌 배열에서도 `e.key` 쪽이 받아 준다).
+ */
+function isLetter(e: KeyboardEvent, ch: string): boolean {
+  return e.key.toLowerCase() === ch || e.code === `Key${ch.toUpperCase()}`;
+}
+
 export function SketchCanvas(): JSX.Element {
   const {
     settings,
@@ -766,8 +775,12 @@ export function SketchCanvas(): JSX.Element {
       }
       // Q — 90° 돌리기 (스케치업의 Q 와 같은 자리). Shift 로 반대 방향.
       // 직각만 다루므로 90° 단위면 충분하다.
-      if (e.key === 'q' || e.key === 'Q') {
+      if (isLetter(e, 'q')) {
         if (e.ctrlKey || e.metaKey) return; // Ctrl+Q 는 건드리지 않는다
+        // 누르고 있는 동안 자동반복으로 되돌리기 이력이 통째로 밀려 나가는 것을 막는다
+        if (e.repeat) return;
+        // 끌는 중에 먹으면 끌기 결과가 삼켜진다 — 화살표 미세조정과 같은 규칙
+        if (dragRef.current) return;
         const ids =
           selection?.kind === 'WALLS'
             ? selection.ids
@@ -784,7 +797,9 @@ export function SketchCanvas(): JSX.Element {
       }
       // G — 거울. 제자리 뒤집기(G · Shift+G)와 대칭 복사(Ctrl 과 함께).
       // 모듈 유닛을 좌우 반전해 붙이는 일이 흔하다.
-      if (e.key === 'g' || e.key === 'G') {
+      if (isLetter(e, 'g')) {
+        if (e.repeat) return;
+        if (dragRef.current) return;
         const ids =
           selection?.kind === 'WALLS'
             ? selection.ids
@@ -984,9 +999,11 @@ export function SketchCanvas(): JSX.Element {
         setSketchLive(next);
         return;
       }
-      if (e.key.toLowerCase() === 'f') setView(fitView());
+      if (isLetter(e, 'f')) setView(fitView());
       // J — 고른 두 벽을 교점까지 늘이거나 잘라 모서리로 잇는다 (캐드의 trim/extend)
-      if (e.key.toLowerCase() === 'j') {
+      if (isLetter(e, 'j')) {
+        if (e.repeat) return;
+        if (dragRef.current) return;
         if (selection?.kind !== 'WALLS' || selection.ids.length !== 2) {
           flash('모서리로 이을 두 벽을 고르세요 (Ctrl 클릭으로 둘)');
           return;
@@ -1288,11 +1305,9 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
     commitWalls(r.sketch, false, [id1, id2]);
-    flash(
-      r.moved > 0
-        ? `모서리로 이었습니다 — 끝을 ${r.moved}mm 옮겼습니다`
-        : '모서리로 이었습니다',
-    );
+    const how = r.moved > 0 ? `모서리로 이었습니다 — 끝을 ${r.moved}mm 옮겼습니다` : '모서리로 이었습니다';
+    // 자리를 잃은 개구부는 반드시 알린다 (말없이 사라지면 도면을 보고서야 안다)
+    flash(r.dropped > 0 ? `${how} · 자리가 없어진 개구부 ${r.dropped}개를 지웠습니다` : how);
   };
 
   /** 고른 벽을 뒤집는다 (G · Shift+G · Ctrl+G) */
@@ -1309,20 +1324,41 @@ export function SketchCanvas(): JSX.Element {
     // 중심선에 그대로 비추면 두 모듈의 경계벽이 같은 자리에서 겹쳐
     // ("몸이 겹친다") 공간도 하나로 붙어 버린다. 두께만큼 띄우면 두 벽이
     // 면끼리 맞닿은 — 모듈 두 채를 실제로 붙여 놓은 — 모습이 된다.
-    const edgeOnLine = (v: number): string | null => {
+    //
+    // 경계선에 **닿는** 고른 벽 가운데 가장 두꺼운 것의 반두께를 쓴다. 두 끝점이
+    // 1mm 안에 딱 맞는 벽만 찾던 때에는, 벽이 2mm만 틀어져 있거나 ㄱ·ㄷ 자로 골라
+    // 경계 좌표가 직각 벽의 끝점으로 정해지면 말없이 0 이 되어 복사본이 원본과
+    // 같은 자리에 겹쳤다.
+    const TOUCH = 20; // mm — 자유 작도로 조금 틀어진 벽도 경계 벽으로 본다
+    const halfAtLine = (v: number): number | null => {
+      let best: number | null = null;
       for (const e of sk.edges) {
         if (!ids.includes(e.id)) continue;
         const qa = nodePt(sk, e.a);
         const qb = nodePt(sk, e.b);
         if (!qa || !qb) continue;
         const c = axis === 'X' ? [qa.x, qb.x] : [qa.y, qb.y];
-        if (Math.abs(c[0]! - v) < 1 && Math.abs(c[1]! - v) < 1) return e.id;
+        if (Math.abs(c[0]! - v) > TOUCH && Math.abs(c[1]! - v) > TOUCH) continue;
+        const h = thicknessOf(e.id) / 2;
+        if (best === null || h > best) best = h;
       }
-      return null;
+      return best;
     };
     const far = axis === 'X' ? b.maxX : b.maxY;
-    const onLine = copy ? edgeOnLine(far) : null;
-    const half = onLine ? thicknessOf(onLine) / 2 : 0;
+    const found = copy ? halfAtLine(far) : null;
+    const half = found ?? 0;
+    // 제자리 뒤집기는 경계상자 가운데가 축이므로, 경계상자가 그 방향으로 납작하면
+    // (벽 한 매, 또는 같은 줄로 이어진 벽들) 반드시 항등변환이다. 가만히 있으면
+    // 고장난 줄 알고 같은 키를 또 누른다 — 무엇을 해야 하는지 알려 준다.
+    const span = axis === 'X' ? b.maxX - b.minX : b.maxY - b.minY;
+    if (!copy && span < 1) {
+      flash(
+        axis === 'X'
+          ? '세로로 놓인 벽은 좌우로 뒤집어도 제자리입니다 — Shift+G 로 상하로 뒤집거나, M 으로 옮기세요'
+          : '가로로 놓인 벽은 상하로 뒤집어도 제자리입니다 — G 로 좌우로 뒤집거나, M 으로 옮기세요',
+      );
+      return;
+    }
     const at = copy ? far + half : axis === 'X' ? (b.minX + b.maxX) / 2 : (b.minY + b.maxY) / 2;
     const r = mirrorEdges(sk, ids, axis, at, copy);
     if ('error' in r) {
@@ -1330,10 +1366,13 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
     commitWalls(r.sketch, false, r.edgeIds);
+    const side = axis === 'X' ? '좌우' : '상하';
     flash(
       copy
-        ? `${r.edgeIds.length}매를 ${axis === 'X' ? '좌우' : '상하'}로 대칭 복사했습니다 — 화살표나 M 으로 다듬으세요`
-        : `${r.edgeIds.length}매를 ${axis === 'X' ? '좌우' : '상하'}로 뒤집었습니다`,
+        ? found === null
+          ? `${r.edgeIds.length}매를 ${side}로 대칭 복사했습니다 — 경계 벽을 찾지 못해 원본에 겹쳐 놓았습니다. M 으로 밀어 주세요`
+          : `${r.edgeIds.length}매를 ${side}로 대칭 복사했습니다 — 화살표나 M 으로 다듬으세요`
+        : `${r.edgeIds.length}매를 ${side}로 뒤집었습니다`,
     );
   };
 
@@ -1367,18 +1406,22 @@ export function SketchCanvas(): JSX.Element {
   const applyDim = (): void => {
     const d = dimEdit;
     if (!d) return;
-    setDimEdit(null);
     const v = Number(d.draft);
-    if (!Number.isFinite(v) || v <= 0) return;
     const sk = useApp.getState().settings.sketch;
     const now = sk.edges.find((x) => x.id === d.id);
     const seg0 = now ? segments(sk).find((x) => x.id === d.id) : null;
-    if (seg0 && Math.abs(dist(seg0.a, seg0.b) - v) < 0.5) return; // 바뀐 것이 없다
-    const r = setEdgeLength(sk, d.id, v, 'START');
+    if (!Number.isFinite(v) || v <= 0 || (seg0 && Math.abs(dist(seg0.a, seg0.b) - v) < 0.5)) {
+      setDimEdit(null); // 빈칸이거나 바뀐 것이 없다 — 조용히 닫는다
+      return;
+    }
+    // 속성 패널의 '고정할 끝'과 같은 값을 쓴다 (설정이 한 군데만 듣는 일이 없도록)
+    const r = setEdgeLength(sk, d.id, v, useApp.getState().lenAnchor);
     if ('error' in r) {
+      // 치던 숫자를 버리지 않는다 — 칸을 열어 둔 채로 까닭만 알린다
       flash(r.error);
       return;
     }
+    setDimEdit(null);
     commitWalls(r.sketch, false, [d.id]);
     flash(`길이를 ${Math.round(v)}mm 로 고쳤습니다`);
   };
@@ -2475,6 +2518,11 @@ export function SketchCanvas(): JSX.Element {
                       value={dimEdit.draft}
                       style={{ fontSize: `${fs(14)}px`, height: `${fs(24)}px` }}
                       onChange={(ev) => setDimEdit({ id: seg.id, draft: ev.target.value })}
+                      onPointerDown={(ev) => {
+                        // 칸 안을 누르는 것은 캐럿을 놓는 평범한 동작이다 —
+                        // 캔버스로 올라가면 선택이 풀리고 범위선택 끌기가 시작됐다.
+                        ev.stopPropagation();
+                      }}
                       onBlur={applyDim}
                       onKeyDown={(ev) => {
                         if (ev.key === 'Enter') {
@@ -2493,8 +2541,11 @@ export function SketchCanvas(): JSX.Element {
                   </foreignObject>
                 ) : (
                   <>
-                    {/* 글자를 누르면 그 자리에서 치수를 고친다 (레빗·캐드의 치수 편집) */}
-                    {tool === 'SELECT' && (
+                    {/* 글자를 누르면 그 자리에서 치수를 고친다 (레빗·캐드의 치수 편집).
+                        **고른 벽에만** 둔다 — 글자 히트 영역이 벽 한가운데를 덮어서,
+                        늘 깔아 두면 벽을 고르려고 한가운데를 누른 것이 입력칸으로
+                        빨려 들어갔다. 레빗도 요소를 먼저 고르고 치수를 누른다. */}
+                    {tool === 'SELECT' && active && (
                       <rect
                         x={lx - fs(26)}
                         y={ly - fs(10)}
@@ -2511,6 +2562,10 @@ export function SketchCanvas(): JSX.Element {
                         }}
                         onClick={(ev) => {
                           ev.stopPropagation();
+                          // 고르지도 않은 벽의 치수를 고치면 어느 끝이 움직이는지
+                          // 알 수 없다. 먼저 골라 두면 하이라이트·그립과 함께
+                          // 속성 패널의 '고정할 끝'이 떠서 보고 고칠 수 있다.
+                          select({ kind: 'WALL', id: seg.id });
                           setDimEdit({ id: seg.id, draft: String(Math.round(L)) });
                         }}
                       />
@@ -3015,7 +3070,9 @@ export function SketchCanvas(): JSX.Element {
                   : selection
                     ? selection.kind === 'WALLS' && selection.ids.length === 2
                       ? '두 벽 선택 — J 로 모서리로 잇습니다 (늘이거나 잘라서)'
-                      : '선택됨 — 끌어서 옮기거나 화살표로 미세조정'
+                      : // 선택 도구는 고르기만 한다 — 끌어도 벽이 움직이지 않으므로
+                        // "끌어서 옮기거나" 라고 하면 안내가 거짓말이 된다
+                        '선택됨 — M 으로 끌어 옮기기 · 화살표 미세조정 · 치수 숫자를 눌러 길이 고치기'
                     : '요소를 클릭하세요'}
         </span>
         {arr && (

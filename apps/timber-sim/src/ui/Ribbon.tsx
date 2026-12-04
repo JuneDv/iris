@@ -191,7 +191,12 @@ export function Ribbon(): JSX.Element {
         return;
       }
 
-      const k = ev.key.toLowerCase();
+      // 한글 입력기가 켜져 있으면 ev.key 로 자모(ㅁ·ㄹ)가 들어와 도구 글자가
+      // 하나도 안 먹을 수 있다. 영문이면 ev.key 를 그대로 쓰고(드보락 등 다른
+      // 배열도 인쇄된 글자대로 먹는다), 아니면 물리 키 자리로 받는다.
+      const typedKey = ev.key.toLowerCase();
+      const byCode = /^Key([A-Z])$/.exec(ev.code);
+      const k = /^[a-z]$/.test(typedKey) ? typedKey : (byCode?.[1] ?? '').toLowerCase();
       if (!/^[a-z]$/.test(k)) return;
       const now = Date.now();
       buf = now - bufAt < ALIAS_MS ? (buf + k).slice(-2) : k;
@@ -563,7 +568,8 @@ export function PropertiesPanel(): JSX.Element {
   const sketch = settings.sketch;
   const rooms = useMemo(() => detectRooms(sketch), [sketch]);
   // 길이·나누기 입력 상태 — 거절 사유를 그 자리에 보여 준다
-  const [anchor, setAnchor] = useState<'START' | 'END'>('START');
+  const anchor = useApp((s) => s.lenAnchor);
+  const setAnchor = useApp((s) => s.setLenAnchor);
   const [lenErr, setLenErr] = useState<string | null>(null);
   const [splitStation, setSplitStation] = useState(1000);
   const [openingNote, setOpeningNote] = useState<string | null>(null);

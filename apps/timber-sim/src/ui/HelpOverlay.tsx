@@ -28,7 +28,7 @@ const TOOLS: Row[] = [
 
 const EDIT: Row[] = [
   { k: 'J', v: '두 벽을 모서리로 잇기 (늘이거나 잘라서)' },
-  { k: 'G / Shift+G', v: '좌우 / 상하 뒤집기' },
+  { k: 'G / Shift+G', v: '좌우 / 상하 뒤집기 (문 열림 방향도 함께)' },
   { k: 'Ctrl+G', v: '좌우 대칭 복사 (벽 두께만큼 띄워)' },
   { k: 'Q / Shift+Q', v: '90° 돌리기 (반시계 / 시계)' },
   { k: 'Ctrl+C / Ctrl+V', v: '떠내기 / 커서 자리에 붙이기' },
@@ -49,7 +49,7 @@ const DRAG: Row[] = [
 const PLAN: Row[] = [
   { k: '벽 더블클릭', v: '같은 줄로 이어지는 토막 모두' },
   { k: '방 안 더블클릭', v: '그 방의 둘레 벽 모두' },
-  { k: '치수 숫자 클릭', v: '그 자리에서 길이 고치기' },
+  { k: '고른 벽의 치수 숫자', v: '눌러서 그 자리에서 길이 고치기' },
   { k: '끝점 그립 끌기', v: '길이 바꾸기 (이웃 벽이 따라온다)' },
   { k: '개구부 옆선 그립', v: '폭 바꾸기' },
 ];
@@ -128,7 +128,11 @@ export function HelpOverlay(): JSX.Element {
                 rows={TOOLS}
                 note="한 글자는 즉시, 260ms 안에 한 글자를 더 치면 두 글자 별칭. 끌거나 숫자를 치는 중에는 도구 글자가 먹지 않는다 — Esc 로 먼저 끊는다."
               />
-              <Block title="고른 뒤" rows={EDIT} />
+              <Block
+                title="고른 뒤"
+                rows={EDIT}
+                note="뒤집기·돌리기는 고른 것만 옮긴다 — 고르지 않은 이웃 벽과 끝점을 함께 쓰면 거절한다. 방 둘레를 모두 고르거나 Shift 로 끌어 떼어내고 쓴다."
+              />
               <Block title="끌면서" rows={DRAG} />
               <Block title="평면 위에서" rows={PLAN} />
               <Block title="화면" rows={VIEW} />

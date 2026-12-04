@@ -119,8 +119,15 @@ export interface AppState {
    * 그보다 좁게 본다.
    */
   hold: boolean;
+  /**
+   * 길이를 고칠 때 붙잡는 끝 — 속성 패널의 '고정할 끝'과 도면 위 치수 편집이
+   * 같은 값을 써야 한다. 패널에서 '끝점 고정'을 골라 둔 사람이 도면에서
+   * 숫자를 고쳤을 때 반대쪽이 움직이면 설정이 거짓말을 하는 셈이다.
+   */
+  lenAnchor: 'START' | 'END';
   setBusy: (b: boolean) => void;
   setHold: (b: boolean) => void;
+  setLenAnchor: (a: 'START' | 'END') => void;
   setSketchGrid: (g: number) => void;
   setOpeningDefaults: (p: Partial<Pick<AppState,
     'doorWidth' | 'doorHeight' | 'windowWidth' | 'windowHeight' | 'windowSill'
@@ -174,6 +181,7 @@ export const useApp = create<AppState>((set, get) => ({
   selection: null,
   busy: false,
   hold: false,
+  lenAnchor: 'START',
   drillToMember: false,
   showJunctionLabels: false,
   showJunctions: false,
@@ -318,6 +326,7 @@ export const useApp = create<AppState>((set, get) => ({
   setTool: (tool) => set({ tool, busy: false }),
   setBusy: (busy) => set({ busy }),
   setHold: (hold) => set({ hold }),
+  setLenAnchor: (lenAnchor) => set({ lenAnchor }),
   setSketchGrid: (sketchGrid) => set({ sketchGrid }),
   setTab: (tab) => set({ tab }),
 }));

@@ -416,7 +416,7 @@ export function cornerEdges(
   s: Sketch,
   id1: string,
   id2: string,
-): { sketch: Sketch; moved: number } | { error: string } {
+): { sketch: Sketch; moved: number; dropped: number } | { error: string } {
   if (id1 === id2) return { error: '서로 다른 두 벽을 고르세요' };
   const e1 = s.edges.find((x) => x.id === id1);
   const e2 = s.edges.find((x) => x.id === id2);
@@ -464,9 +464,40 @@ export function cornerEdges(
     cur = r.sketch;
     movedIds.push(nearA ? e.a : e.b);
   }
-  // 옮긴 두 끝을 한 절점으로 — 이제 진짜 모서리다
+  // 옮긴 두 끝을 한 절점으로 — 이제 진짜 모서리다.
+  // 합치면서 자리를 잃은 개구부가 있으면 부르는 쪽이 알려야 한다
+  // (말없이 사라지면 나중에 도면을 보고서야 안다 — 절점 끌어 합치기와 같은 규칙).
   const [n1, n2] = movedIds as [string, string];
-  return { sketch: mergeNodes(cur, n1, n2), moved: Math.round(Math.max(reach1, reach2)) };
+  const report = { dropped: 0 };
+  const merged = mergeNodes(cur, n1, n2, report);
+  return {
+    sketch: merged,
+    moved: Math.round(Math.max(reach1, reach2)),
+    dropped: report.dropped,
+  };
+}
+
+/**
+ * 거울·회전으로 옮기는 절점을 고르지 않은 벽이 함께 쓰는지 본다.
+ *
+ * 평행이동(밀기)은 이웃 벽이 따라와도 모양이 유지되지만, 거울·회전은 다르다 —
+ * 이웃 벽이 비스듬해지거나 다른 벽을 가로질러 평면이 조용히 망가진다.
+ * 길이는 그대로이므로 `tooShortWalls` 검사로는 걸리지 않는다.
+ * 캐드의 MIRROR/ROTATE 도 고른 것만 옮기므로, 여기서는 아예 거절한다.
+ */
+function outsideAtNodes(s: Sketch, pick: Set<string>, nodeIds: Set<string>): string[] {
+  const out: string[] = [];
+  for (const e of s.edges) {
+    if (pick.has(e.id)) continue;
+    if (nodeIds.has(e.a) || nodeIds.has(e.b)) out.push(e.id);
+  }
+  return out;
+}
+
+/** 이웃 벽 이름을 세 개까지만 적는다 (알림이 길어지면 읽지 않는다) */
+function fewIds(ids: string[]): string {
+  const head = ids.slice(0, 3).join(', ');
+  return ids.length > 3 ? `${head} 외 ${ids.length - 3}매` : head;
 }
 
 /**
@@ -501,6 +532,14 @@ export function mirrorEdges(
     nodeIds.add(e.a);
     nodeIds.add(e.b);
   }
+  const stuck = outsideAtNodes(cur, pick, nodeIds);
+  if (stuck.length > 0) {
+    return {
+      error: `고른 벽이 이웃 벽(${fewIds(
+        stuck,
+      )})과 끝점을 함께 씁니다 — 둘레를 모두 고르거나 Shift 로 끌어 떼어내세요`,
+    };
+  }
   const nodes = cur.nodes.map((n) =>
     nodeIds.has(n.id)
       ? axis === 'X'
@@ -508,13 +547,19 @@ export function mirrorEdges(
         : { ...n, y: 2 * at - n.y }
       : n,
   );
-  const next: Sketch = { ...cur, nodes };
-  // 이웃 벽이 딸려 와 찌그러지는 경우를 막는다 (밀기·길이 바꾸기와 같은 규칙)
-  const wasShort = new Set(tooShortWalls(s).map((x) => x.id));
-  const crushed = tooShortWalls(next).filter((x) => !wasShort.has(x.id) && !pick.has(x.id));
-  if (crushed.length > 0) {
-    return { error: `옆 벽(${crushed.map((x) => x.id).join(', ')})이 한계보다 짧아진다` };
-  }
+  // 거울은 좌우를 바꾼다 — 벽 법선이 뒤집히므로 문 열림 방향도 같이 뒤집어야
+  // 거울에 비친 모습 그대로가 된다 (경첩은 offset 이 따라가므로 저절로 맞는다).
+  const edges = cur.edges.map((e) => {
+    if (!pick.has(e.id)) return e;
+    if (!e.openings.some((o) => o.kind === 'DOOR')) return e;
+    return {
+      ...e,
+      openings: e.openings.map((o) =>
+        o.kind === 'DOOR' ? { ...o, swing: (o.swing ?? 'POS') === 'POS' ? 'NEG' : 'POS' } : o,
+      ) as SketchEdge['openings'],
+    };
+  });
+  const next: Sketch = { ...cur, nodes, edges };
   return { sketch: next, edgeIds: target };
 }
 
@@ -548,12 +593,15 @@ export function rotateEdges(
     const ry = turns > 0 ? dx : -dx;
     return { ...n, x: Math.round(cx + rx), y: Math.round(cy + ry) };
   });
-  const next: Sketch = { ...s, nodes };
-  const wasShort = new Set(tooShortWalls(s).map((x) => x.id));
-  const crushed = tooShortWalls(next).filter((x) => !wasShort.has(x.id) && !pick.has(x.id));
-  if (crushed.length > 0) {
-    return { error: `옆 벽(${crushed.map((x) => x.id).join(', ')})이 한계보다 짧아진다` };
+  const stuck = outsideAtNodes(s, pick, nodeIds);
+  if (stuck.length > 0) {
+    return {
+      error: `고른 벽이 이웃 벽(${fewIds(
+        stuck,
+      )})과 끝점을 함께 씁니다 — 둘레를 모두 고르거나 Shift 로 끌어 떼어내세요`,
+    };
   }
+  const next: Sketch = { ...s, nodes };
   return { sketch: next, edgeIds: [...pick] };
 }
 
