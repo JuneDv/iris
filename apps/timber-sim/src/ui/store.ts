@@ -21,6 +21,7 @@ export type BimTool =
   | 'CASED'
   | 'SPLIT'
   | 'SPACE'
+  | 'TAPE'
   | 'ERASE';
 
 export const TOOL_LABEL: Record<BimTool, string> = {
@@ -33,6 +34,7 @@ export const TOOL_LABEL: Record<BimTool, string> = {
   CASED: '개구부',
   SPLIT: '나누기',
   SPACE: '공간',
+  TAPE: '줄자',
   ERASE: '지우기',
 };
 

@@ -32,6 +32,7 @@ const TOOL_ICON: Record<BimTool, string> = {
   CASED: '⊓',
   SPLIT: '⊥',
   SPACE: '⬚',
+  TAPE: '⟷',
   ERASE: '⌫',
 };
 
@@ -45,11 +46,12 @@ const TOOL_HINT: Record<BimTool, string> = {
   SPLIT: '벽을 클릭한 자리에서 둘로 나눕니다. 숫자를 치고 Enter 로 시작점에서의 거리를 정할 수 있습니다.',
   CASED: '문짝 없이 뚫어 두는 자리입니다. 거실과 식당 사이처럼 공간을 트되 벽은 남길 때 씁니다. 골조는 문과 같고 문짝만 없습니다.',
   SPACE: '벽으로 둘러싸인 곳을 클릭하면 공간이 잡힙니다. 이름을 붙일 수 있습니다.',
+  TAPE: '두 점을 찍어 거리를 잽니다. 아무것도 바꾸지 않습니다. 끝점·중간점·교차점에 물립니다. Esc 로 지웁니다.',
   ERASE: '벽이나 개구부를 클릭하면 지워집니다.',
 };
 
 const GRIDS = [50, 100, 200, 300, 406, 500, 610];
-const TOOLS: BimTool[] = ['SELECT', 'MOVE', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'CASED', 'SPLIT', 'SPACE', 'ERASE'];
+const TOOLS: BimTool[] = ['SELECT', 'MOVE', 'WALL', 'RECT', 'DOOR', 'WINDOW', 'CASED', 'SPLIT', 'SPACE', 'TAPE', 'ERASE'];
 const TOOL_KEY: Record<BimTool, string> = {
   SELECT: 'Space',
   MOVE: 'M',
@@ -60,6 +62,7 @@ const TOOL_KEY: Record<BimTool, string> = {
   CASED: 'O',
   SPLIT: 'K',
   SPACE: 'S',
+  TAPE: 'T',
   ERASE: 'E',
 };
 
@@ -98,6 +101,7 @@ export function Ribbon(): JSX.Element {
       w: 'WINDOW',
       o: 'CASED',
       k: 'SPLIT',
+      t: 'TAPE',
       s: 'SPACE',
       e: 'ERASE',
     };

@@ -426,6 +426,8 @@ export function SketchCanvas(): JSX.Element {
   const pannedRef = useRef(0);
   /** 우클릭 메뉴 — 화면 좌표와 그때의 평면 좌표 */
   const [menu, setMenu] = useState<{ x: number; y: number; at: Pt } | null>(null);
+  /** 줄자 — 두 점 사이 거리를 재기만 한다. 아무것도 바꾸지 않는다. */
+  const [tape, setTape] = useState<{ a: Pt; b: Pt; done: boolean } | null>(null);
   const [view, setView] = useState<ViewBox | null>(null);
   /** 포인터 처리에서 쓰는 최신 viewBox */
   const vbRef = useRef<ViewBox>({ x: 0, y: 0, w: 12000, h: 9000 });
@@ -773,9 +775,10 @@ export function SketchCanvas(): JSX.Element {
           return;
         }
         // 그리던 것이 있으면 그것만 끊는다. 없으면 리본이 선택 도구로 돌린다.
-        const wasBusy = !!pen || !!orient || !!arr || !!menu;
+        const wasBusy = !!pen || !!orient || !!arr || !!menu || !!tape;
         setArr(null);
         setMenu(null);
+        setTape(null);
         setOrient(null);
         setPen(null);
         if (!wasBusy) {
@@ -958,7 +961,7 @@ export function SketchCanvas(): JSX.Element {
     };
   }, [
     sketch, pen, typed, hover, selection, segs, sketchGrid, tool, splitAt, arr,
-    clip, setClip, commitWalls, menu,
+    clip, setClip, commitWalls, menu, tape,
     setSketch, setSketchLive, beginSketchEdit, flash,
     select, undoSketch, cancelSketchEdit, redoSketch, snapOpts.nodeTol, fitView, setTool,
   ]);
@@ -1009,6 +1012,7 @@ export function SketchCanvas(): JSX.Element {
   useEffect(() => {
     setOrient(null);
     setArr(null);
+    setTape(null);
   }, [tool]);
 
   /**
@@ -1282,6 +1286,10 @@ export function SketchCanvas(): JSX.Element {
 
     const sr = snap(sketch, raw, snapOpts);
     setHover(sr);
+    if (tool === 'TAPE' && tape && !tape.done) {
+      setTape({ a: tape.a, b: sr.point, done: false });
+      return;
+    }
 
     if (!d) return;
     const info = d.info;
@@ -1619,6 +1627,13 @@ export function SketchCanvas(): JSX.Element {
     if (placing) {
       const host = findHost(raw, newW);
       if (host) addOpening(host);
+      return;
+    }
+
+    if (tool === 'TAPE') {
+      const sr = snap(sketch, raw, { ...snapOpts, from: tape && !tape.done ? tape.a : null });
+      if (!tape || tape.done) setTape({ a: sr.point, b: sr.point, done: false });
+      else setTape({ a: tape.a, b: sr.point, done: true });
       return;
     }
 
@@ -1970,7 +1985,7 @@ export function SketchCanvas(): JSX.Element {
           cursor:
             dragKind === 'PAN'
               ? 'grabbing'
-              : tool === 'WALL' || placing
+              : tool === 'WALL' || tool === 'TAPE' || placing
                 ? 'crosshair'
                 : 'default',
           background: p.surface,
@@ -2481,7 +2496,54 @@ export function SketchCanvas(): JSX.Element {
             </g>
           )}
 
+          {/* 줄자 — 재기만 한다. 끝점에 ○, 가운데에 거리, 비스듬하면 가로·세로도 */}
+          {tape && (() => {
+            const L = dist(tape.a, tape.b);
+            const dx = Math.abs(tape.b.x - tape.a.x);
+            const dy = Math.abs(tape.b.y - tape.a.y);
+            const mx = (tape.a.x + tape.b.x) / 2;
+            const my = (tape.a.y + tape.b.y) / 2;
+            const diagonal = dx > 1 && dy > 1;
+            return (
+              <g style={{ pointerEvents: 'none' }}>
+                {diagonal && (
+                  <path
+                    d={`M ${tape.a.x} ${tape.a.y} L ${tape.b.x} ${tape.a.y} L ${tape.b.x} ${tape.b.y}`}
+                    fill="none"
+                    stroke={SU.axisX}
+                    strokeWidth={fs(1)}
+                    strokeDasharray={`${fs(8)} ${fs(6)}`}
+                    opacity={0.6}
+                  />
+                )}
+                <line
+                  x1={tape.a.x} y1={tape.a.y} x2={tape.b.x} y2={tape.b.y}
+                  stroke={p.status.warning} strokeWidth={fs(2.4)}
+                  strokeDasharray={tape.done ? undefined : `${fs(12)} ${fs(7)}`}
+                />
+                {[tape.a, tape.b].map((q, i) => (
+                  <circle
+                    key={i}
+                    cx={q.x} cy={q.y} r={fs(5)}
+                    fill="none" stroke={p.status.warning} strokeWidth={fs(1.6)}
+                  />
+                ))}
+                <text
+                  x={mx} y={my + fs(16)}
+                  fontSize={fs(14)} fill={p.status.warning} fontWeight={700} textAnchor="middle"
+                  transform={`scale(1,-1) translate(0,${-(2 * my + fs(32))})`}
+                  stroke={p.surface} strokeWidth={fs(4)} strokeLinejoin="round"
+                  style={{ paintOrder: 'stroke' }}
+                >
+                  {Math.round(L)}
+                  {diagonal ? ` (${Math.round(dx)} × ${Math.round(dy)})` : ''}
+                </text>
+              </g>
+            );
+          })()}
+
           {tool === 'WALL' && hover && <Inference snap={hover} fs={fs} />}
+          {tool === 'TAPE' && hover && <Inference snap={hover} fs={fs} />}
 
           {/* 사각형 벽 미리보기 */}
           {rect && (() => {
@@ -2627,12 +2689,18 @@ export function SketchCanvas(): JSX.Element {
                   ? '창'
                   : tool === 'SPACE'
                     ? '공간'
-                    : tool === 'ERASE'
-                      ? '지우기'
-                      : '선택'}
+                    : tool === 'TAPE'
+                      ? '줄자'
+                      : tool === 'ERASE'
+                        ? '지우기'
+                        : '선택'}
         </span>
         <span className="cs-step">
-          {tool === 'MOVE'
+          {tool === 'TAPE'
+            ? tape && !tape.done
+              ? '끝점을 클릭하면 거리가 멈춥니다 · Esc 로 지우기'
+              : '잴 두 점을 차례로 클릭하세요 — 아무것도 바뀌지 않습니다'
+            : tool === 'MOVE'
             ? selection?.kind === 'WALL' || dragKind === 'MOVE'
               ? '끌어서 옮깁니다 · Ctrl 복사 · Shift 떼어서 혼자 · Alt 격자 무시'
               : '옮길 벽을 끌어 보세요 · Ctrl 복사 · Shift 떼어서 혼자 · Alt 격자 무시'
