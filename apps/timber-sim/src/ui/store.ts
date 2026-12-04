@@ -3,7 +3,7 @@ import type { DesignResult } from '../core/pipeline';
 import { runDesign } from '../core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS, type Settings } from '../data/settings';
 import type { ModuleBox } from '../core/modular/module';
-import type { Sketch } from '../core/sketch/sketch';
+import type { ClipEdge, Sketch } from '../core/sketch/sketch';
 import { carryRoomNames, detectRooms } from '../core/sketch/rooms';
 import type { DetailGroup, ThemeMode } from './theme';
 import { DETAIL_GROUPS } from './theme';
@@ -100,6 +100,12 @@ export interface AppState {
   cancelSketchEdit: () => void;
   /** 이력에 쌓지 않고 바꾼다 — 드래그 중 미리보기용 */
   setSketchLive: (sk: Sketch) => void;
+  /**
+   * 떠낸 벽들 (Ctrl+C). 3D 로 갔다 와도 남아 있어야 하므로 캔버스가 아니라
+   * 여기 둔다. 좌표로 들고 있어 원본이 바뀌어도 멀쩡하다.
+   */
+  clip: { base: { x: number; y: number }; edges: ClipEdge[] } | null;
+  setClip: (c: AppState['clip']) => void;
   undoSketch: () => void;
   redoSketch: () => void;
   setTool: (t: BimTool) => void;
@@ -255,6 +261,8 @@ export const useApp = create<AppState>((set, get) => ({
       canRedo: false,
     });
   },
+  clip: null,
+  setClip: (c) => set({ clip: c }),
   cancelSketchEdit: () => {
     // 취소한 끌기는 없던 일이다. 되돌리기 칸도, 다시 칸도 남기지 않는다.
     // undoSketch 로 되감으면 끌던 도중의 상태(예: 만들다 만 복사본)가

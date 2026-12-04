@@ -349,6 +349,135 @@ export function translateEdges(s: Sketch, edgeIds: string[], dx: number, dy: num
   return next;
 }
 
+/**
+ * 고른 벽 여러 매를 한꺼번에 복사한다.
+ *
+ * 고른 벽들이 공유하던 절점은 복사본에서도 공유한다 — 모듈 네 벽을 골라
+ * 복사하면 복사본도 네 귀가 붙은 한 덩어리로 남는다.
+ * 고르지 않은 이웃 벽에는 손대지 않는다 (복사는 원본을 건드리지 않는다).
+ */
+export function duplicateEdges(
+  s: Sketch,
+  edgeIds: string[],
+  dx: number,
+  dy: number,
+): { sketch: Sketch; edgeIds: string[] } {
+  const ids = new Set(edgeIds);
+  const picked = s.edges.filter((e) => ids.has(e.id));
+  if (picked.length === 0) return { sketch: s, edgeIds: [] };
+  const map = new Map<string, SketchNode>();
+  for (const e of picked) {
+    for (const id of [e.a, e.b]) {
+      if (map.has(id)) continue;
+      const q = s.nodes.find((n) => n.id === id);
+      if (q) map.set(id, { id: nid(), x: q.x + dx, y: q.y + dy });
+    }
+  }
+  const copies: SketchEdge[] = [];
+  for (const e of picked) {
+    const a = map.get(e.a);
+    const b = map.get(e.b);
+    if (!a || !b) continue;
+    const id = eid();
+    copies.push({
+      ...e,
+      id,
+      a: a.id,
+      b: b.id,
+      openings: e.openings.map((o) => ({ ...o, id: openingId(id) })),
+    });
+  }
+  return {
+    sketch: { ...s, nodes: [...s.nodes, ...map.values()], edges: [...s.edges, ...copies] },
+    edgeIds: copies.map((e) => e.id),
+  };
+}
+
+/** 떠낸 벽 한 장 — 좌표로 들고 있으므로 스케치가 바뀌어도 살아 있다 */
+export interface ClipEdge {
+  a: Pt;
+  b: Pt;
+  role?: WallRole;
+  studSection?: SectionId;
+  openings: Opening[];
+}
+
+/**
+ * 고른 벽들을 좌표로 떠낸다 (Ctrl+C).
+ *
+ * id 가 아니라 좌표로 들고 있어야 한다. 뜬 뒤에 원본을 지우거나 나눠도
+ * 붙여넣기가 멀쩡해야 하기 때문이다. 기준점은 경계상자의 왼아래 귀다.
+ */
+export function copyEdges(s: Sketch, edgeIds: string[]): { base: Pt; edges: ClipEdge[] } {
+  const ids = new Set(edgeIds);
+  const out: ClipEdge[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const e of s.edges) {
+    if (!ids.has(e.id)) continue;
+    const a = nodePt(s, e.a);
+    const b = nodePt(s, e.b);
+    if (!a || !b) continue;
+    minX = Math.min(minX, a.x, b.x);
+    minY = Math.min(minY, a.y, b.y);
+    out.push({
+      a,
+      b,
+      ...(e.role ? { role: e.role } : {}),
+      ...(e.studSection ? { studSection: e.studSection } : {}),
+      openings: e.openings.map((o) => ({ ...o })),
+    });
+  }
+  if (out.length === 0) return { base: { x: 0, y: 0 }, edges: [] };
+  return { base: { x: minX, y: minY }, edges: out };
+}
+
+/**
+ * 떠낸 벽들을 dx·dy 만큼 옮겨 넣는다 (Ctrl+V).
+ *
+ * 떠낸 것들끼리 끝점이 같은 자리면 절점을 공유한다 — 모듈 네 벽을 떠서
+ * 붙이면 네 귀가 붙은 한 덩어리로 들어온다. 이미 있던 벽에는 붙지 않는다
+ * (가로지른 자리는 뒤에서 healCrossings 가 정리한다).
+ */
+export function pasteEdges(
+  s: Sketch,
+  clip: ClipEdge[],
+  dx: number,
+  dy: number,
+): { sketch: Sketch; edgeIds: string[] } {
+  if (clip.length === 0) return { sketch: s, edgeIds: [] };
+  const made = new Map<string, SketchNode>();
+  const key = (q: Pt): string => `${Math.round(q.x)},${Math.round(q.y)}`;
+  const nodeFor = (q: Pt): SketchNode => {
+    const p = { x: q.x + dx, y: q.y + dy };
+    const k = key(p);
+    const had = made.get(k);
+    if (had) return had;
+    const made1: SketchNode = { id: nid(), x: p.x, y: p.y };
+    made.set(k, made1);
+    return made1;
+  };
+  const edges: SketchEdge[] = [];
+  for (const c of clip) {
+    const a = nodeFor(c.a);
+    const b = nodeFor(c.b);
+    if (a.id === b.id) continue;
+    const id = eid();
+    edges.push({
+      id,
+      a: a.id,
+      b: b.id,
+      ...(c.role ? { role: c.role } : {}),
+      ...(c.studSection ? { studSection: c.studSection } : {}),
+      openings: c.openings.map((o) => ({ ...o, id: openingId(id) })),
+    });
+  }
+  return {
+    sketch: { ...s, nodes: [...s.nodes, ...made.values()], edges: [...s.edges, ...edges] },
+    edgeIds: edges.map((e) => e.id),
+  };
+}
+
 /** 고른 벽들의 경계상자 기준점 — 여러 매를 옮길 때 스냅 대상이 된다 */
 export function wallsSnapPoints(
   s: Sketch,
@@ -421,7 +550,10 @@ function clampByOpenings(s: Sketch, moving: Set<string>, n: Pt, d: number): numb
     if (L < 1) continue;
     const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
     const k = n.x * u.x + n.y * u.y;
-    if (Math.abs(k) < 0.5) continue; // 축방향으로 미끄러지지 않는다
+    // 축방향 성분이 0 이면 길이가 변하지 않는다. 0 만 건너뛴다.
+    // 예전에는 0.5 미만을 건너뛰어, 밀기 방향과 60° 넘게 기운 이웃 벽은
+    // 아무리 짧아져도 걸리지 않았다 (k=0.3 이면 1000 밀 때 300 줄어든다).
+    if (Math.abs(k) < 1e-6) continue;
 
     // k·d 에 걸리는 하한/상한을 모은다
     let kdMin = -Infinity;
@@ -823,6 +955,39 @@ export interface SketchIssue {
 }
 
 /** 스케치 자체의 문제 (닫히지 않음, 끊긴 선 등) */
+/**
+ * 같은 줄 위에서 겹친 벽 쌍.
+ *
+ * 나란하고(1° 안), 두 벽의 몸이 실제로 겹치고(중심선 간격 < 두께 합의 절반),
+ * 겹친 길이가 100mm 를 넘으면 한 자리에 두 벽이 선 것으로 본다.
+ * 두께로 재므로, 일부러 조금 띄워 세운 벽은 걸리지 않는다.
+ */
+export function collinearOverlaps(s: Sketch): [string, string][] {
+  const segs = segments(s);
+  const out: [string, string][] = [];
+  for (let i = 0; i < segs.length; i++) {
+    for (let j = i + 1; j < segs.length; j++) {
+      const p = segs[i]!;
+      const q = segs[j]!;
+      const L1 = dist(p.a, p.b);
+      const L2 = dist(q.a, q.b);
+      if (L1 < 1 || L2 < 1) continue;
+      const u = { x: (p.b.x - p.a.x) / L1, y: (p.b.y - p.a.y) / L1 };
+      const v = { x: (q.b.x - q.a.x) / L2, y: (q.b.y - q.a.y) / L2 };
+      if (Math.abs(u.x * v.y - u.y * v.x) > 0.02) continue; // 나란하지 않다
+      const n = { x: -u.y, y: u.x };
+      const off = (r: Pt): number => Math.abs((r.x - p.a.x) * n.x + (r.y - p.a.y) * n.y);
+      const gap = (wallThicknessOf(s, p.id) + wallThicknessOf(s, q.id)) / 2 - 10;
+      if (off(q.a) > gap || off(q.b) > gap) continue; // 몸이 겹치지 않는다
+      const t = (r: Pt): number => (r.x - p.a.x) * u.x + (r.y - p.a.y) * u.y;
+      const lo = Math.max(0, Math.min(t(q.a), t(q.b)));
+      const hi = Math.min(L1, Math.max(t(q.a), t(q.b)));
+      if (hi - lo > 100) out.push([p.id, q.id]);
+    }
+  }
+  return out;
+}
+
 export function validateSketch(s: Sketch): SketchIssue[] {
   const issues: SketchIssue[] = [];
   if (s.edges.length === 0) return issues;
@@ -853,6 +1018,22 @@ export function validateSketch(s: Sketch): SketchIssue[] {
         `끝이 다른 벽에 닿지 않은 선이 ${loose.length}개 있다. ` +
         `외곽이 닫혀야 안팎을 판정하고 지붕·바닥을 올릴 수 있다.`,
       edgeIds: loose.map((e) => e.id),
+    });
+  }
+
+  // 같은 줄 위에서 겹친 벽.
+  //
+  // 가로지른 벽은 healCrossings 가 교차점에서 나눠 준다. 나란히 겹친 벽은
+  // 교차점이 없어 그 그물에 걸리지 않는다. 벽을 끌어다 옆 벽 위에 얹으면
+  // 한 자리에 깔도리·스터드가 두 벌 서는데 아무 말이 없었다.
+  const overlaps = collinearOverlaps(s);
+  if (overlaps.length > 0) {
+    issues.push({
+      severity: 'error',
+      message:
+        `같은 줄 위에서 겹친 벽이 ${overlaps.length}쌍 있다. ` +
+        `한 자리에 골조가 두 벌 서고 물량도 두 번 잡힌다.`,
+      edgeIds: [...new Set(overlaps.flat())],
     });
   }
 

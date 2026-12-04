@@ -120,6 +120,19 @@ button.on { background: var(--series-1); border-color: var(--series-1); color: #
   font-size: 11px;
 }
 .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+/* 스케치 점검 결과 — 숫자가 아니라 말로 */
+.legend-issue {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  max-width: 46ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.legend-issue.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 12%, transparent); }
+.legend-issue.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .swatch { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
 .swatch-dot { border-radius: 50%; }
 
@@ -466,6 +479,13 @@ em.kbd {
 .cs-step { color: var(--text-secondary); }
 .cs-snap {
   color: var(--good);
+  font-weight: 700;
+  border-left: 1px solid var(--border);
+  padding-left: 8px;
+}
+/* 복사 직후의 배열 안내 (스케치업의 3x) */
+.cs-array {
+  color: var(--series-1);
   font-weight: 700;
   border-left: 1px solid var(--border);
   padding-left: 8px;

@@ -31,6 +31,10 @@ import {
   wallSnapPoints,
   nodePt,
   MIN_WALL_LENGTH,
+  collinearOverlaps,
+  copyEdges,
+  pasteEdges,
+  duplicateEdges,
   snapAlongAxis,
   type Sketch,
   type SnapPoint,
@@ -766,5 +770,170 @@ describe('길이 입력과 이웃 벽', () => {
     expect('error' in bad).toBe(true);
     const ok = setEdgeLength(s, first, 3800);
     expect('sketch' in ok).toBe(true);
+  });
+});
+
+describe('같은 줄 위에서 겹친 벽', () => {
+  it('나란히 겹쳐 놓으면 오류로 잡는다', () => {
+    const s: Sketch = {
+      nodes: [
+        { id: 'n1', x: 0, y: 0 },
+        { id: 'n2', x: 4000, y: 0 },
+        { id: 'n3', x: 2000, y: 0 },
+        { id: 'n4', x: 6000, y: 0 },
+      ],
+      edges: [
+        { id: 'w1', a: 'n1', b: 'n2', openings: [] },
+        { id: 'w2', a: 'n3', b: 'n4', openings: [] },
+      ],
+      roomNames: {},
+    };
+    expect(collinearOverlaps(s)).toHaveLength(1);
+    const hit = validateSketch(s).find((i) => i.message.includes('같은 줄'));
+    expect(hit?.severity).toBe('error');
+  });
+
+  it('끝만 맞댄 벽은 겹친 것이 아니다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 8000, y: 0 });
+    expect(collinearOverlaps(s)).toHaveLength(0);
+  });
+
+  it('직각으로 만난 벽은 겹친 것이 아니다', () => {
+    const s = rectSketch(8000, 6000);
+    expect(collinearOverlaps(s)).toHaveLength(0);
+  });
+});
+
+describe('비스듬한 이웃 벽도 한계를 지킨다', () => {
+  it('밀기 방향과 많이 기운 이웃 벽이 찌그러지지 않는다', () => {
+    const s: Sketch = {
+      nodes: [
+        { id: 'n1', x: 0, y: 0 },
+        { id: 'n2', x: 4000, y: 0 },
+        { id: 'n3', x: 6000, y: 650 },
+      ],
+      edges: [
+        { id: 'w1', a: 'n1', b: 'n2', openings: [] },
+        { id: 'w2', a: 'n3', b: 'n2', openings: [] },
+      ],
+      roomNames: {},
+    };
+    // w1 을 법선 방향으로 크게 민다. w2 는 60° 넘게 기울어 있다.
+    for (const d of [-9000, 9000]) {
+      const next = pushWall(s, 'w1', d);
+      expect(tooShortWalls(next)).toHaveLength(0);
+    }
+  });
+});
+
+describe('여러 매 복사', () => {
+  it('고른 벽들이 공유한 절점은 복사본에서도 공유한다', () => {
+    const s = rectSketch(8000, 6000);
+    const ids = s.edges.slice(0, 2).map((e) => e.id); // 귀가 붙은 두 벽
+    const r = duplicateEdges(s, ids, 0, -7000);
+    expect(r.edgeIds).toHaveLength(2);
+    expect(r.sketch.edges).toHaveLength(6);
+    const c0 = r.sketch.edges.find((e) => e.id === r.edgeIds[0]!)!;
+    const c1 = r.sketch.edges.find((e) => e.id === r.edgeIds[1]!)!;
+    const shared = [c0.a, c0.b].filter((n) => n === c1.a || n === c1.b);
+    expect(shared).toHaveLength(1);
+    // 새 절점이다 (원본 절점을 그대로 쓰지 않는다)
+    expect(s.nodes.some((n) => n.id === shared[0])).toBe(false);
+  });
+
+  it('복사본은 옮긴 만큼 떨어져 있고 원본은 제자리다', () => {
+    const s = rectSketch(8000, 6000);
+    const id = s.edges[0]!.id;
+    const before = segments(s).find((x) => x.id === id)!;
+    const r = duplicateEdges(s, [id], 0, -1500);
+    const after = segments(r.sketch).find((x) => x.id === id)!;
+    const copy = segments(r.sketch).find((x) => x.id === r.edgeIds[0]!)!;
+    expect(after.a.y).toBe(before.a.y);
+    expect(copy.a.y).toBe(before.a.y - 1500);
+  });
+
+  it('개구부도 함께 복사되고 id 는 새로 받는다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = s.edges[0]!.id;
+    s = updateEdge(s, id, {
+      openings: [
+        { id: `${id}-o1`, kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 },
+      ],
+    });
+    const r = duplicateEdges(s, [id], 0, -1500);
+    const copy = r.sketch.edges.find((e) => e.id === r.edgeIds[0]!)!;
+    expect(copy.openings).toHaveLength(1);
+    expect(copy.openings[0]!.id).not.toBe(`${id}-o1`);
+  });
+});
+
+describe('떠내기와 붙여넣기', () => {
+  it('떠낸 뒤 원본을 지워도 붙여넣을 수 있다', () => {
+    const s = rectSketch(8000, 6000);
+    const ids = s.edges.map((e) => e.id);
+    const clip = copyEdges(s, ids);
+    expect(clip.edges).toHaveLength(4);
+    expect(clip.base).toEqual({ x: 0, y: 0 });
+    let gone = s;
+    for (const id of ids) gone = removeEdge(gone, id);
+    expect(gone.edges).toHaveLength(0);
+    const r = pasteEdges(gone, clip.edges, 0, 10000);
+    expect(r.sketch.edges).toHaveLength(4);
+    expect(detectRooms(r.sketch)).toHaveLength(1); // 네 귀가 붙어 방이 닫힌다
+  });
+
+  it('붙여넣은 것은 옮긴 만큼만 떨어져 있다', () => {
+    const s = rectSketch(8000, 6000);
+    const clip = copyEdges(s, s.edges.map((e) => e.id));
+    const r = pasteEdges(s, clip.edges, 0, 10000);
+    expect(r.sketch.edges).toHaveLength(8);
+    const ys = r.edgeIds
+      .flatMap((id) => {
+        const seg = segments(r.sketch).find((x) => x.id === id)!;
+        return [seg.a.y, seg.b.y];
+      })
+      .sort((a, b) => a - b);
+    expect(ys[0]).toBe(10000);
+  });
+
+  it('역할·단면·개구부를 함께 가져간다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = s.edges[0]!.id;
+    s = updateEdge(s, id, {
+      role: 'PARTITION',
+      studSection: '2x4',
+      openings: [
+        { id: `${id}-o1`, kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 },
+      ],
+    });
+    const clip = copyEdges(s, [id]);
+    const r = pasteEdges(s, clip.edges, 0, 10000);
+    const pasted = r.sketch.edges.find((e) => e.id === r.edgeIds[0]!)!;
+    expect(pasted.role).toBe('PARTITION');
+    expect(pasted.studSection).toBe('2x4');
+    expect(pasted.openings).toHaveLength(1);
+    expect(pasted.openings[0]!.id).not.toBe(`${id}-o1`);
+  });
+});
+
+describe('조금 띄운 나란한 벽', () => {
+  it('두께보다 멀리 띄우면 겹친 것으로 보지 않는다', () => {
+    const s: Sketch = {
+      nodes: [
+        { id: 'n1', x: 0, y: 0 },
+        { id: 'n2', x: 4000, y: 0 },
+        { id: 'n3', x: 0, y: 200 },
+        { id: 'n4', x: 4000, y: 200 },
+      ],
+      edges: [
+        { id: 'w1', a: 'n1', b: 'n2', openings: [] },
+        { id: 'w2', a: 'n3', b: 'n4', openings: [] },
+      ],
+      roomNames: {},
+    };
+    // 2×6(140) 두 장이면 몸이 겹치는 한계는 130mm 다 — 200mm 는 안 겹친다
+    expect(collinearOverlaps(s)).toHaveLength(0);
   });
 });

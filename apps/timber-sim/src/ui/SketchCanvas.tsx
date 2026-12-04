@@ -11,7 +11,10 @@ import {
   translateEdges,
   wallsSnapPoints,
   duplicateEdge,
+  copyEdges,
+  duplicateEdges,
   openingId,
+  pasteEdges,
   nodePt,
   removeEdge,
   segments,
@@ -63,6 +66,8 @@ type DragInfo =
       start: Pt;
       base: Sketch;
       noSnap: boolean;
+      /** Ctrl 복사로 만들어 둔 복사본들의 id */
+      copyIds?: string[];
     }
   /** 이동 도구 — 벽을 통째로 옮기거나 복사한다 */
   | {
@@ -308,6 +313,8 @@ export function SketchCanvas(): JSX.Element {
     settings,
     setSketch,
     setSketchLive,
+    clip,
+    setClip,
     beginSketchEdit,
     undoSketch,
     cancelSketchEdit,
@@ -367,8 +374,11 @@ export function SketchCanvas(): JSX.Element {
    * 방이 갈리고 골조가 T 접합으로 짜인다.
    */
   const commitWalls = useCallback(
-    (next: Sketch): void => {
+    (next: Sketch, live = false): void => {
       const r = healCrossings(next);
+      // live: 끌기를 뗀 뒤의 정리. 끌기 한 번은 되돌리기 한 칸이므로
+      // 칸을 더 쌓지 않고, 나눌 것이 없으면 아무것도 하지 않는다.
+      if (live && r.split === 0 && r.blocked.length === 0) return;
       if (r.blocked.length > 0) {
         flash(
           `가로지른 자리 ${r.blocked.length}곳은 개구부에 걸려 나누지 못했습니다 — ` +
@@ -388,9 +398,10 @@ export function SketchCanvas(): JSX.Element {
         if (heir) select({ kind: 'WALL', id: heir.id });
         else select(null);
       }
-      setSketch(out);
+      if (live) setSketchLive(out);
+      else setSketch(out);
     },
-    [flash, setSketch, sketch, selection, select],
+    [flash, setSketch, setSketchLive, sketch, selection, select],
   );
   /** 화살표 미세조정 묶음 — 이 동안은 되돌리기 칸을 더 쌓지 않는다 */
   const nudgeTimer = useRef<number | null>(null);
@@ -403,6 +414,13 @@ export function SketchCanvas(): JSX.Element {
   /** 사각형 벽 미리보기 */
   const [rect, setRect] = useState<{ a: Pt; b: Pt } | null>(null);
   const [typed, setTyped] = useState('');
+  /**
+   * 방금 복사한 것 — 스케치업의 배열(3x)을 받을 창이 열려 있다.
+   * ids 는 원본, dx·dy 는 복사본이 떨어진 거리다. 다른 짓을 하면 닫힌다.
+   */
+  const [arr, setArr] = useState<{ ids: string[]; dx: number; dy: number } | null>(null);
+  /** 마지막 커서 자리 (평면 좌표) — Ctrl+V 가 여기에 붙인다 */
+  const cursorRef = useRef<Pt | null>(null);
   const [view, setView] = useState<ViewBox | null>(null);
   /** 포인터 처리에서 쓰는 최신 viewBox */
   const vbRef = useRef<ViewBox>({ x: 0, y: 0, w: 12000, h: 9000 });
@@ -683,7 +701,50 @@ export function SketchCanvas(): JSX.Element {
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      // Ctrl/Cmd 가 붙은 키는 브라우저·리본 몫이다.
+      // 떠내기·붙여넣기 — 층 복제에 쓴다.
+      // Ctrl+V 는 커서 자리에, Ctrl+Shift+V 는 같은 자리에 붙인다 (레빗의
+      // '같은 자리 붙여넣기'). 커서가 캔버스 밖이면 같은 자리로 본다.
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
+        const ids =
+          selection?.kind === 'WALLS'
+            ? selection.ids
+            : selection?.kind === 'WALL'
+              ? [selection.id]
+              : null;
+        if (!ids) {
+          flash('떠낼 벽을 먼저 고르세요');
+          return;
+        }
+        const c = copyEdges(sketch, ids);
+        if (c.edges.length === 0) return;
+        e.preventDefault();
+        setClip(c);
+        flash(`${c.edges.length}매를 떠냈습니다 — Ctrl+V 로 커서 자리에, Ctrl+Shift+V 로 같은 자리에`);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+        if (!clip || clip.edges.length === 0) {
+          flash('떠낸 벽이 없습니다 — Ctrl+C 로 먼저 떠내세요');
+          return;
+        }
+        e.preventDefault();
+        const g = sketchGrid;
+        const at = e.shiftKey ? null : cursorRef.current;
+        const dx = at ? (g > 0 ? Math.round((at.x - clip.base.x) / g) * g : at.x - clip.base.x) : 0;
+        const dy = at ? (g > 0 ? Math.round((at.y - clip.base.y) / g) * g : at.y - clip.base.y) : 0;
+        const r = pasteEdges(sketch, clip.edges, dx, dy);
+        if (r.edgeIds.length === 0) return;
+        commitWalls(r.sketch);
+        if (r.edgeIds.length === 1) select({ kind: 'WALL', id: r.edgeIds[0]! });
+        else select({ kind: 'WALLS', ids: r.edgeIds });
+        flash(
+          at
+            ? `${r.edgeIds.length}매를 붙였습니다 — 선택된 채이니 화살표나 M 으로 다듬으세요`
+            : `${r.edgeIds.length}매를 같은 자리에 붙였습니다`,
+        );
+        return;
+      }
+      // 그 밖에 Ctrl/Cmd 가 붙은 키는 브라우저·리본 몫이다.
       // (Ctrl+F 가 화면맞춤까지 하고, Cmd+← 가 뒤로가기와 함께 벽을 밀던 것)
       if ((e.ctrlKey || e.metaKey) && e.key !== 'Escape') return;
 
@@ -707,7 +768,8 @@ export function SketchCanvas(): JSX.Element {
           return;
         }
         // 그리던 것이 있으면 그것만 끊는다. 없으면 리본이 선택 도구로 돌린다.
-        const wasBusy = !!pen || !!orient;
+        const wasBusy = !!pen || !!orient || !!arr;
+        setArr(null);
         setOrient(null);
         setPen(null);
         if (!wasBusy) {
@@ -744,6 +806,30 @@ export function SketchCanvas(): JSX.Element {
             setTyped('');
             return;
           }
+        }
+      }
+
+      // 복사 직후: 숫자 + x 로 배열, 숫자 + / 로 등분 (스케치업과 같다)
+      if (arr && !dragRef.current) {
+        if (/^[0-9]$/.test(e.key)) {
+          setTyped((v) => (v + e.key).slice(0, 3));
+          return;
+        }
+        if (e.key === 'Backspace') {
+          setTyped((v) => v.slice(0, -1));
+          return;
+        }
+        if ((e.key === 'x' || e.key === 'X' || e.key === '*') && typed) {
+          applyArray(Number(typed), 'TIMES');
+          return;
+        }
+        if (e.key === '/' && typed) {
+          applyArray(Number(typed), 'DIV');
+          return;
+        }
+        if (e.key === 'Enter' && typed) {
+          applyArray(Number(typed), 'TIMES');
+          return;
         }
       }
 
@@ -865,7 +951,8 @@ export function SketchCanvas(): JSX.Element {
       window.removeEventListener('blur', onBlur);
     };
   }, [
-    sketch, pen, typed, hover, selection, segs, sketchGrid, tool, splitAt,
+    sketch, pen, typed, hover, selection, segs, sketchGrid, tool, splitAt, arr,
+    clip, setClip, commitWalls,
     setSketch, setSketchLive, beginSketchEdit, flash,
     select, undoSketch, cancelSketchEdit, redoSketch, snapOpts.nodeTol, fitView, setTool,
   ]);
@@ -884,6 +971,8 @@ export function SketchCanvas(): JSX.Element {
   const onUpRef = useRef<(e: PointerLike) => void>(() => undefined);
   const beginDrag = (e: PointerLike, info: NonNullable<DragInfo>): void => {
     dragWin.current?.();
+    setArr(null);
+    setTyped('');
     // 네이티브 끌기가 시작되면 브라우저가 pointercancel 을 쏘고 우리 끌기가
     // 한 번 만에 끝난다. 그래서 pointerdown 의 기본 동작을 막아 둔다.
     (e as unknown as { preventDefault?: () => void }).preventDefault?.();
@@ -913,6 +1002,7 @@ export function SketchCanvas(): JSX.Element {
 
   useEffect(() => {
     setOrient(null);
+    setArr(null);
   }, [tool]);
 
   /**
@@ -932,6 +1022,54 @@ export function SketchCanvas(): JSX.Element {
    * 스케치업의 VCB, 캐드의 직접 거리 입력과 같은 자리다.
    * 확정한 뒤에는 마우스를 더 움직여도 값이 흔들리지 않는다.
    */
+  /**
+   * 배열 — 방금 만든 복사본의 간격으로 여러 벌을 늘어놓는다.
+   *
+   * 스케치업과 같다. 복사한 직후 "3x" 를 치면 그 간격으로 3벌,
+   * "3/" 를 치면 그 거리를 3칸으로 나눠 채운다. 모듈러 반복 배치에서
+   * 같은 끌기를 되풀이하지 않아도 된다.
+   */
+  const applyArray = (n: number, mode: 'TIMES' | 'DIV'): void => {
+    if (!arr) return;
+    setTyped('');
+    if (!(n > 1) || n > 200) {
+      flash('배열 수는 2~200 사이여야 합니다');
+      return;
+    }
+    const sk = useApp.getState().settings.sketch;
+    // 복사본이 다른 벽을 가로질러 원본이 교차점에서 나뉘었으면 원본 id 가
+    // 바뀐다. 그때 남은 것만 몰래 늘어놓으면 모듈이 반쪽만 복사된다.
+    if (arr.ids.some((id) => !sk.edges.some((e) => e.id === id))) {
+      flash('복사한 벽이 교차점에서 나뉘어 배열할 수 없습니다 — 다시 복사해 주세요');
+      setArr(null);
+      return;
+    }
+    let next = sk;
+    const added: string[] = [];
+    if (mode === 'TIMES') {
+      for (let k = 2; k <= n; k++) {
+        const r = duplicateEdges(next, arr.ids, arr.dx * k, arr.dy * k);
+        added.push(...r.edgeIds);
+        next = r.sketch;
+      }
+    } else {
+      for (let k = 1; k < n; k++) {
+        const r = duplicateEdges(next, arr.ids, (arr.dx * k) / n, (arr.dy * k) / n);
+        added.push(...r.edgeIds);
+        next = r.sketch;
+      }
+    }
+    if (added.length === 0) {
+      setArr(null);
+      return;
+    }
+    commitWalls(next);
+    if (added.length === 1) select({ kind: 'WALL', id: added[0]! });
+    else select({ kind: 'WALLS', ids: added });
+    flash(mode === 'TIMES' ? `${n}벌로 배열했습니다` : `${n}칸으로 나눠 배열했습니다`);
+    setArr(null);
+  };
+
   const applyTyped = (value: number): boolean => {
     const d = dragRef.current;
     if (!d || !d.armed || !(value > 0)) return false;
@@ -940,7 +1078,8 @@ export function SketchCanvas(): JSX.Element {
 
     if (info.kind === 'MULTI') {
       const dir = d.live?.dir ?? { x: 1, y: 0 };
-      setSketchLive(translateEdges(info.base, info.ids, dir.x * value, dir.y * value));
+      const ids = info.copyIds ?? info.ids;
+      setSketchLive(translateEdges(info.base, ids, dir.x * value, dir.y * value));
       d.locked = true;
       return true;
     }
@@ -1067,6 +1206,7 @@ export function SketchCanvas(): JSX.Element {
     }
 
     const raw = toWorld(e);
+    cursorRef.current = raw; // 붙여넣기 자리로 쓴다
 
     if (d?.info.kind === 'BAND') {
       setBand({ a: d.info.a, b: raw });
@@ -1243,6 +1383,24 @@ export function SketchCanvas(): JSX.Element {
     }
 
     if (info.kind === 'MULTI') {
+      // 벽 하나를 옮길 때와 같이, 끌는 도중 Ctrl 로 복사로 바꿀 수 있다.
+      // 모듈 네 벽을 골라 복사하면 복사본도 네 귀가 붙은 한 덩어리로 남는다.
+      const wantCopy = e.ctrlKey || e.metaKey;
+      if (wantCopy !== !!info.copyIds) {
+        if (info.copyIds) {
+          let back = info.base;
+          for (const id of info.copyIds) back = removeEdge(back, id);
+          info.base = back;
+          delete info.copyIds;
+          select({ kind: 'WALLS', ids: info.ids });
+        } else {
+          const r = duplicateEdges(info.base, info.ids, 0, 0);
+          info.base = r.sketch;
+          info.copyIds = r.edgeIds;
+          if (r.edgeIds.length > 0) select({ kind: 'WALLS', ids: r.edgeIds });
+        }
+      }
+      const moveIds = info.copyIds ?? info.ids;
       info.noSnap = e.altKey;
       const g = info.noSnap ? 0 : sketchGrid;
       let dx = raw.x - info.start.x;
@@ -1257,13 +1415,15 @@ export function SketchCanvas(): JSX.Element {
         dy = Math.round(dy / g) * g;
       }
       if (!info.noSnap) {
+        // 원본과 복사본의 절점은 둘 다 스냅 대상에서 뺀다.
+        // 복사본은 처음 원본 위에 겹쳐 있어, 빼지 않으면 거기 붙어 떨어지지 않는다.
         const skip = new Set<string>();
         for (const x of info.base.edges) {
-          if (!info.ids.includes(x.id)) continue;
+          if (!info.ids.includes(x.id) && !moveIds.includes(x.id)) continue;
           skip.add(x.a);
           skip.add(x.b);
         }
-        const mv = wallsSnapPoints(info.base, info.ids, thicknessOf);
+        const mv = wallsSnapPoints(info.base, moveIds, thicknessOf);
         const anchors = snapAnchors(info.base, skip, thicknessOf);
         const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol);
         dx = r.delta.x;
@@ -1272,15 +1432,15 @@ export function SketchCanvas(): JSX.Element {
       } else setSnapHits([]);
       const mag = Math.hypot(dx, dy);
       d.live = {
-        label: `${info.ids.length}매 이동`,
+        label: `${moveIds.length}매 ${info.copyIds ? '복사' : '이동'}`,
         value: mag,
         sign: dx + dy < 0 ? -1 : 1,
         dir: mag > 0 ? { x: dx / mag, y: dy / mag } : (rawDir0 ?? d.live?.dir ?? { x: 1, y: 0 }),
       };
       setVcb(Math.round(mag));
-      const moved = translateEdges(info.base, info.ids, dx, dy);
+      const moved = translateEdges(info.base, moveIds, dx, dy);
       // 이웃 벽이 더 줄 수 없으면 translateEdges 가 거절한다 — 왜 멈췄는지 알린다
-      setBlocked(moved === info.base && (dx !== 0 || dy !== 0) ? (info.ids[0] ?? null) : null);
+      setBlocked(moved === info.base && (dx !== 0 || dy !== 0) ? (moveIds[0] ?? null) : null);
       setSketchLive(moved);
       return;
     }
@@ -1590,6 +1750,30 @@ export function SketchCanvas(): JSX.Element {
         if (pick) select({ kind: 'WALL', id: pick.id });
         else select(null);
       }
+    }
+    // 복사로 끝난 끌기면 배열 창을 연다 (스케치업: 복사 직후 3x)
+    if (d?.armed && d.live) {
+      const dx = (d.live.dir?.x ?? 0) * d.live.value;
+      const dy = (d.live.dir?.y ?? 0) * d.live.value;
+      const srcIds =
+        d.info.kind === 'MULTI' && d.info.copyIds
+          ? d.info.ids
+          : d.info.kind === 'MOVE' && d.info.mode === 'COPY' && d.info.copyId
+            ? [d.info.id]
+            : null;
+      if (srcIds && Math.hypot(dx, dy) > 1) setArr({ ids: srcIds, dx, dy });
+    }
+
+    // 끌어다 다른 벽을 가로지르게 만들었으면, 뗀 자리에서 교차점을 낸다.
+    // 끌기 도중에 하면 변 id 가 바뀌어 끌던 대상이 손에서 사라진다.
+    if (
+      d?.armed &&
+      (d.info.kind === 'MOVE' ||
+        d.info.kind === 'MULTI' ||
+        d.info.kind === 'NODE' ||
+        d.info.kind === 'END')
+    ) {
+      commitWalls(useApp.getState().settings.sketch, true);
     }
     dragRef.current = null;
     setDragKind(null);
@@ -2430,6 +2614,11 @@ export function SketchCanvas(): JSX.Element {
                     ? '선택됨 — 끌어서 옮기거나 화살표로 미세조정'
                     : '요소를 클릭하세요'}
         </span>
+        {arr && (
+          <span className="cs-array">
+            {typed ? `${typed} → x 배열 · / 등분` : '복사했습니다 — 3x 로 3벌, 3/ 로 3등분'}
+          </span>
+        )}
         {hint && <span className="cs-flash">{hint}</span>}
         {snapHits.length > 0 ? (
           <span className="cs-snap">{SNAP_LABEL[snapHits[0]!.kind]}</span>
@@ -2481,8 +2670,19 @@ export function SketchCanvas(): JSX.Element {
         </span>
         <span className="legend-item muted">
           공간 {rooms.length}개 · {rooms.reduce((s, r) => s + r.area, 0).toFixed(1)} m² ·
-          벽 {sketch.edges.length}개{issues.length > 0 ? ` · 확인 ${issues.length}건` : ''}
+          벽 {sketch.edges.length}개
         </span>
+        {/* 무엇이 걸렸는지 말로 보여 준다. 예전에는 "확인 n건" 숫자만 띄워,
+            겹친 벽·끊긴 외곽이 왜 걸렸는지 알 길이 없었다. */}
+        {issues.length > 0 && (
+          <span
+            className={`legend-issue ${issues.some((i) => i.severity === 'error') ? 'bad' : 'warn'}`}
+            title={issues.map((i) => i.message).join('\n')}
+          >
+            {issues[0]!.message}
+            {issues.length > 1 ? ` (그리고 ${issues.length - 1}건 더)` : ''}
+          </span>
+        )}
         <button type="button" className="mini" onClick={() => setView(fitView())}>
           화면 맞춤 F
         </button>
