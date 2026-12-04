@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { nodePt, pushWall, type Sketch } from '../core/sketch/sketch';
+import {
+  nodePt,
+  pushWall,
+  snapAlongAxis,
+  snapAnchors,
+  wallSnapPoints,
+  wallThicknessOf,
+  type Sketch,
+} from '../core/sketch/sketch';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -17,6 +25,23 @@ import {
   type Palette,
   type PartGroup,
 } from './theme';
+
+/**
+ * 3D 에서 스냅이 걸리는 거리 (mm).
+ *
+ * 평면은 화면 배율로 환산하지만 3D 는 원근이 섞여 그럴 수 없다.
+ * 벽 두께 한 겹쯤이면 손에 걸리는 느낌이 적당하다.
+ */
+const SNAP_TOL_3D = 150;
+
+/** 3D 에 띄우는 스냅 자리 이름 */
+const SNAP_LABEL_3D: Record<string, string> = {
+  VERTEX: '꼭지점',
+  MID: '중간점',
+  CROSS: '교차점',
+  ALIGN_X: '세로 정렬',
+  ALIGN_Y: '가로 정렬',
+};
 
 /** mm → scene 단위 (1 scene unit = 1 m) */
 const S = 0.001;
@@ -345,6 +370,8 @@ export function Viewer3D(): JSX.Element {
   /** 3D 에서 벽을 법선 방향으로 미는 중 */
   // 개구부 때문에 커서만큼 못 밀었을 때
   const [pushBlocked, setPushBlocked] = useState(false);
+  /** 3D 에서 지금 물린 스냅 자리 이름 */
+  const [snapName, setSnapName] = useState<string | null>(null);
   const [wallDrag, setWallDrag] = useState<{
     wallId: string;
     nx: number;
@@ -589,8 +616,27 @@ export function Viewer3D(): JSX.Element {
               const px = e.point.x / S;
               const py = e.point.y / S;
               const proj = px * wallDrag.nx + py * wallDrag.ny;
-              const want = proj - wallDrag.start;
-              const next = pushWall(wallDrag.base, wallDrag.wallId, want, grid);
+              let want = proj - wallDrag.start;
+              if (grid > 0) want = Math.round(want / grid) * grid;
+              // 평면과 같은 객체 스냅 — 다른 벽의 경계상자 기준점에 물린다
+              const eDrag = wallDrag.base.edges.find((x) => x.id === wallDrag.wallId);
+              if (eDrag) {
+                const thOf = (id: string): number => wallThicknessOf(wallDrag.base, id);
+                const mv = wallSnapPoints(wallDrag.base, wallDrag.wallId, thOf(wallDrag.wallId)).map(
+                  (q) => q.p,
+                );
+                const anchors = snapAnchors(wallDrag.base, new Set([eDrag.a, eDrag.b]), thOf);
+                const r = snapAlongAxis(
+                  mv,
+                  anchors,
+                  { x: wallDrag.nx, y: wallDrag.ny },
+                  want,
+                  SNAP_TOL_3D,
+                );
+                want = r.t;
+                setSnapName(r.hits[0] ? (SNAP_LABEL_3D[r.hits[0].kind] ?? null) : null);
+              }
+              const next = pushWall(wallDrag.base, wallDrag.wallId, want, 0);
               setSketchLive(next);
               // 커서가 가자는 만큼 못 갔으면 개구부 한계에 걸린 것이다
               const e0 = wallDrag.base.edges.find((x) => x.id === wallDrag.wallId);
@@ -606,6 +652,7 @@ export function Viewer3D(): JSX.Element {
             onPointerUp={() => {
               setWallDrag(null);
               setPushBlocked(false);
+              setSnapName(null);
             }}
           >
             <planeGeometry args={[400, 400]} />
@@ -679,6 +726,12 @@ export function Viewer3D(): JSX.Element {
           궤도
         </button>
       </div>
+
+      {snapName && !pushBlocked && (
+        <div className="view-note snap">
+          <strong>{snapName}</strong>에 물렸습니다
+        </div>
+      )}
 
       {pushBlocked && (
         <div className="view-note">

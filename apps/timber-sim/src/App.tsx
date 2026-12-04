@@ -62,7 +62,10 @@ export default function App(): JSX.Element {
   // 화면 구성은 사용자가 고른 대로 둔다. 도구를 바꿨다고 자동으로 바꾸지 않는다.
   // 3D 만 보는 중에 그리기 도구를 고르면 3D 안에 안내와 '평면 열기' 단추를 띄운다.
   const activeTool = useApp((st) => st.tool);
-  const needsPlan = isSketch && activeTool !== 'SELECT' && effectiveView === '3D';
+  // 3D 에서 할 수 있는 일은 고르기(SELECT)와 벽 밀기(MOVE) 둘이다.
+  // 그 둘일 때까지 "평면으로 가라"고 띄우면 벽을 밀고 있는 동안 거짓말이 된다.
+  const needsPlan =
+    isSketch && activeTool !== 'SELECT' && activeTool !== 'MOVE' && effectiveView === '3D';
 
 
   return (

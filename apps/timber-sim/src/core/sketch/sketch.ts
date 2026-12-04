@@ -12,6 +12,7 @@
 import type { Opening, Pt, WallRole, WallSpec } from '../model/types';
 import type { SectionId } from '../lumber';
 import { dist, intersectSegments, projectOnSegment } from '../model/geometry';
+import { SECTIONS } from '../lumber';
 import { OPENING } from '../kds/code-data';
 
 export interface SketchNode {
@@ -848,6 +849,19 @@ export function sketchToWalls(s: Sketch, o: SketchToWallOptions): WallSpec[] {
     });
   }
   return out;
+}
+
+/**
+ * 벽 두께 — 평면·3D·스냅이 같은 값을 써야 한다.
+ *
+ * 단면을 직접 고른 벽은 그 단면을, 아니면 역할(외벽/내벽)의 기본 단면을 쓴다.
+ */
+export function wallThicknessOf(s: Sketch, edgeId: string): number {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return SECTIONS['2x6']!.d;
+  const role: WallRole =
+    e.role ?? (exteriorEdgeIds(s).has(edgeId) ? 'EXTERIOR_BEARING' : 'PARTITION');
+  return SECTIONS[e.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4')]!.d;
 }
 
 /** 직사각형 스케치 — 기본 예제 */

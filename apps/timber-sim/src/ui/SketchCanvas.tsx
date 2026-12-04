@@ -20,6 +20,7 @@ import {
   snapAnchors,
   snapTranslation,
   wallSnapPoints,
+  wallThicknessOf,
   type SnapHit,
   setEdgeLength,
   splitEdge,
@@ -31,7 +32,6 @@ import {
   type Sketch,
 } from '../core/sketch/sketch';
 import { autoName, detectRooms, roomAt, type Room } from '../core/sketch/rooms';
-import { SECTIONS } from '../core/lumber';
 import { OPENING_LABEL, type Hinge, type Opening, type Pt, type Swing, type WallRole } from '../core/model/types';
 import { dist, projectOnSegment } from '../core/model/geometry';
 import { OPENING } from '../core/kds/code-data';
@@ -414,14 +414,10 @@ export function SketchCanvas(): JSX.Element {
   } | null>(null);
   const newW = tool === 'DOOR' ? doorWidth : tool === 'CASED' ? casedWidth : windowWidth;
 
+  // 평면·3D·스냅이 같은 값을 쓰도록 코어의 것을 그대로 쓴다
   const thicknessOf = useCallback(
-    (edgeId: string): number => {
-      const e = sketch.edges.find((x) => x.id === edgeId);
-      if (!e) return 140;
-      const role: WallRole = e.role ?? (ext.has(edgeId) ? 'EXTERIOR_BEARING' : 'PARTITION');
-      return SECTIONS[e.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4')]!.d;
-    },
-    [sketch, ext],
+    (edgeId: string): number => wallThicknessOf(sketch, edgeId),
+    [sketch],
   );
 
   // ── 화면 ────────────────────────────────────────────────
@@ -1737,8 +1733,18 @@ export function SketchCanvas(): JSX.Element {
             const L = dist(seg.a, seg.b);
             const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
             const n = { x: -u.y, y: u.x };
-            const lx = (seg.a.x + seg.b.x) / 2 + n.x * (th / 2 + fs(11));
-            const ly = (seg.a.y + seg.b.y) / 2 + n.y * (th / 2 + fs(11));
+            // 치수는 벽 한가운데 옆에 적는다. 다만 그 자리에 다른 벽이 붙어 있으면
+            // 글자와 선이 겹쳐 읽히지 않으므로 벽을 따라 조금 비켜 적는다.
+            const half = fs(26);
+            const clash = sketch.nodes.some((q) => {
+              if (dist(q, seg.a) < 1 || dist(q, seg.b) < 1) return false;
+              const t = (q.x - seg.a.x) * u.x + (q.y - seg.a.y) * u.y;
+              const off = Math.abs((q.x - seg.a.x) * n.x + (q.y - seg.a.y) * n.y);
+              return off < half && Math.abs(t - L / 2) < half;
+            });
+            const slide = clash ? Math.min(L / 4, fs(70)) : 0;
+            const lx = (seg.a.x + seg.b.x) / 2 + n.x * (th / 2 + fs(11)) + u.x * slide;
+            const ly = (seg.a.y + seg.b.y) / 2 + n.y * (th / 2 + fs(11)) + u.y * slide;
             return (
               <g key={seg.id}>
                 {(active || hot) && (
@@ -1878,7 +1884,10 @@ export function SketchCanvas(): JSX.Element {
                   fontWeight={active ? 700 : 400}
                   textAnchor="middle" dominantBaseline="middle"
                   transform={`scale(1,-1) translate(0,${-2 * ly})`}
-                  style={{ pointerEvents: 'none' }}
+                  stroke={p.surface}
+                  strokeWidth={fs(4)}
+                  strokeLinejoin="round"
+                  style={{ pointerEvents: 'none', paintOrder: 'stroke' }}
                 >
                   {Math.round(L)}
                 </text>
