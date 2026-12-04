@@ -401,6 +401,71 @@ export function duplicateEdges(
  * 방향으로 이어지는**(1° 안) 벽만 모은다. 갈림길(세 갈래 이상)에서도
  * 같은 줄만 따라가므로 평면 전체로 번지지 않는다.
  */
+/**
+ * 두 벽을 교점까지 늘이거나 잘라 모서리로 만든다 (캐드의 trim/extend, 반지름 0 필렛).
+ *
+ * 절점을 손으로 겹쳐 놓아야 붙던 것을 명령 하나로 끝낸다.
+ * - 교점에 가까운 끝을 옮긴다 (긴 쪽을 남긴다 — 캐드와 같다)
+ * - 길이 변경은 `setEdgeLength` 를 쓰므로 개구부·이웃 벽 한계가 그대로 걸린다
+ * - 옮긴 두 끝은 한 절점으로 합쳐, 모서리로 진짜 이어 놓는다
+ */
+export function cornerEdges(
+  s: Sketch,
+  id1: string,
+  id2: string,
+): { sketch: Sketch; moved: number } | { error: string } {
+  if (id1 === id2) return { error: '서로 다른 두 벽을 고르세요' };
+  const e1 = s.edges.find((x) => x.id === id1);
+  const e2 = s.edges.find((x) => x.id === id2);
+  if (!e1 || !e2) return { error: '그런 벽이 없다' };
+  if (e1.a === e2.a || e1.a === e2.b || e1.b === e2.a || e1.b === e2.b) {
+    return { error: '두 벽은 이미 한 점에서 만납니다' };
+  }
+  const a1 = nodePt(s, e1.a);
+  const b1 = nodePt(s, e1.b);
+  const a2 = nodePt(s, e2.a);
+  const b2 = nodePt(s, e2.b);
+  if (!a1 || !b1 || !a2 || !b2) return { error: '벽 끝점을 찾지 못했다' };
+  const u1 = { x: b1.x - a1.x, y: b1.y - a1.y };
+  const u2 = { x: b2.x - a2.x, y: b2.y - a2.y };
+  const L1 = Math.hypot(u1.x, u1.y);
+  const L2 = Math.hypot(u2.x, u2.y);
+  if (L1 < 1 || L2 < 1) return { error: '길이가 0 인 벽' };
+  const cr = u1.x * u2.y - u1.y * u2.x;
+  if (Math.abs(cr) / (L1 * L2) < 1e-3) {
+    return { error: '나란한 두 벽은 모서리로 이을 수 없습니다' };
+  }
+  const t = ((a2.x - a1.x) * u2.y - (a2.y - a1.y) * u2.x) / cr;
+  const X = { x: a1.x + u1.x * t, y: a1.y + u1.y * t };
+
+  // 교점까지 얼마나 끌려가는가 — 엉뚱한 두 벽을 고르면 벽이 수백 m 날아간다
+  const MAX_REACH = 20000;
+  const reach1 = Math.min(dist(a1, X), dist(b1, X));
+  const reach2 = Math.min(dist(a2, X), dist(b2, X));
+  if (reach1 > MAX_REACH || reach2 > MAX_REACH) {
+    return {
+      error: `교점이 ${Math.round(Math.max(reach1, reach2) / 1000)}m 떨어져 있어 잇지 않습니다`,
+    };
+  }
+
+  let cur = s;
+  const movedIds: string[] = [];
+  for (const [e, a, b] of [
+    [e1, a1, b1],
+    [e2, a2, b2],
+  ] as [SketchEdge, Pt, Pt][]) {
+    const nearA = dist(a, X) <= dist(b, X);
+    const fixed = nearA ? b : a;
+    const r = setEdgeLength(cur, e.id, dist(fixed, X), nearA ? 'END' : 'START');
+    if ('error' in r) return { error: `${e.id}: ${r.error}` };
+    cur = r.sketch;
+    movedIds.push(nearA ? e.a : e.b);
+  }
+  // 옮긴 두 끝을 한 절점으로 — 이제 진짜 모서리다
+  const [n1, n2] = movedIds as [string, string];
+  return { sketch: mergeNodes(cur, n1, n2), moved: Math.round(Math.max(reach1, reach2)) };
+}
+
 export function collinearChain(s: Sketch, edgeId: string): string[] {
   const start = s.edges.find((e) => e.id === edgeId);
   if (!start) return [];

@@ -12,6 +12,7 @@ import {
   wallsSnapPoints,
   duplicateEdge,
   collinearChain,
+  cornerEdges,
   copyEdges,
   duplicateEdges,
   openingId,
@@ -943,6 +944,14 @@ export function SketchCanvas(): JSX.Element {
         return;
       }
       if (e.key.toLowerCase() === 'f') setView(fitView());
+      // J — 고른 두 벽을 교점까지 늘이거나 잘라 모서리로 잇는다 (캐드의 trim/extend)
+      if (e.key.toLowerCase() === 'j') {
+        if (selection?.kind !== 'WALLS' || selection.ids.length !== 2) {
+          flash('모서리로 이을 두 벽을 고르세요 (Ctrl 클릭으로 둘)');
+          return;
+        }
+        joinCorner(selection.ids[0]!, selection.ids[1]!);
+      }
     };
     const onSpaceDown = (e: KeyboardEvent): void => {
       if (e.key === 'Shift') spaceRef.current = true;
@@ -1228,6 +1237,21 @@ export function SketchCanvas(): JSX.Element {
       return snapAnchors(b, new Set<string>(), thicknessOf);
     }
     return snapAnchors(base, moveNodes, thicknessOf);
+  };
+
+  /** 두 벽을 모서리로 잇는다 (J · 우클릭 메뉴) */
+  const joinCorner = (id1: string, id2: string): void => {
+    const r = cornerEdges(useApp.getState().settings.sketch, id1, id2);
+    if ('error' in r) {
+      flash(r.error);
+      return;
+    }
+    commitWalls(r.sketch, false, [id1, id2]);
+    flash(
+      r.moved > 0
+        ? `모서리로 이었습니다 — 끝을 ${r.moved}mm 옮겼습니다`
+        : '모서리로 이었습니다',
+    );
   };
 
   const onMove = (e: PointerLike): void => {
@@ -2803,7 +2827,9 @@ export function SketchCanvas(): JSX.Element {
                 : tool === 'ERASE'
                   ? '지울 것을 클릭하세요'
                   : selection
-                    ? '선택됨 — 끌어서 옮기거나 화살표로 미세조정'
+                    ? selection.kind === 'WALLS' && selection.ids.length === 2
+                      ? '두 벽 선택 — J 로 모서리로 잇습니다 (늘이거나 잘라서)'
+                      : '선택됨 — 끌어서 옮기거나 화살표로 미세조정'
                     : '요소를 클릭하세요'}
         </span>
         {arr && (
@@ -2907,6 +2933,13 @@ export function SketchCanvas(): JSX.Element {
                 items.push({
                   label: `${room.name || '이 공간'} 고르기`,
                   run: () => select({ kind: 'SPACE', id: room.id }),
+                });
+              }
+              if (selIds.length === 2) {
+                items.push({
+                  label: '두 벽을 모서리로 잇기',
+                  hint: 'J',
+                  run: () => joinCorner(selIds[0]!, selIds[1]!),
                 });
               }
               if (selIds.length > 0) {

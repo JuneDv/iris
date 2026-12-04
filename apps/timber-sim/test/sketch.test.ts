@@ -34,6 +34,7 @@ import {
   nodePt,
   MIN_WALL_LENGTH,
   collinearChain,
+  cornerEdges,
   collinearOverlaps,
   copyEdges,
   pasteEdges,
@@ -1035,5 +1036,65 @@ describe('나뉜 뒤에도 고른 것을 놓치지 않는다', () => {
     const s = rectSketch(8000, 6000);
     const ids = s.edges.map((e) => e.id);
     expect(remapEdgeIds(s, s, ids)).toEqual(ids);
+  });
+});
+
+describe('모서리로 잇기 (잇기·자르기)', () => {
+  it('떨어진 두 벽을 교점까지 늘여 붙인다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 }, 1);
+    s = addEdge(s, { x: 5000, y: 500 }, { x: 5000, y: 4000 }, 1);
+    const [a, b] = [s.edges[0]!.id, s.edges[1]!.id];
+    const r = cornerEdges(s, a, b);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    const segs = segments(r.sketch);
+    const e1 = segs.find((x) => x.id === a)!;
+    const e2 = segs.find((x) => x.id === b)!;
+    const meet = (q: { x: number; y: number }): boolean => Math.abs(q.x - 5000) < 1 && Math.abs(q.y) < 1;
+    expect(meet(e1.a) || meet(e1.b)).toBe(true);
+    expect(meet(e2.a) || meet(e2.b)).toBe(true);
+    const ed1 = r.sketch.edges.find((x) => x.id === a)!;
+    const ed2 = r.sketch.edges.find((x) => x.id === b)!;
+    expect([ed1.a, ed1.b].some((n) => n === ed2.a || n === ed2.b)).toBe(true);
+  });
+
+  it('튀어나온 끝은 교점까지 잘라 낸다', () => {
+    // 가로벽이 교점보다 2000 더 튀어나왔고, 세로벽은 500 모자란다
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 6000, y: 0 }, 1);
+    s = addEdge(s, { x: 4000, y: 500 }, { x: 4000, y: 3000 }, 1);
+    const [a, b] = [s.edges[0]!.id, s.edges[1]!.id];
+    const r = cornerEdges(s, a, b);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    const len = (id: string): number => {
+      const sg = segments(r.sketch).find((x) => x.id === id)!;
+      return Math.round(Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y));
+    };
+    expect(len(a)).toBe(4000);
+    expect(len(b)).toBe(3000);
+  });
+
+  it('나란한 두 벽은 거절한다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 }, 1);
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 4000, y: 3000 }, 1);
+    const r = cornerEdges(s, s.edges[0]!.id, s.edges[1]!.id);
+    expect('error' in r && r.error).toMatch(/나란한/);
+  });
+
+  it('이미 이어진 두 벽은 거절한다', () => {
+    const s = rectSketch(6000, 4000);
+    const r = cornerEdges(s, s.edges[0]!.id, s.edges[1]!.id);
+    expect('error' in r && r.error).toMatch(/이미/);
+  });
+
+  it('교점이 너무 멀면 잇지 않는다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 }, 1);
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 40000, y: 2000 }, 1);
+    const r = cornerEdges(s, s.edges[0]!.id, s.edges[1]!.id);
+    expect('error' in r && r.error).toMatch(/떨어져/);
   });
 });
