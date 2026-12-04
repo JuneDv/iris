@@ -178,3 +178,34 @@ export function roomSummary(rooms: Room[]): RoomSummary {
     totalArea: rooms.reduce((s, r) => s + r.area, 0),
   };
 }
+
+/**
+ * 평면이 바뀌어도 방 이름을 잇는다.
+ *
+ * 방의 신분(id)은 둘레 벽 id 를 모은 것이라, 벽 하나를 나누거나 지우면
+ * 같은 방인데도 다른 방이 된다. 그래서 "거실"이라 적어 둔 이름이 말없이
+ * 사라졌다. 여기서는 **자리**로 잇는다 — 옛 방 한가운데가 새 방 안에
+ * 들어오면 그 이름을 물려준다. 한 방이 둘로 갈리면 넓은 쪽이 이름을 받는다.
+ */
+export function carryRoomNames(before: Sketch, after: Sketch): Sketch {
+  const named = detectRooms(before).filter((r) => r.name);
+  if (named.length === 0) return after;
+  const next = detectRooms(after);
+  const names: Record<string, string> = { ...(after.roomNames ?? {}) };
+  const used = new Set<string>();
+  // 넓은 방부터 이름을 가져간다 (detectRooms 가 이미 넓은 순으로 준다)
+  for (const r of next) {
+    if (r.id in names) continue; // 사용자가 일부러 지운 이름을 되살리지 않는다
+    const cand =
+      // ① 옛 방 한가운데가 새 방 안에 들어오면 같은 방으로 본다
+      named.find((o) => !used.has(o.id) && pointInPolygon(o.centroid, r.inner)) ??
+      // ② 방 한가운데를 가로질러 나눈 경우엔 ①이 맞지 않는다.
+      //    (옛 중심이 새 벽 위에 놓인다.) 거꾸로 새 방 한가운데가 옛 방 안에
+      //    들어오는지 본다. next 는 넓은 순이라 넓은 조각이 이름을 받는다.
+      named.find((o) => !used.has(o.id) && pointInPolygon(r.centroid, o.inner));
+    if (!cand) continue;
+    names[r.id] = cand.name;
+    used.add(cand.id);
+  }
+  return { ...after, roomNames: names };
+}

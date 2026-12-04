@@ -370,6 +370,8 @@ export function Viewer3D(): JSX.Element {
   /** 3D 에서 벽을 법선 방향으로 미는 중 */
   // 개구부 때문에 커서만큼 못 밀었을 때
   const [pushBlocked, setPushBlocked] = useState(false);
+  /** 3D 벽 밀기가 실제로 움직이기 시작했는가 — 되돌리기 칸을 그때 쌓는다 */
+  const armedRef = useRef(false);
   /** 3D 에서 지금 물린 스냅 자리 이름 */
   const [snapName, setSnapName] = useState<string | null>(null);
   const [wallDrag, setWallDrag] = useState<{
@@ -410,7 +412,9 @@ export function Viewer3D(): JSX.Element {
     };
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
-    beginSketchEdit();
+    // 되돌리기 칸은 **실제로 움직였을 때** 쌓는다. 누르자마자 쌓으면
+    // 벽을 클릭해 살펴보기만 해도 칸이 늘고 '다시'가 지워진다. (평면과 같게)
+    armedRef.current = false;
     setWallDrag({
       wallId,
       nx,
@@ -617,6 +621,12 @@ export function Viewer3D(): JSX.Element {
               const py = e.point.y / S;
               const proj = px * wallDrag.nx + py * wallDrag.ny;
               let want = proj - wallDrag.start;
+              // 손떨림으로 벽이 밀리지 않게, 격자 한 칸은 움직여야 끌기로 본다
+              if (!armedRef.current) {
+                if (Math.abs(want) < Math.max(grid, 20)) return;
+                armedRef.current = true;
+                beginSketchEdit();
+              }
               if (grid > 0) want = Math.round(want / grid) * grid;
               // 평면과 같은 객체 스냅 — 다른 벽의 경계상자 기준점에 물린다
               const eDrag = wallDrag.base.edges.find((x) => x.id === wallDrag.wallId);
@@ -655,7 +665,8 @@ export function Viewer3D(): JSX.Element {
               setSnapName(null);
             }}
           >
-            <planeGeometry args={[400, 400]} />
+            {/* 끌기용 보이지 않는 바닥. 좁으면 커서가 벗어나는 순간 벽이 멈춘다 */}
+            <planeGeometry args={[4000, 4000]} />
             <meshBasicMaterial visible={false} side={THREE.DoubleSide} />
           </mesh>
         )}

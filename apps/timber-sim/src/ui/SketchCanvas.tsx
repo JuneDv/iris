@@ -55,13 +55,6 @@ const OPENING_CLEAR = OPENING.endClearance.value;
 
 type DragInfo =
   | { kind: 'NODE'; id: string }
-  | {
-      kind: 'WALL';
-      id: string;
-      start: Pt;
-      n: Pt;
-      base: Sketch;
-    }
   /** 이동 도구 — 고른 벽 여러 매를 한꺼번에 옮긴다 */
   | {
       kind: 'MULTI';
@@ -91,7 +84,8 @@ type DragInfo =
   | { kind: 'END'; wallId: string; nodeId: string }
   | { kind: 'PAN'; sx: number; sy: number; vb: ViewBox }
   /** 빈 곳을 끌어 범위로 고른다 */
-  | { kind: 'BAND'; a: Pt }
+  /** 범위 선택. roomId 가 있으면 끌지 않고 뗐을 때 그 공간을 고른다 */
+  | { kind: 'BAND'; a: Pt; roomId?: string }
   | { kind: 'RECT'; a: Pt }
   | null;
 
@@ -315,6 +309,7 @@ export function SketchCanvas(): JSX.Element {
     setSketchLive,
     beginSketchEdit,
     undoSketch,
+    cancelSketchEdit,
     redoSketch,
     canUndo,
     canRedo,
@@ -357,6 +352,13 @@ export function SketchCanvas(): JSX.Element {
     if (hintTimer.current) window.clearTimeout(hintTimer.current);
     hintTimer.current = window.setTimeout(() => setHint(null), 2600);
   }, []);
+  useEffect(
+    () => () => {
+      if (hintTimer.current) window.clearTimeout(hintTimer.current);
+      if (nudgeTimer.current) window.clearTimeout(nudgeTimer.current);
+    },
+    [],
+  );
   /**
    * 벽을 하나 들여놓고 가로지른 자리를 정리해서 반영한다.
    *
@@ -372,10 +374,25 @@ export function SketchCanvas(): JSX.Element {
             `개구부를 옮기고 다시 그어 주세요`,
         );
       }
-      setSketch(r.sketch);
+      // 나뉜 벽은 id 가 바뀐다. 그대로 두면
+      //   - 방 이름이 사라지고 (방 신분이 둘레 벽 id 로 만들어진다)
+      //   - 고른 벽이 '없는 벽'이 돼 속성 패널과 화살표가 먹통이 된다.
+      const out = r.sketch;
+      if (r.split > 0 && selection?.kind === 'WALL' && !out.edges.some((x) => x.id === selection.id)) {
+        const gone = segments(sketch).find((x) => x.id === selection.id);
+        const mid = gone ? { x: (gone.a.x + gone.b.x) / 2, y: (gone.a.y + gone.b.y) / 2 } : null;
+        const heir = mid
+          ? segments(out).find((x) => projectOnSegment(mid, x.a, x.b, 1).distance < 1)
+          : undefined;
+        if (heir) select({ kind: 'WALL', id: heir.id });
+        else select(null);
+      }
+      setSketch(out);
     },
-    [flash, setSketch],
+    [flash, setSketch, sketch, selection, select],
   );
+  /** 화살표 미세조정 묶음 — 이 동안은 되돌리기 칸을 더 쌓지 않는다 */
+  const nudgeTimer = useRef<number | null>(null);
   /** 벽 도구에서 누른 지점 — 눌러끌기로도 벽을 그릴 수 있게 */
   const penDownRef = useRef<{ x: number; y: number } | null>(null);
   /** Shift 를 누른 채 빈 곳을 끌면 화면 이동 (가운데 버튼과 같다) */
@@ -621,10 +638,16 @@ export function SketchCanvas(): JSX.Element {
     const width = isDoor ? doorWidth : isCased ? casedWidth : windowWidth;
     const offset = Math.round((host.station - width / 2) / 10) * 10;
     // 다른 개구부와 겹치면 놓지 않는다
-    const clash = edge.openings.some(
+    const clash = edge.openings.find(
       (o) => offset < o.offset + o.width + 100 && o.offset < offset + width + 100,
     );
-    if (clash) return;
+    if (clash) {
+      flash(
+        `여기는 ${OPENING_LABEL[clash.kind]}(${Math.round(clash.offset)}~` +
+          `${Math.round(clash.offset + clash.width)}mm)와 겹칩니다 — 100mm 넘게 띄워 주세요`,
+      );
+      return;
+    }
     const id = `${edge.id}-o${Date.now().toString(36).slice(-4)}`;
     setSketch(
       updateEdge(sketch, edge.id, {
@@ -659,14 +682,17 @@ export function SketchCanvas(): JSX.Element {
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      // Ctrl/Cmd 가 붙은 키는 브라우저·리본 몫이다.
+      // (Ctrl+F 가 화면맞춤까지 하고, Cmd+← 가 뒤로가기와 함께 벽을 밀던 것)
+      if ((e.ctrlKey || e.metaKey) && e.key !== 'Escape') return;
 
       if (e.key === 'Escape') {
         // 끌던 중이면 끌기를 통째로 취소한다. 시작 상태로 되돌린다.
         const d = dragRef.current;
         if (d) {
-          const info = d.info;
-          if (d.armed && 'base' in info && info.base) setSketchLive(info.base);
-          if (d.armed) undoSketch();  // beginSketchEdit 가 쌓은 칸을 되감는다
+          // 취소는 끌기 시작 상태로 통째로 되돌린다.
+          // info.base 는 복사 끌기에서 복사본이 들어간 뒤라 그것으로 되돌리면 안 된다.
+          if (d.armed) cancelSketchEdit();
           dragWin.current?.();
           dragRef.current = null;
           setDragKind(null);
@@ -696,7 +722,14 @@ export function SketchCanvas(): JSX.Element {
       {
         const d = dragRef.current;
         // 절점 끌기는 '무슨 치수'인지 정할 수 없어 숫자를 받지 않는다
-        if (d?.armed && d.info.kind !== 'NODE') {
+        // 숫자를 받아 쓸 수 있는 끌기에서만 값 입력 상자를 연다.
+      // 받아 놓고 버리면 "입력했는데 아무 일도 없다"가 된다.
+      const typable =
+        d?.info.kind !== 'NODE' &&
+        d?.info.kind !== 'PAN' &&
+        d?.info.kind !== 'BAND' &&
+        d?.info.kind !== 'RECT';
+      if (d?.armed && typable) {
           if (/^[0-9]$/.test(e.key)) {
             setTyped((v) => (v + e.key).slice(0, 6));
             return;
@@ -760,8 +793,14 @@ export function SketchCanvas(): JSX.Element {
         setTyped('');
         return;
       }
-      // 화살표로 고른 여러 매를 한꺼번에 민다
-      if (selection?.kind === 'WALLS' && e.key.startsWith('Arrow')) {
+      // 화살표로 미세조정.
+      // 키를 누르고 있으면 자동 반복이 초당 수십 번 들어온다. 그때마다 되돌리기 칸을
+      // 쌓으면 80칸짜리 이력이 통째로 밀려 나간다. 그래서 **한 묶음에 한 칸**만 쌓고
+      // 나머지는 live 로 고친다. 손을 떼고 잠시 지나면 묶음이 닫힌다.
+      if (
+        (selection?.kind === 'WALLS' || selection?.kind === 'WALL') &&
+        e.key.startsWith('Arrow')
+      ) {
         e.preventDefault();
         const step = sketchGrid * (e.shiftKey ? 5 : 1);
         const d = { x: 0, y: 0 };
@@ -769,27 +808,37 @@ export function SketchCanvas(): JSX.Element {
         if (e.key === 'ArrowRight') d.x = step;
         if (e.key === 'ArrowUp') d.y = step;
         if (e.key === 'ArrowDown') d.y = -step;
-        if (d.x !== 0 || d.y !== 0) setSketch(translateEdges(sketch, selection.ids, d.x, d.y));
-        return;
-      }
-      // 화살표로 선택한 벽을 민다 (벽 법선 성분만 반영해 직각을 지킨다)
-      if (selection?.kind === 'WALL' && e.key.startsWith('Arrow')) {
-        const seg = segs.find((x) => x.id === selection.id);
-        if (seg) {
-          e.preventDefault();
-          const step = sketchGrid * (e.shiftKey ? 5 : 1);
-          const d = { x: 0, y: 0 };
-          if (e.key === 'ArrowLeft') d.x = -step;
-          if (e.key === 'ArrowRight') d.x = step;
-          if (e.key === 'ArrowUp') d.y = step;
-          if (e.key === 'ArrowDown') d.y = -step;
+        if (d.x === 0 && d.y === 0) return;
+
+        let next: Sketch | null = null;
+        if (selection.kind === 'WALLS') {
+          next = translateEdges(sketch, selection.ids, d.x, d.y);
+          if (next === sketch) {
+            flash('이웃 벽이 더 줄어들 수 없습니다 — 여기까지입니다');
+            return;
+          }
+        } else {
+          const seg = segs.find((x) => x.id === selection.id);
+          if (!seg) return;
           const L = dist(seg.a, seg.b) || 1;
           const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
           const nv = { x: -u.y, y: u.x };
           const t = d.x * nv.x + d.y * nv.y;
-          if (Math.abs(t) > 1e-6) setSketch(pushWall(sketch, selection.id, t));
-          return;
+          if (Math.abs(t) < 1e-6) {
+            // 벽과 나란한 방향이다 — 밀 수 없다. 가만히 있으면 고장난 줄 안다.
+            flash('벽은 제 길이 방향으로는 밀리지 않습니다 — 벽과 직각인 화살표를 쓰세요');
+            return;
+          }
+          next = pushWall(sketch, selection.id, t);
         }
+        if (!next) return;
+        if (nudgeTimer.current === null) beginSketchEdit();
+        else window.clearTimeout(nudgeTimer.current);
+        nudgeTimer.current = window.setTimeout(() => {
+          nudgeTimer.current = null;
+        }, 700);
+        setSketchLive(next);
+        return;
       }
       if (e.key.toLowerCase() === 'f') setView(fitView());
     };
@@ -799,17 +848,25 @@ export function SketchCanvas(): JSX.Element {
     const onSpaceUp = (e: KeyboardEvent): void => {
       if (e.key === 'Shift') spaceRef.current = false;
     };
+    // Shift 를 누른 채 창을 벗어나면 keyup 이 오지 않는다. 그대로 두면
+    // 돌아왔을 때 좌드래그가 계속 화면이동이 돼 범위 선택이 먹지 않는다.
+    const onBlur = (): void => {
+      spaceRef.current = false;
+    };
     window.addEventListener('keydown', onKey);
     window.addEventListener('keydown', onSpaceDown);
     window.addEventListener('keyup', onSpaceUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keydown', onSpaceDown);
       window.removeEventListener('keyup', onSpaceUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [
     sketch, pen, typed, hover, selection, segs, sketchGrid, tool, splitAt,
-    setSketch, select, undoSketch, redoSketch, snapOpts.nodeTol, fitView, setTool,
+    setSketch, setSketchLive, beginSketchEdit, flash,
+    select, undoSketch, cancelSketchEdit, redoSketch, snapOpts.nodeTol, fitView, setTool,
   ]);
 
   // ── 포인터 ───────────────────────────────────────────────
@@ -848,11 +905,17 @@ export function SketchCanvas(): JSX.Element {
     setOrient(null);
   }, [tool]);
 
-  // 그리는 중인지 스토어에 알린다 — Esc 가 무엇을 취소할지 가른다
+  /**
+   * 손이 무언가에 붙들려 있는지 스토어에 알린다.
+   *
+   * 리본도 window 에서 키를 받는다. 이 깃발이 없으면 둘이 같은 키에 함께 반응한다.
+   *   - Esc 로 끌기를 취소하면 리본이 도구까지 선택으로 되돌려 버렸다.
+   *   - 값 입력 중 Backspace 로 숫자를 지우면 리본이 고른 벽을 지워 버렸다.
+   */
   const setBusy = useApp((st) => st.setBusy);
   useEffect(() => {
-    setBusy(!!pen || !!orient);
-  }, [pen, orient, setBusy]);
+    setBusy(!!pen || !!orient || dragKind !== null || typed !== '');
+  }, [pen, orient, dragKind, typed, setBusy]);
 
   /**
    * 값 입력 상자 — 끌던 중에 숫자를 치고 Enter 하면 그 값으로 확정한다.
@@ -913,12 +976,26 @@ export function SketchCanvas(): JSX.Element {
     if (info.kind === 'OPENING') {
       const edge = sketch.edges.find((x) => x.id === info.wallId);
       const o = edge?.openings.find((x) => x.id === info.id);
-      if (!edge || !o) return false;
+      const seg = segs.find((x) => x.id === info.wallId);
+      if (!edge || !o || !seg) return false;
+      // 끌 때와 같은 한계를 먹인다. 숫자로 넣으면 벽 밖으로 나가던 것을 막는다.
+      const L = dist(seg.a, seg.b);
+      const lo = OPENING_CLEAR;
+      const hi = L - o.width - OPENING_CLEAR;
+      if (hi < lo) {
+        flash('이 벽에는 개구부를 옮길 자리가 없습니다');
+        return false;
+      }
+      const offset = Math.min(Math.max(value, lo), hi);
+      if (Math.abs(offset - value) > 0.5) {
+        flash(`위치는 ${Math.round(lo)}~${Math.round(hi)}mm 사이여야 합니다`);
+      }
       setSketchLive(
         updateEdge(sketch, edge.id, {
-          openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset: value } : x)),
+          openings: edge.openings.map((x) => (x.id === o.id ? { ...x, offset } : x)),
         }),
       );
+      setVcb(Math.round(offset));
       d.locked = true;
       return true;
     }
@@ -926,17 +1003,27 @@ export function SketchCanvas(): JSX.Element {
     if (info.kind === 'OPENING_EDGE') {
       const edge = sketch.edges.find((x) => x.id === info.wallId);
       const o = edge?.openings.find((x) => x.id === info.id);
-      if (!edge || !o) return false;
+      const seg = segs.find((x) => x.id === info.wallId);
+      if (!edge || !o || !seg) return false;
       // 잡지 않은 쪽 옆선을 그대로 두고 폭만 바꾼다
+      const L = dist(seg.a, seg.b);
       const far = info.side === 'START' ? o.offset + o.width : o.offset;
-      const offset = info.side === 'START' ? far - value : far;
+      // 끌 때와 같은 한계 — 음수 offset 이나 벽 밖으로 삐져나오는 폭을 막는다
+      const maxW =
+        info.side === 'START' ? far - OPENING_CLEAR : L - OPENING_CLEAR - o.offset;
+      const width = Math.min(Math.max(value, MIN_OPENING), Math.max(MIN_OPENING, maxW));
+      if (Math.abs(width - value) > 0.5) {
+        flash(`폭은 ${MIN_OPENING}~${Math.round(Math.max(MIN_OPENING, maxW))}mm 사이여야 합니다`);
+      }
+      const offset = info.side === 'START' ? far - width : far;
       setSketchLive(
         updateEdge(sketch, edge.id, {
           openings: edge.openings.map((x) =>
-            x.id === o.id ? { ...x, offset, width: value } : x,
+            x.id === o.id ? { ...x, offset, width } : x,
           ),
         }),
       );
+      setVcb(Math.round(width));
       d.locked = true;
       return true;
     }
@@ -1153,6 +1240,8 @@ export function SketchCanvas(): JSX.Element {
       // 직각을 지키려고 더 많이 움직인 축으로만 간다 (Shift 로 대각 허용)
       if (!e.shiftKey && Math.abs(dx) > Math.abs(dy)) dy = 0;
       else if (!e.shiftKey) dx = 0;
+      const rawMag0 = Math.hypot(dx, dy);
+      const rawDir0 = rawMag0 > 0 ? { x: dx / rawMag0, y: dy / rawMag0 } : null;
       if (g > 0) {
         dx = Math.round(dx / g) * g;
         dy = Math.round(dy / g) * g;
@@ -1176,10 +1265,13 @@ export function SketchCanvas(): JSX.Element {
         label: `${info.ids.length}매 이동`,
         value: mag,
         sign: dx + dy < 0 ? -1 : 1,
-        dir: mag > 0 ? { x: dx / mag, y: dy / mag } : { x: 1, y: 0 },
+        dir: mag > 0 ? { x: dx / mag, y: dy / mag } : (rawDir0 ?? d.live?.dir ?? { x: 1, y: 0 }),
       };
       setVcb(Math.round(mag));
-      setSketchLive(translateEdges(info.base, info.ids, dx, dy));
+      const moved = translateEdges(info.base, info.ids, dx, dy);
+      // 이웃 벽이 더 줄 수 없으면 translateEdges 가 거절한다 — 왜 멈췄는지 알린다
+      setBlocked(moved === info.base && (dx !== 0 || dy !== 0) ? (info.ids[0] ?? null) : null);
+      setSketchLive(moved);
       return;
     }
 
@@ -1208,7 +1300,11 @@ export function SketchCanvas(): JSX.Element {
         const L = dist(a0, b0) || 1;
         const u = { x: (b0.x - a0.x) / L, y: (b0.y - a0.y) / L };
         const nv = { x: -u.y, y: u.x };
-        let t = (raw.x - info.start.x) * nv.x + (raw.y - info.start.y) * nv.y;
+        // 부호는 격자·스냅을 먹이기 **전**의 날 값으로 잡는다.
+        // 격자에 맞춰 0 이 되면 "어느 쪽으로 끌었나"를 잃어, 숫자를 쳤을 때
+        // 반대쪽으로 튀어 나갔다.
+        const rawT = (raw.x - info.start.x) * nv.x + (raw.y - info.start.y) * nv.y;
+        let t = rawT;
         if (g > 0) t = Math.round(t / g) * g;
         // 밀 때도 다른 벽의 기준점에 물린다 — 격자보다 객체 스냅이 우선이다
         if (!info.noSnap) {
@@ -1220,8 +1316,12 @@ export function SketchCanvas(): JSX.Element {
         } else setSnapHits([]);
         const next = pushWall(info.base, info.id, t, 0);
         setSketchLive(next);
-        d.live = { label: '밀기', value: Math.abs(t), sign: t < 0 ? -1 : 1 };
-        setVcb(Math.round(Math.abs(t)));
+        // 커서가 가자는 만큼 못 갔으면 개구부 한계에 걸린 것이다 — 왜 멈췄는지 알린다
+        const q1 = nodePt(next, e0.a);
+        const applied = q1 ? (q1.x - a0.x) * nv.x + (q1.y - a0.y) * nv.y : 0;
+        setBlocked(Math.abs(t - applied) > 1 ? info.id : null);
+        d.live = { label: '밀기', value: Math.abs(applied), sign: rawT < 0 ? -1 : 1 };
+        setVcb(Math.round(Math.abs(applied)));
         return;
       }
       // 자유 이동 / 복사 — 직각을 지키려고 더 많이 움직인 축으로만 간다
@@ -1229,6 +1329,9 @@ export function SketchCanvas(): JSX.Element {
       let dy = raw.y - info.start.y;
       if (!e.shiftKey && Math.abs(dx) > Math.abs(dy)) dy = 0;
       else if (!e.shiftKey) dx = 0;
+      // 방향은 격자에 맞추기 **전**의 날 값에서 뽑는다 (아래 dir)
+      const rawMag = Math.hypot(dx, dy);
+      const rawDir = rawMag > 0 ? { x: dx / rawMag, y: dy / rawMag } : null;
       dx = snapTo(dx);
       dy = snapTo(dy);
       // 다른 벽의 끝점·중점에 물린다. 격자보다 객체 스냅이 우선이다.
@@ -1251,7 +1354,7 @@ export function SketchCanvas(): JSX.Element {
         label: info.mode === 'COPY' ? '복사 거리' : '이동',
         value: mag,
         sign: dx + dy < 0 ? -1 : 1,
-        dir: mag > 0 ? { x: dx / mag, y: dy / mag } : { x: 1, y: 0 },
+        dir: mag > 0 ? { x: dx / mag, y: dy / mag } : (rawDir ?? d.live?.dir ?? { x: 1, y: 0 }),
       };
       setVcb(Math.round(Math.hypot(dx, dy)));
       if (info.mode === 'COPY') {
@@ -1269,21 +1372,6 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
 
-    if (info.kind === 'WALL') {
-      const dx = raw.x - info.start.x;
-      const dy = raw.y - info.start.y;
-      const t = dx * info.n.x + dy * info.n.y;
-      const next = pushWall(info.base, info.id, t, sketchGrid);
-      setSketchLive(next);
-      // 커서가 가자는 만큼 못 갔으면 한계에 걸린 것이다
-      const e0 = info.base.edges.find((x) => x.id === info.id);
-      const q0 = e0 ? nodePt(info.base, e0.a) : null;
-      const q1 = e0 ? nodePt(next, e0.a) : null;
-      const applied =
-        q0 && q1 ? (q1.x - q0.x) * info.n.x + (q1.y - q0.y) * info.n.y : 0;
-      const want = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
-      setBlocked(Math.abs(want - applied) > 1 ? info.id : null);
-    }
   };
 
   const onDown = (e: React.PointerEvent): void => {
@@ -1312,9 +1400,12 @@ export function SketchCanvas(): JSX.Element {
         const before = sketch.edges.length;
         const next = addEdge(sketch, pen, sr.point, joinTol);
         if (next.edges.length === before) {
+          // 두 가지 이유로 안 생긴다. 어느 쪽인지 가려서 알려야 쓸모가 있다.
           flash(
-            `끝점이 시작점에 붙어 벽이 생기지 않았습니다 — ` +
-              `${Math.round(joinTol)}mm 보다 길게 찍거나 숫자를 입력하세요`,
+            dist(pen, sr.point) <= joinTol
+              ? `끝점이 시작점에 붙어 벽이 생기지 않았습니다 — ` +
+                `${Math.round(joinTol)}mm 보다 길게 찍거나 숫자를 입력하세요`
+              : '이미 같은 자리에 벽이 있습니다',
           );
         } else {
           commitWalls(next);
@@ -1352,12 +1443,10 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
 
-    if (tool === 'SPACE' || tool === 'SELECT') {
-      const r = roomAt(rooms, raw);
-      if (r) {
-        select({ kind: 'SPACE', id: r.id });
-        return;
-      }
+    const room = tool === 'SPACE' || tool === 'SELECT' ? roomAt(rooms, raw) : null;
+    if (tool === 'SPACE' && room) {
+      select({ kind: 'SPACE', id: room.id });
+      return;
     }
 
     // 빈 곳: 스케치업처럼 좌드래그는 범위 선택, 화면 이동은 가운데 버튼이나 스페이스
@@ -1368,8 +1457,10 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
     if (tool === 'SELECT') {
-      beginDrag(e, { kind: 'BAND', a: raw });
-      select(null);
+      // 방 안에서 눌러도 범위 선택이 시작돼야 한다. 끌지 않고 뗐을 때만 공간을 고른다.
+      // (전에는 방 안을 누르는 순간 공간이 골라져 평면 안에서는 범위 선택이 아예 안 됐다.)
+      beginDrag(e, room ? { kind: 'BAND', a: raw, roomId: room.id } : { kind: 'BAND', a: raw });
+      if (!room) select(null);
     }
   };
 
@@ -1451,6 +1542,11 @@ export function SketchCanvas(): JSX.Element {
         );
         if (hit.length === 1) select({ kind: 'WALL', id: hit[0]!.id });
         else if (hit.length > 1) select({ kind: 'WALLS', ids: hit.map((x) => x.id) });
+        else select(null);
+      } else if (d.info.roomId) {
+        select({ kind: 'SPACE', id: d.info.roomId });
+      } else {
+        select(null);
       }
       setBand(null);
       dragRef.current = null;
@@ -1467,7 +1563,8 @@ export function SketchCanvas(): JSX.Element {
           const other = sketch.nodes.find(
             (n) => n.id !== id && dist({ x: n.x, y: n.y }, { x: node.x, y: node.y }) <= 60,
           );
-          if (other) setSketch(mergeNodes(sketch, other.id, id));
+          // 끌기 한 번은 되돌리기 한 칸이다. 합치기로 칸을 더 쌓지 않는다.
+          if (other) setSketchLive(mergeNodes(sketch, other.id, id));
         }
       } else if (node) {
         // 끌지 않았으면 클릭으로 본다. 절점이 클릭을 삼키면 아무것도 안 골라져

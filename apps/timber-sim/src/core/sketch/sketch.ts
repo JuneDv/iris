@@ -259,7 +259,7 @@ export function detachEdge(s: Sketch, edgeId: string): Sketch {
     }
   }
   if (a === e.a && b === e.b) return s;
-  return { nodes, edges: s.edges.map((x) => (x.id === edgeId ? { ...x, a, b } : x)) };
+  return { ...s, nodes, edges: s.edges.map((x) => (x.id === edgeId ? { ...x, a, b } : x)) };
 }
 
 /** 벽을 통째로 옮긴다. 끝점을 공유하는 이웃 벽은 따라 늘어난다. */
@@ -321,10 +321,15 @@ export function translateEdges(s: Sketch, edgeIds: string[], dx: number, dy: num
     nodeIds.add(e.b);
   }
   if (nodeIds.size === 0) return s;
-  return {
+  const next: Sketch = {
     ...s,
     nodes: s.nodes.map((n) => (nodeIds.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n)),
   };
+  // 고르지 않은 이웃 벽이 따라 늘거나 줄어든다. 더 줄일 수 없는 데까지 가면
+  // 거기서 멈춘다. 안 그러면 벽이 0 으로 찌부러져 평면에서 사라지는데,
+  // sketch 에는 남아 있어 클릭해 고칠 수도 지울 수도 없게 된다.
+  if (tooShortWalls(next).length > tooShortWalls(s).length) return s;
+  return next;
 }
 
 /** 고른 벽들의 경계상자 기준점 — 여러 매를 옮길 때 스냅 대상이 된다 */
@@ -341,7 +346,7 @@ export function wallsSnapPoints(
 export function removeEdge(s: Sketch, edgeId: string): Sketch {
   const edges = s.edges.filter((e) => e.id !== edgeId);
   const used = new Set(edges.flatMap((e) => [e.a, e.b]));
-  return { nodes: s.nodes.filter((n) => used.has(n.id)), edges };
+  return { ...s, nodes: s.nodes.filter((n) => used.has(n.id)), edges };
 }
 
 /** 벽을 더 줄일 수 없는 한계 — 개구부와 그 양옆 골조가 들어갈 자리 */

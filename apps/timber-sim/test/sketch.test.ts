@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { carryRoomNames, detectRooms } from '../src/core/sketch/rooms';
 import {
   addEdge,
   faces,
@@ -642,5 +643,29 @@ describe('가로지른 벽 정리', () => {
     s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
     const r = healCrossings(s);
     expect(r.sketch.roomNames?.k1).toBe('거실');
+  });
+});
+
+describe('방 이름 잇기', () => {
+  it('벽이 나뉘어도 같은 자리의 방 이름이 남는다', () => {
+    let s = rectSketch(8000, 6000);
+    const before0 = detectRooms(s);
+    s = { ...s, roomNames: { [before0[0]!.id]: '거실' } };
+    // 가로지르지 않는 벽을 더해 둘레 벽 하나를 나눈다
+    let t = addEdge(s, { x: 0, y: 3000 }, { x: 8000, y: 3000 });
+    t = addEdge(t, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    t = healCrossings(t).sketch;
+    const carried = carryRoomNames(s, t);
+    const named = detectRooms(carried).filter((r) => r.name === '거실');
+    expect(named).toHaveLength(1);
+  });
+
+  it('일부러 지운 이름은 되살리지 않는다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = detectRooms(s)[0]!.id;
+    s = { ...s, roomNames: { [id]: '거실' } };
+    const cleared = { ...s, roomNames: { [id]: '' } };
+    const r = carryRoomNames(s, cleared);
+    expect(r.roomNames?.[id]).toBe('');
   });
 });

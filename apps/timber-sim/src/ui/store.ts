@@ -4,6 +4,7 @@ import { runDesign } from '../core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS, type Settings } from '../data/settings';
 import type { ModuleBox } from '../core/modular/module';
 import type { Sketch } from '../core/sketch/sketch';
+import { carryRoomNames } from '../core/sketch/rooms';
 import type { DetailGroup, ThemeMode } from './theme';
 import { DETAIL_GROUPS } from './theme';
 
@@ -95,6 +96,8 @@ export interface AppState {
   setSketch: (sk: Sketch) => void;
   /** 드래그 한 번을 되돌리기 한 칸으로 만든다 — 드래그 시작에서 부른다 */
   beginSketchEdit: () => void;
+  /** 끌기를 취소한다 — beginSketchEdit 가 쌓은 칸으로 되돌리되 '다시'에는 남기지 않는다 */
+  cancelSketchEdit: () => void;
   /** 이력에 쌓지 않고 바꾼다 — 드래그 중 미리보기용 */
   setSketchLive: (sk: Sketch) => void;
   undoSketch: () => void;
@@ -185,6 +188,9 @@ export const useApp = create<AppState>((set, get) => ({
   select: (selection) => {
     // 무언가를 고르면 속성 패널을 띄운다. 다만 사용자가 구성·검토·물량을
     // 보고 있는 중이라면 가만히 둔다 — 트리에서 연달아 고를 수 없게 된다.
+    // 설정 탭은 일부러 뺀다. 벽을 고르면 속성이 떠야 한다 — 레빗·아키캐드와 같다.
+    // (설정에서 숫자를 치다 벽을 클릭하면 패널이 바뀌는 불편은 있지만,
+    //  고른 것의 속성이 안 뜨는 쪽이 더 나쁘다.)
     const keep = new Set(['tree', 'review', 'bom', 'export', 'members']);
     const tab = get().tab;
     set(
@@ -204,13 +210,16 @@ export const useApp = create<AppState>((set, get) => ({
   setSketchLive: (sketch) => {
     const prev = get().settings.sketch;
     if (prev === sketch) return;
-    const settings = { ...get().settings, sketch };
+    const settings = { ...get().settings, sketch: carryRoomNames(prev, sketch) };
     set({ settings, design: compute(settings) });
   },
-  setSketch: (sketch) => {
+  setSketch: (sketch0) => {
     // 되돌리기용 이력. 같은 상태가 연속으로 들어오면 쌓지 않는다.
     const prev = get().settings.sketch;
-    if (prev === sketch) return;
+    if (prev === sketch0) return;
+    // 방 이름은 둘레 벽 id 로 신분이 정해진다. 벽을 나누거나 지우면 id 가 바뀌어
+    // 같은 자리의 방인데도 이름이 사라졌다. 자리로 이어 준다.
+    const sketch = carryRoomNames(prev, sketch0);
     undoStack.push(prev);
     if (undoStack.length > 80) undoStack.shift();
     redoStack.length = 0;
@@ -220,6 +229,20 @@ export const useApp = create<AppState>((set, get) => ({
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: false,
+    });
+  },
+  cancelSketchEdit: () => {
+    // 취소한 끌기는 없던 일이다. 되돌리기 칸도, 다시 칸도 남기지 않는다.
+    // undoSketch 로 되감으면 끌던 도중의 상태(예: 만들다 만 복사본)가
+    // '다시' 칸에 남아, Ctrl+Shift+Z 를 누르면 유령 벽이 튀어나왔다.
+    const prev = undoStack.pop();
+    if (!prev) return;
+    const settings = { ...get().settings, sketch: prev };
+    set({
+      settings,
+      design: compute(settings),
+      canUndo: undoStack.length > 0,
+      canRedo: redoStack.length > 0,
     });
   },
   undoSketch: () => {

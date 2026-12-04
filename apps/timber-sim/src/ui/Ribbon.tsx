@@ -138,8 +138,13 @@ export function Ribbon(): JSX.Element {
         return;
       }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      // 3D 에서도 지워지도록 리본에서 받는다. 벽 그리는 중의 Backspace 는 길이 지우기라 건드리지 않는다.
-      if (ev.key === 'Delete' || (ev.key === 'Backspace' && useApp.getState().tool !== 'WALL')) {
+      // 3D 에서도 지워지도록 리본에서 받는다.
+      // 다만 캔버스가 손을 붙들고 있으면(그리는 중·끌는 중·숫자 입력 중) 건드리지 않는다.
+      // 값 입력 중의 Backspace 는 숫자 지우기이지 벽 지우기가 아니다.
+      if (
+        !useApp.getState().busy &&
+        (ev.key === 'Delete' || (ev.key === 'Backspace' && useApp.getState().tool !== 'WALL'))
+      ) {
         const sel = useApp.getState().selection;
         const sk = useApp.getState().settings.sketch;
         if (!sel) return;
