@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   addEdge,
+  faces,
+  healCrossings,
   autoRole,
   edgeLength,
   emptySketch,
@@ -25,6 +27,7 @@ import {
   duplicateEdge,
   snapAnchors,
   snapTranslation,
+  wallSnapPoints,
   nodePt,
   MIN_WALL_LENGTH,
   type Sketch,
@@ -508,7 +511,7 @@ describe('객체 스냅', () => {
     const moving = [{ x: 0, y: 0 }];
     // (8000, 0) 모서리에서 40mm 떨어진 자리로 끌면 그 점에 붙는다
     const r = snapTranslation(moving, anchors, { x: 7960, y: 30 }, 120);
-    expect(r.hits[0]!.kind).toBe('POINT');
+    expect(['VERTEX','MID','CROSS']).toContain(r.hits[0]!.kind);
     expect(r.delta.x).toBeCloseTo(8000, 6);
     expect(r.delta.y).toBeCloseTo(0, 6);
   });
@@ -530,7 +533,7 @@ describe('객체 스냅', () => {
     const own = [nodePt(s, e.a)!, nodePt(s, e.b)!];
     // 제자리에서 20mm 만 움직여도 제 절점에 도로 붙으면 안 된다
     const r = snapTranslation(own, anchors, { x: 0, y: 20 }, 120);
-    expect(r.hits.every((h) => h.kind !== 'POINT' || h.to.y !== 0)).toBe(true);
+    expect(r.hits.every((h) => h.kind === 'ALIGN_X' || h.kind === 'ALIGN_Y' || h.to.y !== 0)).toBe(true);
   });
 
   it('붙을 것이 없으면 이동량을 그대로 둔다', () => {
@@ -539,5 +542,105 @@ describe('객체 스냅', () => {
     const r = snapTranslation([{ x: 0, y: 0 }], anchors, { x: 3333, y: 2222 }, 50);
     expect(r.delta).toEqual({ x: 3333, y: 2222 });
     expect(r.hits).toHaveLength(0);
+  });
+});
+
+describe('경계상자 기준점 스냅', () => {
+  const TH = 140;
+  it('벽 하나에서 꼭지점 4 · 중간점 5 가 나온다', () => {
+    const s = rectSketch(8000, 6000);
+    const pts = wallSnapPoints(s, s.edges[0]!.id, TH);
+    expect(pts.filter((q) => q.kind === 'VERTEX')).toHaveLength(4);
+    // 끝 2 · 긴 변 2 · 중심 1
+    expect(pts.filter((q) => q.kind === 'MID')).toHaveLength(5);
+    // 꼭지점은 중심선에서 두께 절반만큼 벗어나 있다
+    const a = nodePt(s, s.edges[0]!.a)!;
+    const vs = pts.filter((q) => q.kind === 'VERTEX');
+    expect(vs.some((q) => Math.abs(Math.abs(q.p.y - a.y) - TH / 2) < 1e-6)).toBe(true);
+  });
+
+  it('두 벽 중심선이 가로지르면 교차점이 잡힌다', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 8000, y: 3000 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    const anchors = snapAnchors(s, new Set(), () => TH);
+    const cross = anchors.filter((q) => q.kind === 'CROSS');
+    expect(cross.length).toBeGreaterThan(0);
+    expect(cross.some((q) => Math.abs(q.p.x - 4000) < 1 && Math.abs(q.p.y - 3000) < 1)).toBe(true);
+  });
+
+  it('같은 거리면 꼭지점이 중간점보다 먼저다', () => {
+    const anchors: ReturnType<typeof snapAnchors> = [
+      { p: { x: 1000, y: 1000 }, kind: 'MID' },
+      { p: { x: 1000, y: 1000 }, kind: 'VERTEX' },
+    ];
+    const r = snapTranslation([{ x: 0, y: 0 }], anchors, { x: 990, y: 1000 }, 120);
+    expect(r.hits[0]!.kind).toBe('VERTEX');
+  });
+
+  it('움직이는 벽이 공유하는 절점 자리에는 붙지 않는다', () => {
+    const s = rectSketch(8000, 6000);
+    const e = s.edges[0]!;
+    const anchors = snapAnchors(s, new Set([e.a, e.b]), () => TH);
+    const a = nodePt(s, e.a)!;
+    expect(anchors.some((q) => Math.hypot(q.p.x - a.x, q.p.y - a.y) < 1)).toBe(false);
+  });
+});
+
+describe('가로지른 벽 정리', () => {
+  it('벽 두 개가 가로지르면 교차점에서 넷으로 나뉜다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 8000, y: 3000 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    expect(s.edges).toHaveLength(2);
+    const r = healCrossings(s);
+    expect(r.split).toBe(1);
+    expect(r.sketch.edges).toHaveLength(4);
+    // 교차점에 절점이 하나 생긴다
+    const at = r.sketch.nodes.filter(
+      (n) => Math.abs(n.x - 4000) < 1 && Math.abs(n.y - 3000) < 1,
+    );
+    expect(at).toHaveLength(1);
+  });
+
+  it('사각형을 가로지르는 벽 둘이면 방이 넷이 된다', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 8000, y: 3000 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    const r = healCrossings(s);
+    const rooms = faces(r.sketch).filter((f) => f.area2 > 0);
+    expect(rooms).toHaveLength(4);
+  });
+
+  it('끝점을 나눠 가진 벽은 건드리지 않는다', () => {
+    const s = rectSketch(8000, 6000);
+    const r = healCrossings(s);
+    expect(r.split).toBe(0);
+    expect(r.sketch.edges).toHaveLength(4);
+  });
+
+  it('교차점에 개구부가 걸리면 나누지 않고 알린다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 8000, y: 3000 });
+    const long = s.edges[0]!;
+    s = updateEdge(s, long.id, {
+      openings: [
+        { id: 'o1', kind: 'DOOR', offset: 3600, width: 900, sillHeight: 0, height: 2100 },
+      ],
+    });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    const r = healCrossings(s);
+    expect(r.split).toBe(0);
+    expect(r.blocked).toHaveLength(1);
+    expect(r.sketch.edges).toHaveLength(2);
+  });
+
+  it('방 이름은 절점을 합쳐도 남는다', () => {
+    let s = rectSketch(8000, 6000);
+    s = { ...s, roomNames: { ...s.roomNames, k1: '거실' } };
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 8000, y: 3000 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 6000 });
+    const r = healCrossings(s);
+    expect(r.sketch.roomNames?.k1).toBe('거실');
   });
 });

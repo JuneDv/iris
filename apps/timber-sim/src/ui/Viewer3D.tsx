@@ -58,7 +58,7 @@ interface BucketProps {
   onPick: (id: string) => void;
   onDown?: (id: string, point: THREE.Vector3) => void;
   onHover?: (id: string | null) => void;
-  /** 겹쳐 그릴 때 살짝 키운다 — 같은 자리에서 깊이 다툼이 나지 않게 */
+  /** 겹쳐 그릴 때 사방으로 더할 두께 mm — 깊이 다툼을 피한다 */
   grow?: number;
 }
 
@@ -66,14 +66,28 @@ const gPos = new THREE.Vector3();
 const gQuat = new THREE.Quaternion();
 const gScl = new THREE.Vector3();
 
-function grownMatrix(m: Member, grow: number): THREE.Matrix4 {
+/**
+ * 강조용으로 부재를 아주 살짝 부풀린다.
+ *
+ * 비율로 키우면 긴 부재가 길이방향으로도 그만큼 늘어난다.
+ * 8m 깔도리를 2.5% 키우면 양 끝이 100mm 씩 삐져나와, 벽에 커서만 올려도
+ * 깔도리가 벽 밖으로 튀어나온 것처럼 보였다.
+ * 그래서 비율이 아니라 **일정한 두께(mm)** 만 사방으로 더한다.
+ */
+function grownMatrix(m: Member, padMm: number): THREE.Matrix4 {
   const mm = memberMatrix(m);
-  if (grow === 1) return mm;
+  if (padMm <= 0) return mm;
   mm.decompose(gPos, gQuat, gScl);
-  return mm.compose(gPos, gQuat, gScl.multiplyScalar(grow));
+  const pad = padMm * S * 2; // 양쪽으로 더해지므로 2배
+  gScl.set(
+    gScl.x + Math.sign(gScl.x || 1) * pad,
+    gScl.y + Math.sign(gScl.y || 1) * pad,
+    gScl.z + Math.sign(gScl.z || 1) * pad,
+  );
+  return mm.compose(gPos, gQuat, gScl);
 }
 
-function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 1 }: BucketProps): JSX.Element | null {
+function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 0 }: BucketProps): JSX.Element | null {
   const ref = useRef<THREE.InstancedMesh>(null);
 
   useEffect(() => {
@@ -550,7 +564,7 @@ export function Viewer3D(): JSX.Element {
             members={wallMembers}
             color={p.pick}
             opacity={1}
-            grow={1.04}
+            grow={4}
             onPick={pick}
           />
         )}
@@ -561,7 +575,7 @@ export function Viewer3D(): JSX.Element {
             members={hoverMembers}
             color={p.textSecondary}
             opacity={0.5}
-            grow={1.025}
+            grow={3}
             onPick={pick}
           />
         )}

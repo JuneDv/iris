@@ -11,7 +11,7 @@
 
 import type { Opening, Pt, WallRole, WallSpec } from '../model/types';
 import type { SectionId } from '../lumber';
-import { dist, projectOnSegment } from '../model/geometry';
+import { dist, intersectSegments, projectOnSegment } from '../model/geometry';
 import { OPENING } from '../kds/code-data';
 
 export interface SketchNode {
@@ -176,6 +176,7 @@ export function splitEdge(
   const e2: SketchEdge = { ...e, id: eid(), a: node.id, openings: back };
   return {
     sketch: {
+      ...s,
       nodes: [...s.nodes, node],
       edges: s.edges.flatMap((x) => (x.id === edgeId ? [e1, e2] : [x])),
     },
@@ -297,9 +298,43 @@ export function duplicateEdge(
     openings: e.openings.map((o, i) => ({ ...o, id: `${o.id}c${i}` })),
   };
   return {
-    sketch: { nodes: [...s.nodes, na, nb], edges: [...s.edges, copy] },
+    sketch: { ...s, nodes: [...s.nodes, na, nb], edges: [...s.edges, copy] },
     edgeId: copy.id,
   };
+}
+
+/**
+ * 고른 벽 여러 매를 한꺼번에 옮긴다.
+ *
+ * 고른 벽들의 절점만 움직인다. 고르지 않은 이웃 벽이 그 절점을 함께 쓰고 있으면
+ * 벽 하나를 밀 때와 똑같이 따라 늘어난다 — 평면이 끊어지지 않는 쪽을 택했다.
+ * 끊어서 옮기려면 먼저 떼어낸다(Shift).
+ */
+export function translateEdges(s: Sketch, edgeIds: string[], dx: number, dy: number): Sketch {
+  if (dx === 0 && dy === 0) return s;
+  const ids = new Set(edgeIds);
+  const nodeIds = new Set<string>();
+  for (const e of s.edges) {
+    if (!ids.has(e.id)) continue;
+    nodeIds.add(e.a);
+    nodeIds.add(e.b);
+  }
+  if (nodeIds.size === 0) return s;
+  return {
+    ...s,
+    nodes: s.nodes.map((n) => (nodeIds.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n)),
+  };
+}
+
+/** 고른 벽들의 경계상자 기준점 — 여러 매를 옮길 때 스냅 대상이 된다 */
+export function wallsSnapPoints(
+  s: Sketch,
+  edgeIds: string[],
+  thicknessOf: (edgeId: string) => number,
+): Pt[] {
+  const out: Pt[] = [];
+  for (const id of edgeIds) for (const q of wallSnapPoints(s, id, thicknessOf(id))) out.push(q.p);
+  return out;
 }
 
 export function removeEdge(s: Sketch, edgeId: string): Sketch {
@@ -493,7 +528,7 @@ export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
     seen.add(k);
     return true;
   });
-  return { nodes: s.nodes.filter((n) => n.id !== drop), edges: uniq };
+  return { ...s, nodes: s.nodes.filter((n) => n.id !== drop), edges: uniq };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -876,7 +911,19 @@ export function defaultSketch(): Sketch {
 // 객체 스냅 — 끌고 있는 것을 다른 것에 물린다
 // ─────────────────────────────────────────────────────────────
 
-export type SnapHitKind = 'POINT' | 'ALIGN_X' | 'ALIGN_Y';
+/**
+ * 스냅 자리의 종류. 다른 캐드와 같은 뜻으로 쓴다.
+ *   VERTEX  꼭지점 — 벽 경계상자의 모서리        표시 ○
+ *   MID     중간점 — 경계상자 변의 가운데        표시 △
+ *   CROSS   교차점 — 두 벽 중심선이 만나는 자리  표시 ×
+ *   ALIGN_* 정렬선 — 점에 못 붙을 때 축만 맞춘다  표시 점선
+ */
+export type SnapHitKind = 'VERTEX' | 'MID' | 'CROSS' | 'ALIGN_X' | 'ALIGN_Y';
+
+export interface SnapPoint {
+  p: Pt;
+  kind: 'VERTEX' | 'MID' | 'CROSS';
+}
 
 export interface SnapHit {
   kind: SnapHitKind;
@@ -892,50 +939,110 @@ export interface SnapTranslation {
 }
 
 /**
- * 끌고 있는 점들이 붙을 만한 자리를 모은다.
+ * 벽 하나의 기준점 — 평면에서 본 직육면체(경계상자)의 꼭지점과 중간점.
+ *
+ *   꼭지점 4개   네 모서리
+ *   중간점 4개   긴 변 둘의 가운데(= 벽 중심선의 가운데 양옆), 짧은 변 둘의
+ *                가운데(= 벽 중심선의 끝점. 벽이 서로 만나는 자리라 가장 많이 쓴다)
+ */
+export function wallSnapPoints(s: Sketch, edgeId: string, thickness: number): SnapPoint[] {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return [];
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return [];
+  const L = dist(a, b);
+  if (L < 1) return [];
+  const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  const n = { x: -u.y, y: u.x };
+  const h = thickness / 2;
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const off = (q: Pt, k: number): Pt => ({ x: q.x + n.x * k, y: q.y + n.y * k });
+  return [
+    { p: off(a, h), kind: 'VERTEX' },
+    { p: off(a, -h), kind: 'VERTEX' },
+    { p: off(b, h), kind: 'VERTEX' },
+    { p: off(b, -h), kind: 'VERTEX' },
+    { p: a, kind: 'MID' },
+    { p: b, kind: 'MID' },
+    { p: off(mid, h), kind: 'MID' },
+    { p: off(mid, -h), kind: 'MID' },
+    // 중심선의 한가운데 — 레빗의 벽 중심 기준점에 해당한다
+    { p: mid, kind: 'MID' },
+  ];
+}
+
+/**
+ * 끌고 있는 것이 붙을 만한 자리를 모두 모은다.
  * 움직이는 벽 자신의 절점은 빼야 제자리에 들러붙지 않는다.
  */
-export function snapAnchors(s: Sketch, skipNodeIds: Set<string>): Pt[] {
-  const out: Pt[] = [];
-  for (const n of s.nodes) {
-    if (skipNodeIds.has(n.id)) continue;
-    out.push({ x: n.x, y: n.y });
+export function snapAnchors(
+  s: Sketch,
+  skipNodeIds: Set<string>,
+  thicknessOf?: (edgeId: string) => number,
+): SnapPoint[] {
+  const out: SnapPoint[] = [];
+  const live: { id: string; a: Pt; b: Pt }[] = [];
+  // 움직이는 절점과 같은 자리에 있는 점은 빼야 한다.
+  // 이웃 벽이 그 절점을 함께 쓰고 있어서, 안 빼면 제자리로 도로 끌려간다.
+  const skipAt: Pt[] = [];
+  for (const id of skipNodeIds) {
+    const q = nodePt(s, id);
+    if (q) skipAt.push(q);
   }
+  const atSkipped = (q: Pt): boolean => skipAt.some((k) => dist(k, q) < 1);
   for (const e of s.edges) {
     if (skipNodeIds.has(e.a) && skipNodeIds.has(e.b)) continue;
     const a = nodePt(s, e.a);
     const b = nodePt(s, e.b);
     if (!a || !b) continue;
-    out.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    live.push({ id: e.id, a, b });
+    if (thicknessOf) {
+      for (const q of wallSnapPoints(s, e.id, thicknessOf(e.id))) {
+        if (!atSkipped(q.p)) out.push(q);
+      }
+    } else {
+      for (const q of [a, b, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }]) {
+        if (!atSkipped(q)) out.push({ p: q, kind: 'MID' });
+      }
+    }
+  }
+  // 중심선끼리 실제로 가로지르는 자리 (끝점에서 만나는 것은 이미 절점이다)
+  for (let i = 0; i < live.length; i++) {
+    for (let j = i + 1; j < live.length; j++) {
+      const r = intersectSegments(live[i]!.a, live[i]!.b, live[j]!.a, live[j]!.b);
+      if (!r) continue;
+      const l1 = dist(live[i]!.a, live[i]!.b);
+      const l2 = dist(live[j]!.a, live[j]!.b);
+      if (r.t1 < 1 || r.t1 > l1 - 1 || r.t2 < 1 || r.t2 > l2 - 1) continue;
+      if (atSkipped(r.point)) continue;
+      out.push({ p: r.point, kind: 'CROSS' });
+    }
   }
   return out;
 }
 
-/**
- * 이동량을 상대 점에 맞춰 보정한다.
- *
- *   1) 끌고 있는 점 하나가 상대 점에 tol 안으로 들어오면 그 점에 딱 붙인다.
- *   2) 점끼리 붙지 않으면 x 나 y 만 맞춰 정렬선을 만든다 (스케치업의 추론선).
- *
- * 돌려주는 hits 로 화면에 표식과 정렬선을 그린다.
- */
 export function snapTranslation(
   moving: Pt[],
-  anchors: Pt[],
+  anchors: SnapPoint[],
   delta: Pt,
   tol: number,
 ): SnapTranslation {
-  let best: { d: number; fix: Pt; hit: SnapHit } | null = null;
+  // 점에 붙는 것이 축 정렬보다 세다. 같은 거리면 꼭지점 > 교차점 > 중간점.
+  const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
+  let best: { d: number; r: number; fix: Pt; hit: SnapHit } | null = null;
   for (const m of moving) {
     const q = { x: m.x + delta.x, y: m.y + delta.y };
     for (const t of anchors) {
-      const d = Math.hypot(t.x - q.x, t.y - q.y);
+      const d = Math.hypot(t.p.x - q.x, t.p.y - q.y);
       if (d > tol) continue;
-      if (!best || d < best.d) {
+      const r = rank[t.kind];
+      if (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && r < best.r)) {
         best = {
           d,
-          fix: { x: delta.x + (t.x - q.x), y: delta.y + (t.y - q.y) },
-          hit: { kind: 'POINT', at: { x: t.x, y: t.y }, to: t },
+          r,
+          fix: { x: delta.x + (t.p.x - q.x), y: delta.y + (t.p.y - q.y) },
+          hit: { kind: t.kind, at: { x: t.p.x, y: t.p.y }, to: t.p },
         };
       }
     }
@@ -951,20 +1058,20 @@ export function snapTranslation(
   for (const m of moving) {
     const q = { x: m.x + delta.x, y: m.y + delta.y };
     for (const t of anchors) {
-      const ex = Math.abs(t.x - q.x);
+      const ex = Math.abs(t.p.x - q.x);
       if (ex <= tol && (!bx || ex < bx.d)) {
         bx = {
           d: ex,
-          v: delta.x + (t.x - q.x),
-          hit: { kind: 'ALIGN_X', at: { x: t.x, y: q.y }, to: t },
+          v: delta.x + (t.p.x - q.x),
+          hit: { kind: 'ALIGN_X', at: { x: t.p.x, y: q.y }, to: t.p },
         };
       }
-      const ey = Math.abs(t.y - q.y);
+      const ey = Math.abs(t.p.y - q.y);
       if (ey <= tol && (!by || ey < by.d)) {
         by = {
           d: ey,
-          v: delta.y + (t.y - q.y),
-          hit: { kind: 'ALIGN_Y', at: { x: q.x, y: t.y }, to: t },
+          v: delta.y + (t.p.y - q.y),
+          hit: { kind: 'ALIGN_Y', at: { x: q.x, y: t.p.y }, to: t.p },
         };
       }
     }
@@ -978,4 +1085,138 @@ export function snapTranslation(
     out.push(by.hit);
   }
   return { delta: { x: dx, y: dy }, hits: out };
+}
+
+/**
+ * 한 축(벽 법선)으로만 움직일 때의 스냅.
+ *
+ * 벽 밀기는 법선 방향으로만 간다. 그래서 기준점에 **완전히** 포개지는 일은 드물고,
+ * 대개 "그 점을 지나는 선에 맞춘다"가 된다. 둘을 모두 다룬다.
+ *
+ * - 옮긴 점이 기준점과 1mm 안으로 겹치면 → 그 점 표식(○ △ ×)
+ * - 축 좌표만 같으면 → 그 점을 지나는 정렬선(파선)
+ *
+ * 점에 포개지는 쪽이 언제나 우선이다.
+ */
+export function snapAlongAxis(
+  moving: Pt[],
+  anchors: SnapPoint[],
+  axis: Pt,
+  t: number,
+  tol: number,
+): { t: number; hits: SnapHit[] } {
+  const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
+  const vertical = Math.abs(axis.x) > Math.abs(axis.y); // 가로로 밀면 세로 정렬선
+  let best: { exact: number; r: number; d: number; t: number; hit: SnapHit } | null = null;
+  for (const m of moving) {
+    const q = { x: m.x + axis.x * t, y: m.y + axis.y * t };
+    for (const a of anchors) {
+      const need = (a.p.x - q.x) * axis.x + (a.p.y - q.y) * axis.y;
+      const d = Math.abs(need);
+      if (d > tol) continue;
+      const land = { x: q.x + axis.x * need, y: q.y + axis.y * need };
+      const off = dist(a.p, land); // 축에 직교한 남은 거리
+      const exact = off < 1 ? 0 : 1;
+      const r = rank[a.kind];
+      const better =
+        !best ||
+        exact < best.exact ||
+        (exact === best.exact && (r < best.r || (r === best.r && d < best.d - 1)));
+      if (!better) continue;
+      best = {
+        exact,
+        r,
+        d,
+        t: t + need,
+        hit:
+          exact === 0
+            ? { kind: a.kind, at: { x: a.p.x, y: a.p.y }, to: a.p }
+            : {
+                kind: vertical ? 'ALIGN_X' : 'ALIGN_Y',
+                at: { x: land.x, y: land.y },
+                to: a.p,
+              },
+      };
+    }
+  }
+  return best ? { t: best.t, hits: [best.hit] } : { t, hits: [] };
+}
+
+// ─────────────────────────────────────────────────────────────
+// 가로지른 벽 정리
+// ─────────────────────────────────────────────────────────────
+
+interface Crossing {
+  e1: string;
+  e2: string;
+  t1: number;
+  t2: number;
+  key: string;
+}
+
+function firstCrossing(s: Sketch, blocked: Set<string>): Crossing | null {
+  const M = MIN_WALL_LENGTH;
+  for (let i = 0; i < s.edges.length; i++) {
+    for (let j = i + 1; j < s.edges.length; j++) {
+      const e1 = s.edges[i]!;
+      const e2 = s.edges[j]!;
+      // 끝점을 나눠 가진 벽은 이미 만나 있다
+      if (e1.a === e2.a || e1.a === e2.b || e1.b === e2.a || e1.b === e2.b) continue;
+      const key = `${e1.id}|${e2.id}`;
+      if (blocked.has(key)) continue;
+      const a1 = nodePt(s, e1.a);
+      const b1 = nodePt(s, e1.b);
+      const a2 = nodePt(s, e2.a);
+      const b2 = nodePt(s, e2.b);
+      if (!a1 || !b1 || !a2 || !b2) continue;
+      const r = intersectSegments(a1, b1, a2, b2);
+      if (!r) continue;
+      const l1 = dist(a1, b1);
+      const l2 = dist(a2, b2);
+      // 끝 가까이에서 스치는 것은 나누지 않는다 — 토막벽만 생긴다
+      if (r.t1 < M || r.t1 > l1 - M || r.t2 < M || r.t2 > l2 - M) continue;
+      return { e1: e1.id, e2: e2.id, t1: r.t1, t2: r.t2, key };
+    }
+  }
+  return null;
+}
+
+/**
+ * 가로지른 벽을 교차점에서 서로 나눈다.
+ *
+ * 캐드·레빗·아키캐드는 벽을 가로질러 그으면 그 자리에 절점이 생긴다.
+ * 그래야 방이 넷으로 갈리고, 골조도 그 자리를 T 접합으로 짠다.
+ * 이게 없으면 평면은 넷으로 보이는데 방은 하나로 잡히고,
+ * 교차부에 스터드가 겹쳐 박힌다.
+ *
+ * 개구부가 교차점에 걸친 벽은 나눌 수 없으므로 건너뛰고 `blocked` 에 남긴다 —
+ * 부르는 쪽에서 왜 안 나뉘었는지 알려야 한다.
+ */
+export function healCrossings(s: Sketch): {
+  sketch: Sketch;
+  split: number;
+  blocked: string[];
+} {
+  let cur = s;
+  const blocked = new Set<string>();
+  let split = 0;
+  // 교차 하나를 고칠 때마다 변이 둘 늘어난다. 안전장치로 횟수를 막는다.
+  for (let guard = 0; guard < 200; guard++) {
+    const x = firstCrossing(cur, blocked);
+    if (!x) break;
+    const r1 = splitEdge(cur, x.e1, x.t1);
+    if ('error' in r1) {
+      blocked.add(x.key);
+      continue;
+    }
+    // e2 의 id 와 좌표는 그대로라 station 도 그대로 쓴다
+    const r2 = splitEdge(r1.sketch, x.e2, x.t2);
+    if ('error' in r2) {
+      blocked.add(x.key); // r1 은 버린다 — 한쪽만 나누면 더 나쁘다
+      continue;
+    }
+    cur = mergeNodes(r2.sketch, r1.nodeId, r2.nodeId);
+    split += 1;
+  }
+  return { sketch: cur, split, blocked: [...blocked] };
 }

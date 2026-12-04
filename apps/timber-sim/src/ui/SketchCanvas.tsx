@@ -8,13 +8,18 @@ import {
   pushWall,
   detachEdge,
   translateEdge,
+  translateEdges,
+  wallsSnapPoints,
   duplicateEdge,
   nodePt,
   removeEdge,
   segments,
   snap,
+  healCrossings,
+  snapAlongAxis,
   snapAnchors,
   snapTranslation,
+  wallSnapPoints,
   type SnapHit,
   setEdgeLength,
   splitEdge,
@@ -56,6 +61,14 @@ type DragInfo =
       start: Pt;
       n: Pt;
       base: Sketch;
+    }
+  /** 이동 도구 — 고른 벽 여러 매를 한꺼번에 옮긴다 */
+  | {
+      kind: 'MULTI';
+      ids: string[];
+      start: Pt;
+      base: Sketch;
+      noSnap: boolean;
     }
   /** 이동 도구 — 벽을 통째로 옮기거나 복사한다 */
   | {
@@ -143,7 +156,60 @@ const SNAP_LABEL: Record<string, string> = {
   ORTHO: '축에서',
   GRID: '',
   FREE: '',
+  VERTEX: '꼭지점',
+  CROSS: '교차점',
+  ALIGN_X: '세로 정렬',
+  ALIGN_Y: '가로 정렬',
 };
+
+/**
+ * 스냅 표식 — 캐드·스케치업·아키캐드가 공통으로 쓰는 모양을 그대로 쓴다.
+ *
+ *   꼭지점·끝점 ○ · 중간점 △ · 교차점 × · 모서리 위 ◇
+ *
+ * 그리기(추론)와 옮기기(객체 스냅)가 **같은 모양**을 써야 손에 붙는다.
+ * 그래서 두 곳이 이 한 군데를 함께 쓴다.
+ */
+function SnapGlyph({
+  kind,
+  x,
+  y,
+  fs,
+  color,
+}: {
+  kind: string;
+  x: number;
+  y: number;
+  fs: (v: number) => number;
+  color: string;
+}): JSX.Element | null {
+  const r = fs(7);
+  const w = fs(2);
+  if (kind === 'NODE' || kind === 'VERTEX') {
+    return <circle className="snap-mark snap-vertex" cx={x} cy={y} r={r} fill="none" stroke={color} strokeWidth={w} />;
+  }
+  if (kind === 'MID') {
+    const pts = [
+      `${x},${y + r}`,
+      `${x - r * 0.92},${y - r * 0.6}`,
+      `${x + r * 0.92},${y - r * 0.6}`,
+    ].join(' ');
+    return <polygon className="snap-mark snap-mid" points={pts} fill="none" stroke={color} strokeWidth={w} />;
+  }
+  if (kind === 'CROSS') {
+    return (
+      <g className="snap-mark snap-cross" stroke={color} strokeWidth={w} fill="none">
+        <line x1={x - r} y1={y - r} x2={x + r} y2={y + r} />
+        <line x1={x - r} y1={y + r} x2={x + r} y2={y - r} />
+      </g>
+    );
+  }
+  if (kind === 'EDGE' || kind === 'ORTHO') {
+    const pts = [`${x},${y + r}`, `${x + r},${y}`, `${x},${y - r}`, `${x - r},${y}`].join(' ');
+    return <polygon className="snap-mark snap-edge" points={pts} fill="none" stroke={color} strokeWidth={w} />;
+  }
+  return null;
+}
 
 function Inference({
   snap: sr,
@@ -161,18 +227,9 @@ function Inference({
           ? SU.onEdge
           : SU.generic;
   if (sr.kind === 'GRID' || sr.kind === 'FREE') return null;
-  const r = fs(6);
   return (
     <g style={{ pointerEvents: 'none' }}>
-      {sr.kind === 'NODE' && (
-        <rect x={sr.point.x - r} y={sr.point.y - r} width={r * 2} height={r * 2} fill={color} />
-      )}
-      {sr.kind === 'MID' && (
-        <circle cx={sr.point.x} cy={sr.point.y} r={r} fill={color} />
-      )}
-      {(sr.kind === 'EDGE' || sr.kind === 'ORTHO') && (
-        <circle cx={sr.point.x} cy={sr.point.y} r={r} fill="none" stroke={color} strokeWidth={fs(2.2)} />
-      )}
+      <SnapGlyph kind={sr.kind} x={sr.point.x} y={sr.point.y} fs={fs} color={color} />
       <text
         x={sr.point.x + fs(10)}
         y={sr.point.y + fs(10)}
@@ -300,6 +357,25 @@ export function SketchCanvas(): JSX.Element {
     if (hintTimer.current) window.clearTimeout(hintTimer.current);
     hintTimer.current = window.setTimeout(() => setHint(null), 2600);
   }, []);
+  /**
+   * 벽을 하나 들여놓고 가로지른 자리를 정리해서 반영한다.
+   *
+   * 캐드·레빗처럼 벽을 가로질러 그으면 그 자리에 절점이 생겨야
+   * 방이 갈리고 골조가 T 접합으로 짜인다.
+   */
+  const commitWalls = useCallback(
+    (next: Sketch): void => {
+      const r = healCrossings(next);
+      if (r.blocked.length > 0) {
+        flash(
+          `가로지른 자리 ${r.blocked.length}곳은 개구부에 걸려 나누지 못했습니다 — ` +
+            `개구부를 옮기고 다시 그어 주세요`,
+        );
+      }
+      setSketch(r.sketch);
+    },
+    [flash, setSketch],
+  );
   /** 벽 도구에서 누른 지점 — 눌러끌기로도 벽을 그릴 수 있게 */
   const penDownRef = useRef<{ x: number; y: number } | null>(null);
   /** Shift 를 누른 채 빈 곳을 끌면 화면 이동 (가운데 버튼과 같다) */
@@ -678,7 +754,7 @@ export function SketchCanvas(): JSX.Element {
           const n = Math.hypot(d.x, d.y);
           if (L > 0 && n > 1) {
             const to = { x: pen.x + (d.x / n) * L, y: pen.y + (d.y / n) * L };
-            setSketch(addEdge(sketch, pen, to, joinTol));
+            commitWalls(addEdge(sketch, pen, to, joinTol));
             setPen(to);
             setTyped('');
             return;
@@ -686,6 +762,18 @@ export function SketchCanvas(): JSX.Element {
         }
         setPen(null);
         setTyped('');
+        return;
+      }
+      // 화살표로 고른 여러 매를 한꺼번에 민다
+      if (selection?.kind === 'WALLS' && e.key.startsWith('Arrow')) {
+        e.preventDefault();
+        const step = sketchGrid * (e.shiftKey ? 5 : 1);
+        const d = { x: 0, y: 0 };
+        if (e.key === 'ArrowLeft') d.x = -step;
+        if (e.key === 'ArrowRight') d.x = step;
+        if (e.key === 'ArrowUp') d.y = step;
+        if (e.key === 'ArrowDown') d.y = -step;
+        if (d.x !== 0 || d.y !== 0) setSketch(translateEdges(sketch, selection.ids, d.x, d.y));
         return;
       }
       // 화살표로 선택한 벽을 민다 (벽 법선 성분만 반영해 직각을 지킨다)
@@ -780,6 +868,13 @@ export function SketchCanvas(): JSX.Element {
     if (!d || !d.armed || !(value > 0)) return false;
     const info = d.info;
     const sign = d.live?.sign ?? 1;
+
+    if (info.kind === 'MULTI') {
+      const dir = d.live?.dir ?? { x: 1, y: 0 };
+      setSketchLive(translateEdges(info.base, info.ids, dir.x * value, dir.y * value));
+      d.locked = true;
+      return true;
+    }
 
     if (info.kind === 'MOVE') {
       if (info.mode === 'PUSH') {
@@ -953,7 +1048,7 @@ export function SketchCanvas(): JSX.Element {
       let to = sr.point;
       const cur = nodePt(sketch, info.id);
       if (cur) {
-        const anchors = snapAnchors(sketch, new Set([info.id]));
+        const anchors = snapAnchors(sketch, new Set([info.id]), thicknessOf);
         const r = snapTranslation(
           [cur],
           anchors,
@@ -1054,6 +1149,44 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
 
+    if (info.kind === 'MULTI') {
+      info.noSnap = e.altKey;
+      const g = info.noSnap ? 0 : sketchGrid;
+      let dx = raw.x - info.start.x;
+      let dy = raw.y - info.start.y;
+      // 직각을 지키려고 더 많이 움직인 축으로만 간다 (Shift 로 대각 허용)
+      if (!e.shiftKey && Math.abs(dx) > Math.abs(dy)) dy = 0;
+      else if (!e.shiftKey) dx = 0;
+      if (g > 0) {
+        dx = Math.round(dx / g) * g;
+        dy = Math.round(dy / g) * g;
+      }
+      if (!info.noSnap) {
+        const skip = new Set<string>();
+        for (const x of info.base.edges) {
+          if (!info.ids.includes(x.id)) continue;
+          skip.add(x.a);
+          skip.add(x.b);
+        }
+        const mv = wallsSnapPoints(info.base, info.ids, thicknessOf);
+        const anchors = snapAnchors(info.base, skip, thicknessOf);
+        const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol);
+        dx = r.delta.x;
+        dy = r.delta.y;
+        setSnapHits(r.hits);
+      } else setSnapHits([]);
+      const mag = Math.hypot(dx, dy);
+      d.live = {
+        label: `${info.ids.length}매 이동`,
+        value: mag,
+        sign: dx + dy < 0 ? -1 : 1,
+        dir: mag > 0 ? { x: dx / mag, y: dy / mag } : { x: 1, y: 0 },
+      };
+      setVcb(Math.round(mag));
+      setSketchLive(translateEdges(info.base, info.ids, dx, dy));
+      return;
+    }
+
     if (info.kind === 'MOVE') {
       // 보조키는 끌고 있는 중에도 바꿀 수 있다. 스케치업에서 Ctrl 을
       // 도중에 눌러 복사로 바꾸는 손버릇을 그대로 쓸 수 있게.
@@ -1075,12 +1208,21 @@ export function SketchCanvas(): JSX.Element {
         const e0 = info.base.edges.find((x) => x.id === info.id);
         const a0 = e0 ? nodePt(info.base, e0.a) : null;
         const b0 = e0 ? nodePt(info.base, e0.b) : null;
-        if (!a0 || !b0) return;
+        if (!e0 || !a0 || !b0) return;
         const L = dist(a0, b0) || 1;
         const u = { x: (b0.x - a0.x) / L, y: (b0.y - a0.y) / L };
         const nv = { x: -u.y, y: u.x };
-        const t = (raw.x - info.start.x) * nv.x + (raw.y - info.start.y) * nv.y;
-        const next = pushWall(info.base, info.id, t, g);
+        let t = (raw.x - info.start.x) * nv.x + (raw.y - info.start.y) * nv.y;
+        if (g > 0) t = Math.round(t / g) * g;
+        // 밀 때도 다른 벽의 기준점에 물린다 — 격자보다 객체 스냅이 우선이다
+        if (!info.noSnap) {
+          const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id)).map((q) => q.p);
+          const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]), thicknessOf);
+          const r = snapAlongAxis(mv, anchors, nv, t, joinTol);
+          t = r.t;
+          setSnapHits(r.hits);
+        } else setSnapHits([]);
+        const next = pushWall(info.base, info.id, t, 0);
         setSketchLive(next);
         d.live = { label: '밀기', value: Math.abs(t), sign: t < 0 ? -1 : 1 };
         setVcb(Math.round(Math.abs(t)));
@@ -1099,8 +1241,9 @@ export function SketchCanvas(): JSX.Element {
         const a0 = e0 ? nodePt(info.base, e0.a) : null;
         const b0 = e0 ? nodePt(info.base, e0.b) : null;
         if (e0 && a0 && b0) {
-          const mv = [a0, b0, { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 }];
-          const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]));
+          // 끌고 있는 벽의 경계상자 기준점(꼭지점 4 · 중간점 4)이 함께 움직인다
+          const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id)).map((q) => q.p);
+          const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]), thicknessOf);
           const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol);
           dx = r.delta.x;
           dy = r.delta.y;
@@ -1178,7 +1321,7 @@ export function SketchCanvas(): JSX.Element {
               `${Math.round(joinTol)}mm 보다 길게 찍거나 숫자를 입력하세요`,
           );
         } else {
-          setSketch(next);
+          commitWalls(next);
           setPen(sr.kind === 'NODE' ? null : sr.point);
         }
       } else {
@@ -1255,7 +1398,7 @@ export function SketchCanvas(): JSX.Element {
       if (moved >= DRAG_THRESHOLD) {
         const sr = snap(sketch, toWorld(e), snapOpts);
         if (dist(pen, sr.point) > 1) {
-          setSketch(addEdge(sketch, pen, sr.point, joinTol));
+          commitWalls(addEdge(sketch, pen, sr.point, joinTol));
           setPen(sr.kind === 'NODE' ? null : sr.point);
         }
       }
@@ -1281,7 +1424,7 @@ export function SketchCanvas(): JSX.Element {
           for (let i = 0; i < 4; i++) {
             next = addEdge(next, corners[i]!, corners[(i + 1) % 4]!, joinTol);
           }
-          setSketch(next);
+          commitWalls(next);
         }
       }
       setRect(null);
@@ -1369,6 +1512,17 @@ export function SketchCanvas(): JSX.Element {
     if (tool === 'MOVE') {
       e.stopPropagation();
       capture(svgRef.current, e.pointerId);
+      // 여러 매를 골라 둔 상태에서 그 중 하나를 잡으면 묶음째 옮긴다
+      if (selection?.kind === 'WALLS' && selection.ids.includes(id)) {
+        beginDrag(e, {
+          kind: 'MULTI',
+          ids: [...selection.ids],
+          start: toWorld(e),
+          base: sketch,
+          noSnap: e.altKey,
+        });
+        return;
+      }
       select({ kind: 'WALL', id });
       const mode: 'PUSH' | 'FREE' | 'COPY' = e.ctrlKey || e.metaKey
         ? 'COPY'
@@ -2059,36 +2213,28 @@ export function SketchCanvas(): JSX.Element {
             <g style={{ pointerEvents: 'none' }}>
               {snapHits.map((h, i) => {
                 const far = Math.max(vb.w, vb.h);
-                if (h.kind === 'POINT') {
-                  const r = fs(5);
+                const c = p.status.good;
+                if (h.kind === 'ALIGN_X' || h.kind === 'ALIGN_Y') {
+                  const vertical = h.kind === 'ALIGN_X';
                   return (
                     <g key={i}>
-                      <rect
-                        x={h.at.x - r}
-                        y={h.at.y - r}
-                        width={r * 2}
-                        height={r * 2}
-                        fill="none"
-                        stroke={p.status.good}
-                        strokeWidth={fs(2)}
+                      <line
+                        className="snap-mark snap-align"
+                        x1={vertical ? h.to.x : h.to.x - far}
+                        y1={vertical ? h.to.y - far : h.to.y}
+                        x2={vertical ? h.to.x : h.to.x + far}
+                        y2={vertical ? h.to.y + far : h.to.y}
+                        stroke={c}
+                        strokeWidth={fs(1)}
+                        strokeDasharray={`${fs(10)} ${fs(6)}`}
+                        opacity={0.8}
                       />
-                      <circle cx={h.at.x} cy={h.at.y} r={fs(1.6)} fill={p.status.good} />
+                      <SnapGlyph kind="EDGE" x={h.at.x} y={h.at.y} fs={fs} color={c} />
                     </g>
                   );
                 }
-                const vertical = h.kind === 'ALIGN_X';
                 return (
-                  <line
-                    key={i}
-                    x1={vertical ? h.to.x : h.to.x - far}
-                    y1={vertical ? h.to.y - far : h.to.y}
-                    x2={vertical ? h.to.x : h.to.x + far}
-                    y2={vertical ? h.to.y + far : h.to.y}
-                    stroke={p.status.good}
-                    strokeWidth={fs(1)}
-                    strokeDasharray={`${fs(10)} ${fs(6)}`}
-                    opacity={0.8}
-                  />
+                  <SnapGlyph key={i} kind={h.kind} x={h.at.x} y={h.at.y} fs={fs} color={c} />
                 );
               })}
             </g>
@@ -2169,10 +2315,13 @@ export function SketchCanvas(): JSX.Element {
                     : '요소를 클릭하세요'}
         </span>
         {hint && <span className="cs-flash">{hint}</span>}
-        {hover && (hover.kind === 'NODE' || hover.kind === 'MID' || hover.kind === 'EDGE') && (
-          <span className="cs-snap">
-            {hover.kind === 'NODE' ? '끝점' : hover.kind === 'MID' ? '중간점' : '모서리 위'}
-          </span>
+        {snapHits.length > 0 ? (
+          <span className="cs-snap">{SNAP_LABEL[snapHits[0]!.kind]}</span>
+        ) : (
+          hover &&
+          (hover.kind === 'NODE' || hover.kind === 'MID' || hover.kind === 'EDGE') && (
+            <span className="cs-snap">{SNAP_LABEL[hover.kind]}</span>
+          )
         )}
       </div>
 
