@@ -722,7 +722,7 @@ function topPlateDetailSheet(d: DesignResult, no: string, dtNo: string): Sheet |
 ${lower}
 ${upper}
 ${dim}
-${leader(tx, { x: 300, y: b / 2 }, 95, -22, '아래 겹 깔도리')}
+${leader(tx, { x: 300, y: b / 2 }, -22, 26, '아래 겹 깔도리', 'end')}
 ${leader(tx, { x: 2 * lap + 200, y: 1.5 * b + 30 }, 60, -8, '위 겹 깔도리 (이음 엇갈림)')}
 ${bubble(AREA.x + 6, AREA.y + 6, dtNo, '이중 상부 깔도리 이음 상세')}
 ${notes(noteLines, 'D830.11 전단벽 윗깔도리 · KDS 41 50 70')}`;
