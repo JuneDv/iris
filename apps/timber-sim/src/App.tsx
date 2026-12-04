@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
@@ -64,6 +64,29 @@ export default function App(): JSX.Element {
 
   const canvas = isSketch ? <SketchCanvas /> : <ModuleCanvas />;
 
+  // 모듈 되돌리기는 예전에 모듈 캔버스 안에만 있었다. 분할의 둘째 칸을 골조평면으로
+  // 돌리면 캔버스가 사라지면서 Ctrl+Z 도 단추도 함께 사라져, 삭제·회전을 되돌릴
+  // 길이 없었다. 캔버스가 아니라 창 전체가 받는 게 맞다 (캐드 공통).
+  const undoModules = useApp((st) => st.undoModules);
+  const redoModules = useApp((st) => st.redoModules);
+  const canModUndo = useApp((st) => st.canModUndo);
+  const canModRedo = useApp((st) => st.canModRedo);
+  const modUndoLabel = useApp((st) => st.modUndoLabel);
+  const modRedoLabel = useApp((st) => st.modRedoLabel);
+  useEffect(() => {
+    if (!isModule) return;
+    const onKey = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+      e.preventDefault();
+      if (e.shiftKey) redoModules();
+      else undoModules();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isModule, undoModules, redoModules]);
+
   // 화면 구성은 사용자가 고른 대로 둔다. 도구를 바꿨다고 자동으로 바꾸지 않는다.
   // 3D 만 보는 중에 그리기 도구를 고르면 3D 안에 안내와 '평면 열기' 단추를 띄운다.
   const activeTool = useApp((st) => st.tool);
@@ -71,8 +94,39 @@ export default function App(): JSX.Element {
   // 그 둘일 때까지 "평면으로 가라"고 띄우면 벽을 밀고 있는 동안 거짓말이 된다.
   const sketchVisible =
     effectiveView === 'LAYOUT' || (effectiveView === 'SPLIT' && secondPane === 'LAYOUT');
+  const viewerVisible = effectiveView !== 'PLAN' && effectiveView !== 'LAYOUT';
+  // 3D 가 보이면 고르기·벽 밀기는 3D 에서 되므로 그때만 안내를 뺀다.
+  // 골조평면만 띄워 둔 경우에는 어떤 도구도 받을 창이 없으니 늘 안내한다.
   const needsPlan =
-    isSketch && activeTool !== 'SELECT' && activeTool !== 'MOVE' && !sketchVisible;
+    isSketch &&
+    !sketchVisible &&
+    (viewerVisible ? activeTool !== 'SELECT' && activeTool !== 'MOVE' : true);
+  const cta = needsPlan && (
+    <div className="pane-cta">
+      <span>
+        {viewerVisible ? (
+          <>
+            3D 에서는 벽을 <strong>밀 수만</strong> 있습니다. 벽·문·창을 그리려면 평면이
+            필요합니다.
+          </>
+        ) : (
+          <>
+            골조평면은 <strong>결과를 보는</strong> 창입니다. 벽·문·창을 그리려면 평면이
+            필요합니다.
+          </>
+        )}
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          setSplitPane('LAYOUT');
+          setView('SPLIT');
+        }}
+      >
+        평면 열기
+      </button>
+    </div>
+  );
 
 
   return (
@@ -132,6 +186,26 @@ export default function App(): JSX.Element {
               </div>
             </div>
           )}
+          {isModule && (
+            <div className="quick-undo">
+              <button
+                type="button"
+                onClick={undoModules}
+                disabled={!canModUndo}
+                title={modUndoLabel ? `되돌리기: ${modUndoLabel} (Ctrl+Z)` : 'Ctrl+Z'}
+              >
+                ↶ {modUndoLabel || '되돌리기'}
+              </button>
+              <button
+                type="button"
+                onClick={redoModules}
+                disabled={!canModRedo}
+                title={modRedoLabel ? `다시: ${modRedoLabel} (Ctrl+Shift+Z)` : 'Ctrl+Shift+Z'}
+              >
+                ↷ {modRedoLabel || '다시'}
+              </button>
+            </div>
+          )}
           <button type="button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
             {theme === 'light' ? '어두운 테마' : '밝은 테마'}
           </button>
@@ -162,29 +236,14 @@ export default function App(): JSX.Element {
         {effectiveView !== 'PLAN' && effectiveView !== 'LAYOUT' && (
           <div className="pane">
             <Viewer3D />
-            {needsPlan && (
-              <div className="pane-cta">
-                <span>
-                  3D 에서는 벽을 <strong>밀 수만</strong> 있습니다. 벽·문·창을 그리려면
-                  평면이 필요합니다.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSplitPane('LAYOUT');
-                    setView('SPLIT');
-                  }}
-                >
-                  평면 열기
-                </button>
-              </div>
-            )}
+            {cta}
           </div>
         )}
         {effectiveView === 'LAYOUT' && <div className="pane">{canvas}</div>}
         {effectiveView === 'PLAN' && (
           <div className="pane">
             <PlanView />
+            {cta}
           </div>
         )}
         {effectiveView === 'SPLIT' && (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AXIS_LABEL,
   footprint,
@@ -22,9 +22,23 @@ import { palette } from './theme';
 const GRID = 100; // mm
 const EDGE_SNAP = 450; // mm
 
+/**
+ * `pushed` — 되돌리기 칸을 이미 쌓았나.
+ *
+ * 예전에는 pointerdown 에서 바로 쌓아, 모듈을 **그냥 클릭해 고르기만** 해도
+ * 칸이 하나 생겼다. 세 번 고르면 Ctrl+Z 를 세 번 눌러도 모형이 그대로여서
+ * "되돌리기가 고장났다" 로 읽혔다. 평면 캔버스처럼 **처음 실제로 움직일 때**
+ * 한 번만 쌓는다.
+ */
 type DragState =
-  | { mode: 'MOVE'; id: string; dx: number; dy: number }
-  | { mode: 'LENGTH'; id: string; startLength: number; startCoord: number }
+  | { mode: 'MOVE'; id: string; dx: number; dy: number; pushed?: boolean }
+  | {
+      mode: 'LENGTH';
+      id: string;
+      startLength: number;
+      startCoord: number;
+      pushed?: boolean;
+    }
   | null;
 
 /**
@@ -73,12 +87,6 @@ export function ModuleCanvas(): JSX.Element {
     setModules,
     setModulesLive,
     beginModuleEdit,
-    undoModules,
-    redoModules,
-    canModUndo,
-    canModRedo,
-    modUndoLabel,
-    modRedoLabel,
     selectedModuleId,
     selectModule,
     theme,
@@ -171,7 +179,6 @@ export function ModuleCanvas(): JSX.Element {
     setFrozenVb(autoVb);
     const w = toWorld(e);
     selectModule(m.id);
-    beginModuleEdit('모듈 이동');
     setDrag({ mode: 'MOVE', id: m.id, dx: w.x - m.x, dy: w.y - m.y });
   };
 
@@ -181,7 +188,6 @@ export function ModuleCanvas(): JSX.Element {
     setFrozenVb(autoVb);
     const w = toWorld(e);
     selectModule(m.id);
-    beginModuleEdit('모듈 길이');
     setDrag({
       mode: 'LENGTH',
       id: m.id,
@@ -190,21 +196,6 @@ export function ModuleCanvas(): JSX.Element {
     });
   };
 
-  // 모듈 모드에는 리본이 뜨지 않아 Ctrl+Z 를 받는 곳이 아예 없었다.
-  // 삭제·회전을 되돌릴 길이 없으면 모듈에 담긴 개구부·골조 설정이 통째로 날아간다.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      const t = e.target as HTMLElement | null;
-      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
-      e.preventDefault();
-      if (e.shiftKey) redoModules();
-      else undoModules();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [undoModules, redoModules]);
-
   const onPointerMove = (e: React.PointerEvent): void => {
     if (!drag) return;
     const m = mods.find((x) => x.id === drag.id);
@@ -212,6 +203,13 @@ export function ModuleCanvas(): JSX.Element {
     const w = toWorld(e);
     // Alt = 스냅·격자 무시. 평면 캔버스와 같은 약속이어야 손이 헷갈리지 않는다.
     const useSnap = snapToGrid && !e.altKey;
+
+    /** 처음 실제로 움직일 때 한 번만 되돌리기 칸을 쌓는다 */
+    const push = (label: string): void => {
+      if (drag.pushed) return;
+      beginModuleEdit(label);
+      drag.pushed = true;
+    };
 
     if (drag.mode === 'MOVE') {
       const f = footprint(m);
@@ -230,17 +228,20 @@ export function ModuleCanvas(): JSX.Element {
         others.map((o) => ({ lo: o.y0, hi: o.y1 })),
         useSnap,
       );
+      if (nx === m.x && ny === m.y) return;
+      push('모듈 이동');
       updateLive(m.id, { x: nx, y: ny });
       return;
     }
 
     const cur = m.widthAxis === 'X' ? w.y : w.x;
     const raw = drag.startLength + (cur - drag.startCoord);
-    updateLive(m.id, {
-      length: useSnap
-        ? snapLength(raw, m.framing.studSpacing)
-        : Math.max(MODULAR.minLength.value, Math.round(raw)),
-    });
+    const want = useSnap
+      ? snapLength(raw, m.framing.studSpacing)
+      : Math.max(MODULAR.minLength.value, Math.round(raw));
+    if (want === m.length) return;
+    push('모듈 길이');
+    updateLive(m.id, { length: want });
   };
 
   const endDrag = (): void => {
@@ -327,22 +328,6 @@ export function ModuleCanvas(): JSX.Element {
           </button>
           <button type="button" onClick={() => setFrozenVb(null)}>
             화면 맞춤
-          </button>
-          <button
-            type="button"
-            onClick={undoModules}
-            disabled={!canModUndo}
-            title={modUndoLabel ? `되돌리기: ${modUndoLabel} (Ctrl+Z)` : 'Ctrl+Z'}
-          >
-            되돌리기{modUndoLabel ? `: ${modUndoLabel}` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={redoModules}
-            disabled={!canModRedo}
-            title={modRedoLabel ? `다시: ${modRedoLabel} (Ctrl+Shift+Z)` : 'Ctrl+Shift+Z'}
-          >
-            다시{modRedoLabel ? `: ${modRedoLabel}` : ''}
           </button>
           <label className="check">
             <input

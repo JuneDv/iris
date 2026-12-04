@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   nodePt,
   pushWall,
+  sameSketch,
   snapAlongAxis,
-  snapAnchors,
+  snapAnchorsCached,
+  pinnedBlock,
+  pinnedDisturbed,
   wallSnapPoints,
   wallThicknessOf,
   type Sketch,
@@ -297,6 +300,24 @@ function ViewController({
   return null;
 }
 
+/**
+ * 고정해 둔 벽이 이웃을 따라 늘었으면 리본에 알린다.
+ *
+ * 평면 쪽과 같은 규칙이다 — 막지는 않는다. 막으면 외벽을 고정하는 순간
+ * 거기 닿은 칸막이를 하나도 못 밀게 되어 고정이 쓸 수 없는 기능이 된다.
+ */
+function noticePinned(before: Sketch, after: Sketch): void {
+  const hurt = pinnedDisturbed(before, after);
+  if (hurt.length === 0) return;
+  useApp
+    .getState()
+    .notify(
+      hurt.length === 1
+        ? `고정한 ${hurt[0]} 의 끝이 이웃을 따라 늘었습니다 — 고정은 그 벽을 직접 미는 것만 막습니다`
+        : `고정한 벽 ${hurt.length}매의 끝이 이웃을 따라 늘었습니다`,
+    );
+}
+
 export function Viewer3D(): JSX.Element {
   const {
     design,
@@ -372,6 +393,8 @@ export function Viewer3D(): JSX.Element {
   const [pushBlocked, setPushBlocked] = useState(false);
   /** 3D 벽 밀기가 실제로 움직이기 시작했는가 — 되돌리기 칸을 그때 쌓는다 */
   const armedRef = useRef(false);
+  /** 3D 밀기를 시작한 순간의 평면 — 아무것도 안 바뀌었으면 칸을 거둔다 */
+  const baseRef = useRef<Sketch | null>(null);
   /** 3D 에서 지금 물린 스냅 자리 이름 */
   const [snapName, setSnapName] = useState<string | null>(null);
   const [wallDrag, setWallDrag] = useState<{
@@ -390,12 +413,40 @@ export function Viewer3D(): JSX.Element {
   };
 
   /** 벽을 눌러 끌면 평면에서와 같이 법선 방향으로 밀린다 */
+  /**
+   * 3D 밀기 한 번을 마무리한다 — 끝나는 길이 둘(창 pointerup · 바닥 메시
+   * onPointerUp)이라 한 곳으로 모은다.
+   *
+   * 아무것도 안 움직였으면 되돌리기 칸을 거둔다 (벽을 눌러 살펴보기만 했을 때
+   * 헛칸이 남지 않도록). 움직였으면 고정한 벽이 따라 늘었는지 알린다.
+   */
+  const settlePush = (): void => {
+    if (armedRef.current) {
+      const st = useApp.getState();
+      if (baseRef.current && sameSketch(st.settings.sketch, baseRef.current)) {
+        st.cancelSketchEdit();
+      } else if (baseRef.current) {
+        noticePinned(baseRef.current, st.settings.sketch);
+      }
+    }
+    armedRef.current = false;
+    baseRef.current = null;
+    useApp.getState().setHold(false);
+  };
+
   const beginWallDrag = (memberId: string, point: THREE.Vector3): void => {
     if (drillToMember) return;
     const wallId = wallIdOf(memberId);
     if (!wallId) return;
     const edge = sketch.edges.find((x) => x.id === wallId);
     if (!edge) return;
+    // 고정된 벽은 3D 에서도 밀리지 않는다 (평면과 같은 규칙).
+    // 리본에 까닭을 띄운다 — 3D 만 띄워 두면 평면 상태줄이 안 보인다.
+    const stuck = pinnedBlock(sketch, [wallId], '밀');
+    if (stuck) {
+      useApp.getState().notify(stuck);
+      return;
+    }
     const a = sketch.nodes.find((n) => n.id === edge.a);
     const b = sketch.nodes.find((n) => n.id === edge.b);
     if (!a || !b) return;
@@ -405,6 +456,7 @@ export function Viewer3D(): JSX.Element {
     const px = point.x / S;
     const py = point.y / S;
     const end = (): void => {
+      settlePush();
       setWallDrag(null);
       setPushBlocked(false);
       window.removeEventListener('pointerup', end);
@@ -528,9 +580,11 @@ export function Viewer3D(): JSX.Element {
         setHot(true);
         return;
       }
-      // 다른 화면(평면)으로 넘어갔으면 숫자키는 그쪽 몫이다.
-      // 리본·헤더 위를 지나는 것만으로는 주인이 바뀌지 않는다.
-      if (t?.closest?.('.pane')) {
+      // 숫자키를 실제로 받는 화면(스케치 평면 — 끌면서 치수 입력, 나누기 거리)
+      // 으로 넘어갔을 때만 주인이 바뀐다. 골조평면이나 3D 안의 안내 띠처럼
+      // 숫자를 안 받는 곳에 커서를 올렸다고 시점 숫자키가 죽으면, 받아 줄 데도
+      // 없는 숫자가 허공으로 사라져 사람은 "고장" 으로 읽는다.
+      if (t?.closest?.('[data-numkeys="1"]')) {
         hotRef.current = false;
         setHot(false);
       }
@@ -696,7 +750,11 @@ export function Viewer3D(): JSX.Element {
               if (!armedRef.current) {
                 if (Math.abs(want) < Math.max(grid, 20)) return;
                 armedRef.current = true;
+                baseRef.current = useApp.getState().settings.sketch;
                 beginSketchEdit('3D 벽 밀기');
+                // 끌는 중 Ctrl+Z 가 이 칸을 먹으면 이 밀기를 되돌릴 길이 없어진다.
+                // 평면 끌기와 같은 자물쇠(hold)를 걸어 리본이 비켜 가게 한다.
+                useApp.getState().setHold(true);
               }
               if (grid > 0) want = Math.round(want / grid) * grid;
               // 평면과 같은 객체 스냅 — 다른 벽의 경계상자 기준점에 물린다
@@ -704,7 +762,11 @@ export function Viewer3D(): JSX.Element {
               if (eDrag) {
                 const thOf = (id: string): number => wallThicknessOf(wallDrag.base, id);
                 const mv = wallSnapPoints(wallDrag.base, wallDrag.wallId, thOf(wallDrag.wallId));
-                const anchors = snapAnchors(wallDrag.base, new Set([eDrag.a, eDrag.b]), thOf);
+                const anchors = snapAnchorsCached(
+                  wallDrag.base,
+                  new Set([eDrag.a, eDrag.b]),
+                  thOf,
+                );
                 const r = snapAlongAxis(
                   mv,
                   anchors,
@@ -733,6 +795,7 @@ export function Viewer3D(): JSX.Element {
               setPushBlocked(Math.abs(want - applied) > 1);
             }}
             onPointerUp={() => {
+              settlePush();
               setWallDrag(null);
               setPushBlocked(false);
               setSnapName(null);
@@ -789,7 +852,7 @@ export function Viewer3D(): JSX.Element {
         </button>
         {!hot && (
           <span className="view-hint" title="커서가 있는 화면이 숫자키의 주인입니다 (캐드 공통)">
-            숫자키 = 평면 몫 · 3D 를 클릭하면 돌아옴
+            숫자키 = 스케치 평면 몫 · 3D 를 클릭하면 돌아옴
           </span>
         )}
         <button

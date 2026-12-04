@@ -4,7 +4,7 @@ import { runDesign } from '../core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS, type Settings } from '../data/settings';
 import type { ModuleBox } from '../core/modular/module';
 import type { ClipEdge, Sketch, SnapKinds } from '../core/sketch/sketch';
-import { ALL_SNAPS } from '../core/sketch/sketch';
+import { ALL_SNAPS, pinnedBlock, removeEdge, setPinned } from '../core/sketch/sketch';
 import { carryRoomNames, detectRooms } from '../core/sketch/rooms';
 import type { DetailGroup, ThemeMode } from './theme';
 import { DETAIL_GROUPS } from './theme';
@@ -115,6 +115,24 @@ export interface AppState {
   canModUndo: boolean;
   canModRedo: boolean;
   select: (sel: Selection) => void;
+  /**
+   * 벽을 지운다 — 고정된 벽이 끼어 있으면 아무것도 지우지 않고 까닭을 돌려준다.
+   *
+   * 지우기 길이 여럿이다 (Delete 키 · 지우기 도구 · 속성 패널 · 우클릭 메뉴).
+   * 키마다 따로 막으면 반드시 하나가 빠지므로 한 곳으로 모은다.
+   */
+  deleteWalls: (ids: string[]) => string | null;
+  /** 고정을 켜고 끈다 (P) — 켠 매수를 돌려준다 */
+  togglePin: (ids: string[]) => { pinned: boolean; n: number } | null;
+  /**
+   * 리본·3D 에서 띄우는 한 줄 알림.
+   *
+   * 평면 캔버스의 상태줄(`flash`)은 캔버스가 떠 있을 때만 보인다. 3D 만 띄워
+   * 놓고 Delete 를 눌러 거절당했는데 아무 말도 없으면 "고장" 으로 읽히므로,
+   * 리본이 직접 띄울 자리를 둔다.
+   */
+  notice: string | null;
+  notify: (m: string | null) => void;
   setDrill: (v: boolean) => void;
   setSketch: (sk: Sketch, label?: string) => void;
   /** 드래그 한 번을 되돌리기 한 칸으로 만든다 — 드래그 시작에서 부른다 */
@@ -343,6 +361,27 @@ export const useApp = create<AppState>((set, get) => ({
       modRedoLabel: modTop(modRedo),
       selectedModuleId: alive.has(get().selectedModuleId ?? '') ? get().selectedModuleId : null,
     });
+  },
+  notice: null,
+  notify: (m) => set({ notice: m }),
+  deleteWalls: (ids) => {
+    const sk = get().settings.sketch;
+    const msg = pinnedBlock(sk, ids, '지울');
+    if (msg) return msg;
+    let next = sk;
+    for (const id of ids) next = removeEdge(next, id);
+    get().setSketch(next, ids.length === 1 ? '벽 삭제' : `벽 ${ids.length}매 삭제`);
+    get().select(null);
+    return null;
+  },
+  togglePin: (ids) => {
+    if (ids.length === 0) return null;
+    const sk = get().settings.sketch;
+    // 하나라도 안 잠긴 것이 있으면 모두 잠근다 (전부 잠겼을 때만 푼다).
+    // 섞여 있을 때 "토글" 로 엇갈리게 바꾸면 손이 결과를 예측할 수 없다.
+    const pinned = !ids.every((id) => sk.edges.find((e) => e.id === id)?.pinned);
+    get().setSketch(setPinned(sk, ids, pinned), pinned ? '고정' : '고정 풀기');
+    return { pinned, n: ids.length };
   },
   select: (selection) => {
     // 무언가를 고르면 속성 패널을 띄운다. 다만 사용자가 구성·검토·물량을

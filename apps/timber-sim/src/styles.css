@@ -770,3 +770,21 @@ em.kbd {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
 }
 .snap-pop .note { margin: 6px 0 0; font-size: 11px; }
+
+/* 빠른 되돌리기 — 모듈 모드에서는 캔버스를 숨겨도 늘 손에 닿아야 한다 */
+.quick-undo { display: flex; gap: 4px; }
+.quick-undo button { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 리본 알림 — 3D 만 띄워 두었을 때도 거절 이유가 보여야 한다 */
+.rib-notice {
+  padding: 3px 8px;
+  border: 1px solid var(--warning);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--surface-1);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}

@@ -31,6 +31,15 @@ export interface SketchEdge {
   role?: WallRole;
   /** 사용자가 지정한 스터드 단면. 없으면 역할별 기본값 */
   studSection?: SectionId;
+  /**
+   * 고정 — 기하가 잠긴다 (레빗의 핀).
+   *
+   * 다 잡아 둔 벽을 실수로 끌거나 지우는 것을 막는 장치다.
+   * 잠기는 것은 **자리와 길이**뿐이다. 역할·단면·개구부 설정은 그대로 고칠 수
+   * 있고 (레빗도 그렇다), 개구부를 벽 안에서 옮기는 것도 벽 자리를 안 바꾸므로
+   * 막지 않는다. 지우기는 막는다 — 핀의 뜻이 "실수로 건드리지 말라" 이므로.
+   */
+  pinned?: boolean;
   openings: Opening[];
 }
 
@@ -313,6 +322,8 @@ export function duplicateEdge(
     id: copyId,
     a: na.id,
     b: nb.id,
+    // 복사본은 고정을 물려받지 않는다 (복사·배열 결과는 핀이 풀린 채로 나온다)
+    pinned: undefined,
     // 복사본의 개구부는 id 를 새로 받는다. 같은 벽을 두 번 복사하면
     // 예전 방식(`${o.id}c${i}`)은 두 복사본이 같은 id 를 갖게 됐고,
     // 개구부 하나를 고르면 두 벽에서 함께 밝아졌다.
@@ -387,6 +398,9 @@ export function duplicateEdges(
       id,
       a: a.id,
       b: b.id,
+      // 복사본은 고정을 물려받지 않는다 — 막 만든 것은 아직 자리를 잡는 중이다
+      // (레빗도 복사·배열 결과는 핀이 풀린 상태로 나온다)
+      pinned: undefined,
       openings: e.openings.map((o) => ({ ...o, id: openingId(id) })),
     });
   }
@@ -1084,6 +1098,101 @@ export function matchEdgeProps(
   };
 }
 
+/**
+ * 두 스케치가 **같은 평면**인가 (참조가 아니라 내용으로 본다).
+ *
+ * 되돌리기 칸을 거두는 데 쓴다. 벽을 제 길이 방향으로 끌면 `pushWall` 이
+ * 0 만큼 밀어 새 객체를 돌려주므로 참조 비교로는 "바뀌었다" 가 된다 —
+ * 그러면 아무 일도 안 난 끌기가 되돌리기 칸을 하나 차지하고, Ctrl+Z 를
+ * 눌러도 화면이 그대로여서 "되돌리기가 고장났다" 로 읽힌다.
+ */
+export function sameSketch(a: Sketch, b: Sketch): boolean {
+  if (a === b) return true;
+  if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return false;
+  for (let i = 0; i < a.nodes.length; i++) {
+    const p = a.nodes[i]!;
+    const q = b.nodes[i]!;
+    if (p.id !== q.id || Math.abs(p.x - q.x) > 0.001 || Math.abs(p.y - q.y) > 0.001) return false;
+  }
+  for (let i = 0; i < a.edges.length; i++) {
+    const p = a.edges[i]!;
+    const q = b.edges[i]!;
+    if (p.id !== q.id || p.a !== q.a || p.b !== q.b) return false;
+    if (p.role !== q.role || p.studSection !== q.studSection) return false;
+    if (!!p.pinned !== !!q.pinned) return false;
+    if (p.openings.length !== q.openings.length) return false;
+    for (let k = 0; k < p.openings.length; k++) {
+      const o = p.openings[k]!;
+      const r = q.openings[k]!;
+      if (
+        o.id !== r.id ||
+        o.kind !== r.kind ||
+        Math.abs(o.offset - r.offset) > 0.001 ||
+        Math.abs(o.width - r.width) > 0.001 ||
+        o.height !== r.height ||
+        o.sillHeight !== r.sillHeight ||
+        o.hinge !== r.hinge ||
+        o.swing !== r.swing
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** 그 벽이 고정됐나 */
+export const isPinned = (s: Sketch, edgeId: string): boolean =>
+  s.edges.find((e) => e.id === edgeId)?.pinned === true;
+
+/**
+ * 건드리면 안 되는 벽이 끼어 있나 — 끼어 있으면 사람에게 보여 줄 말을 준다.
+ *
+ * 말없이 안 움직이면 "고장" 으로 읽힌다. 몇 매가 걸렸는지 같이 알린다.
+ */
+export function pinnedBlock(s: Sketch, edgeIds: string[], what = '움직일'): string | null {
+  const hit = edgeIds.filter((id) => isPinned(s, id));
+  if (hit.length === 0) return null;
+  const head = hit.length === 1 ? `${hit[0]} 은(는)` : `${hit.length}매가`;
+  return `고정된 벽입니다 — ${head} ${what} 수 없습니다 (P 로 고정 풀기)`;
+}
+
+/**
+ * 고정된 벽인데 **끝점이 움직인** 것들.
+ *
+ * 옆 벽을 옮기면 끝점을 공유한 벽이 따라 늘어난다. 그것까지 막으면 고정이
+ * 쓸 수 없어지므로 막지는 않되, 말없이 지나가지도 않는다 — 고정해 둔 벽이
+ * 바뀌었다는 사실은 반드시 눈에 보여야 한다 (레빗도 경고를 띄운다).
+ */
+export function pinnedDisturbed(before: Sketch, after: Sketch): string[] {
+  const at = (s: Sketch, id: string): Pt | null => {
+    const q = s.nodes.find((n) => n.id === id);
+    return q ? { x: q.x, y: q.y } : null;
+  };
+  const out: string[] = [];
+  for (const e of before.edges) {
+    if (!e.pinned) continue;
+    const now = after.edges.find((x) => x.id === e.id);
+    if (!now) continue; // 지워졌거나 나뉘었다 — 그 길은 따로 막는다
+    const a0 = at(before, e.a);
+    const b0 = at(before, e.b);
+    const a1 = at(after, now.a);
+    const b1 = at(after, now.b);
+    if (!a0 || !b0 || !a1 || !b1) continue;
+    if (dist(a0, a1) > 0.5 || dist(b0, b1) > 0.5) out.push(e.id);
+  }
+  return out;
+}
+
+/** 고정을 켜고 끈다 */
+export function setPinned(s: Sketch, edgeIds: string[], pinned: boolean): Sketch {
+  const want = new Set(edgeIds);
+  return {
+    ...s,
+    edges: s.edges.map((e) => (want.has(e.id) ? { ...e, pinned: pinned || undefined } : e)),
+  };
+}
+
 export function pushWall(s: Sketch, edgeId: string, distance: number, grid = 0): Sketch {
   const e = s.edges.find((x) => x.id === edgeId);
   if (!e) return s;
@@ -1233,7 +1342,7 @@ export function mergeNodes(
 // 스냅
 // ─────────────────────────────────────────────────────────────
 
-export type SnapKind = 'NODE' | 'MID' | 'EDGE' | 'ORTHO' | 'GRID' | 'FREE';
+export type SnapKind = 'NODE' | 'MID' | 'CROSS' | 'EDGE' | 'ORTHO' | 'GRID' | 'FREE';
 
 export interface SnapResult {
   point: Pt;
@@ -1294,6 +1403,38 @@ export function snap(s: Sketch, raw: Pt, o: SnapOptions): SnapResult {
     if (n) return { point: { x: n.x, y: n.y }, kind: 'NODE', nodeId: n.id };
   }
 
+  // 교차점 — 두 벽이 만나는 자리 (오토캐드의 INT·연장 교차).
+  //
+  // 실제로 가로지른 자리는 `healCrossings` 가 절점(○)으로 만들어 두므로,
+  // 그리면서 쓸모가 있는 것은 늘려야 만나는 **가상 교차점**이다. 칸막이를
+  // 외벽 안쪽 선의 연장과 맞춰 세울 때 이 점이 없으면 눈대중이 된다.
+  //
+  // 커서 근처를 지나는 직선만 모아 짝지으므로, 벽이 많아도 O(n) + 몇 짝이다.
+  // 끌기 쪽(`snapAnchors`)과 같은 규칙·같은 범위를 쓴다.
+  if (on.cross) {
+    const near = segments(s).filter((seg) => lineDistance(raw, seg.a, seg.b) <= o.nodeTol);
+    let best: { p: Pt; d: number; id: string } | null = null;
+    for (let i = 0; i < near.length; i++) {
+      for (let j = i + 1; j < near.length; j++) {
+        const s1 = near[i]!;
+        const s2 = near[j]!;
+        const q = intersectLines(s1.a, s1.b, s2.a, s2.b);
+        if (!q) continue;
+        const l1 = dist(s1.a, s1.b);
+        const l2 = dist(s2.a, s2.b);
+        if (q.t1 < -CROSS_EXT || q.t1 > l1 + CROSS_EXT) continue;
+        if (q.t2 < -CROSS_EXT || q.t2 > l2 + CROSS_EXT) continue;
+        const d = dist(raw, q.point);
+        if (d > o.nodeTol) continue;
+        // 끝점에서 만나면 그 자리는 이미 절점(○)이다
+        if (Math.min(Math.abs(q.t1), Math.abs(q.t1 - l1)) < 1) continue;
+        if (Math.min(Math.abs(q.t2), Math.abs(q.t2 - l2)) < 1) continue;
+        if (!best || d < best.d) best = { p: q.point, d, id: s1.id };
+      }
+    }
+    if (best) return { point: best.p, kind: 'CROSS', edgeId: best.id };
+  }
+
   // 중간점 — 스케치업의 추론점
   if (on.mid) {
     for (const seg of segments(s)) {
@@ -1330,6 +1471,15 @@ export function snap(s: Sketch, raw: Pt, o: SnapOptions): SnapResult {
     };
   }
   return { point: raw, kind: 'FREE' };
+}
+
+/** 점에서 두 점을 지나는 **직선**까지의 거리 (선분 밖이어도 된다) */
+function lineDistance(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const L = Math.hypot(dx, dy);
+  if (L < 1e-9) return dist(p, a);
+  return Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / L;
 }
 
 const snapTo = (v: number, g: number): number => (g > 0 ? Math.round(v / g) * g : v);
@@ -1822,12 +1972,44 @@ export function wallSnapPoints(s: Sketch, edgeId: string, thickness: number): Sn
 }
 
 /**
+ * `snapAnchors` 를 스케치별로 기억해 둔다.
+ *
+ * 기준점 수집은 벽 수의 제곱으로 늘어난다 (가짜 교차점을 찾으려면 벽끼리
+ * 다 맞대 봐야 한다). 끌기 한 번에 포인터 이동이 수십 번 오는데, 그동안
+ * 기준이 되는 스케치는 얼어 있으므로 결과도 똑같다 — 매번 다시 셀 일이 없다.
+ * 벽 420매에서 한 번 74ms 였으니, 끌기 내내 다시 세면 손이 끈적해진다.
+ *
+ * `WeakMap` 이라 스케치가 버려지면 기억도 함께 사라진다.
+ * 스케치는 손댈 때마다 새 객체로 만들어지므로, 낡은 값이 남을 일이 없다.
+ */
+const anchorMemo = new WeakMap<Sketch, Map<string, SnapPoint[]>>();
+
+/** `snapAnchors` 와 같되, 같은 스케치·같은 제외 절점이면 기억해 둔 값을 준다 */
+export function snapAnchorsCached(
+  s: Sketch,
+  skipNodeIds: ReadonlySet<string>,
+  thicknessOf?: (edgeId: string) => number,
+): SnapPoint[] {
+  let per = anchorMemo.get(s);
+  if (!per) {
+    per = new Map();
+    anchorMemo.set(s, per);
+  }
+  const key = [...skipNodeIds].sort().join(',');
+  const hit = per.get(key);
+  if (hit) return hit;
+  const out = snapAnchors(s, skipNodeIds, thicknessOf);
+  per.set(key, out);
+  return out;
+}
+
+/**
  * 끌고 있는 것이 붙을 만한 자리를 모두 모은다.
  * 움직이는 벽 자신의 절점은 빼야 제자리에 들러붙지 않는다.
  */
 export function snapAnchors(
   s: Sketch,
-  skipNodeIds: Set<string>,
+  skipNodeIds: ReadonlySet<string>,
   thicknessOf?: (edgeId: string) => number,
 ): SnapPoint[] {
   const out: SnapPoint[] = [];
@@ -1945,8 +2127,11 @@ export function snapTranslation(
 ): SnapTranslation {
   // 점에 붙는 것이 축 정렬보다 세다. 같은 거리면 꼭지점 > 교차점 > 중간점.
   const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
-  // 꺼 둔 종류는 아예 없는 것으로 본다 (OSNAP 설정). 축 정렬은 그 다음에 본다.
+  // 꺼 둔 종류는 아예 없는 것으로 본다 (OSNAP 설정).
   const anchors = anchors0.filter((a) => onKind(kinds, a.kind));
+  // 축 정렬은 "어느 기준점과 같은 X·Y 인가" 만 보므로 점 종류를 가리지 않는다.
+  // 가렸더니, 점 스냅을 다 끄면 축 정렬만 켜 놔도 죽어 버렸다 (기준점이 0개).
+  const axisAnchors = anchors0;
   let best: { d: number; r: number; fix: Pt; hit: SnapHit } | null = null;
   for (const mp of moving) {
     const ms = asSnapPoint(mp);
@@ -1980,7 +2165,7 @@ export function snapTranslation(
     const ms = asSnapPoint(mp);
     const m = ms.p;
     const q = { x: m.x + delta.x, y: m.y + delta.y };
-    for (const t of anchors) {
+    for (const t of axisAnchors) {
       if (mixedPair(ms, t)) continue;
       const ex = Math.abs(t.p.x - q.x);
       if (ex <= tol && (!bx || ex < bx.d)) {
@@ -2034,7 +2219,9 @@ export function snapAlongAxis(
   kinds: SnapKinds = ALL_SNAPS,
 ): { t: number; hits: SnapHit[] } {
   const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
-  const anchors = anchors0.filter((a) => onKind(kinds, a.kind));
+  // OSNAP 은 후보마다 따로 가린다 (아래). 점에 포개지는 후보는 그 종류가 켜져
+  // 있어야 하지만, 축 정렬 후보는 "같은 X·Y 인가" 만 보므로 종류를 안 가린다.
+  const anchors = anchors0;
   const vertical = Math.abs(axis.x) > Math.abs(axis.y); // 가로로 밀면 세로 정렬선
   let best: { exact: number; r: number; d: number; t: number; hit: SnapHit } | null = null;
   for (const mp of moving) {
@@ -2049,6 +2236,7 @@ export function snapAlongAxis(
       const land = { x: q.x + axis.x * need, y: q.y + axis.y * need };
       const off = dist(a.p, land); // 축에 직교한 남은 거리
       const exact = off < 1 ? 0 : 1;
+      if (exact === 0 ? !onKind(kinds, a.kind) : !kinds.align) continue;
       const r = rank[a.kind];
       // 가까운 쪽이 먼저다. 1mm 안에서 비기면 꼭지점 > 교차점 > 중간점.
       // (예전에는 종류 순위가 거리를 눌러, 2mm 앞의 중간점을 두고 140mm 떨어진
@@ -2073,10 +2261,6 @@ export function snapAlongAxis(
               },
       };
     }
-  }
-  // 축 정렬을 꺼 뒀으면 "점을 지나는 선에 맞추기" 는 쓰지 않는다 (점에 포개질 때만)
-  if (best && !kinds.align && (best.hit.kind === 'ALIGN_X' || best.hit.kind === 'ALIGN_Y')) {
-    return { t, hits: [] };
   }
   return best ? { t: best.t, hits: [best.hit] } : { t, hits: [] };
 }

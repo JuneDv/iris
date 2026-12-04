@@ -15,6 +15,8 @@ import {
   alignEdges,
   distributeEdges,
   matchEdgeProps,
+  sameSketch,
+  type SnapOptions,
   cornerEdges,
   mirrorEdges,
   rotateEdges,
@@ -30,7 +32,9 @@ import {
   snap,
   healCrossings,
   snapAlongAxis,
-  snapAnchors,
+  snapAnchorsCached,
+  pinnedBlock,
+  pinnedDisturbed,
   type SnapPoint,
   snapTranslation,
   wallSnapPoints,
@@ -49,7 +53,7 @@ import { autoName, detectRooms, roomAt, type Room } from '../core/sketch/rooms';
 import { OPENING_LABEL, type Hinge, type Opening, type Pt, type Swing, type WallRole } from '../core/model/types';
 import { dist, projectOnSegment } from '../core/model/geometry';
 import { OPENING } from '../core/kds/code-data';
-import { useApp } from './store';
+import { useApp, type Selection } from './store';
 import { palette } from './theme';
 
 /** 화면 영역 — 세계좌표 mm, y 는 화면 아래가 + (안쪽 g 가 뒤집음) */
@@ -116,12 +120,30 @@ interface ActiveDrag {
   info: NonNullable<DragInfo>;
   /** 임계값을 넘겨 실제로 끌기 시작했는지 */
   armed: boolean;
+  /**
+   * 이 끌기가 되돌리기 칸을 쌓았는지.
+   *
+   * 화면이동·범위선택·사각형은 쌓지 않는다. 그런데 Esc 쪽이 끌기 종류를
+   * 보지 않고 `cancelSketchEdit()` 를 불러, 쌓지도 않은 남의 칸을 pop 해
+   * **직전에 그린 벽이 말없이 사라졌다** (다시 칸에도 안 남아 되살릴 길이 없었다).
+   */
+  pushed?: boolean;
+  /** 칸을 쌓은 순간의 평면 — 뗐을 때 아무것도 안 바뀌었으면 칸을 거둔다 */
+  pushedAt?: Sketch;
   downX: number;
   downY: number;
   /** 숫자로 값을 확정했으면 더 이상 마우스를 따라가지 않는다 */
   locked?: boolean;
   /** 지금 끌고 있는 값 — 값 입력 상자에 보여 주고, 숫자 입력의 부호 기준이 된다 */
   live?: { label: string; value: number; sign: number; dir?: Pt };
+  /**
+   * 벽끝 끌기의 **출발 길이** (축 위 좌표).
+   *
+   * 끌는 동안 `setSketchLive` 가 평면을 갈아 치우므로, 매번 새로 재면
+   * "출발 자리에서 얼마나 움직였나" 가 늘 0 이 되어 스냅 문턱이 영영 안 열린다.
+   * 첫 이동 때 한 번만 담아 둔다.
+   */
+  t0?: number;
 }
 
 
@@ -153,6 +175,7 @@ interface HostHit {
 const SU = {
   endpoint: '#13b413',
   midpoint: '#00b7c3',
+  intersection: '#d98300',
   onEdge: '#e4322b',
   axisX: '#e4322b',
   axisY: '#13b413',
@@ -249,9 +272,11 @@ function Inference({
       ? SU.endpoint
       : sr.kind === 'MID'
         ? SU.midpoint
-        : sr.kind === 'EDGE'
-          ? SU.onEdge
-          : SU.generic;
+        : sr.kind === 'CROSS'
+          ? SU.intersection
+          : sr.kind === 'EDGE'
+            ? SU.onEdge
+            : SU.generic;
   if (sr.kind === 'GRID' || sr.kind === 'FREE') return null;
   return (
     <g style={{ pointerEvents: 'none' }}>
@@ -334,11 +359,10 @@ function doorSymbol(
   };
 }
 
-/**
- * 글자키 판정 — 한글 입력기가 켜져 있으면 `e.key` 로 자모(ㅎ·ㅂ·ㅓ)가 들어올 수
- * 있다. 물리 키 자리(`e.code`)를 함께 보면 입력기 상태와 무관하게 먹는다
- * (영문 자판이 아닌 배열에서도 `e.key` 쪽이 받아 준다).
- */
+/** 끌기 중 기준점을 모을 때 쓰는 "제외할 절점 없음" */
+const EMPTY_SKIP: ReadonlySet<string> = new Set<string>();
+const skipSet = (...ids: string[]): Set<string> => new Set(ids);
+
 /** 끌기 종류별 되돌리기 칸 이름 — 레빗의 `되돌리기: 벽 이동` 처럼 보여 준다 */
 const DRAG_LABEL: Record<string, string> = {
   NODE: '절점 이동',
@@ -349,6 +373,11 @@ const DRAG_LABEL: Record<string, string> = {
   END: '벽 길이',
 };
 
+/**
+ * 글자키 판정 — 한글 입력기가 켜져 있으면 `e.key` 로 자모(ㅎ·ㅂ·ㅓ)가 들어올 수
+ * 있다. 물리 키 자리(`e.code`)를 함께 보면 입력기 상태와 무관하게 먹는다
+ * (영문 자판이 아닌 배열에서도 `e.key` 쪽이 받아 준다).
+ */
 function isLetter(e: KeyboardEvent, ch: string): boolean {
   return e.key.toLowerCase() === ch || e.code === `Key${ch.toUpperCase()}`;
 }
@@ -392,6 +421,12 @@ export function SketchCanvas(): JSX.Element {
   const [hover, setHover] = useState<SnapResult | null>(null);
   const [hostHit, setHostHit] = useState<HostHit | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  // 키보드 단축키에서도 "지금 커서가 올라가 있는 벽" 을 알아야 한다 (속성 입히기).
+  const hoverIdRef = useRef<string | null>(null);
+  const hoverWall = (id: string | null): void => {
+    hoverIdRef.current = id;
+    setHoverId(id);
+  };
   const dragRef = useRef<ActiveDrag | null>(null);
   const [dragKind, setDragKind] = useState<string | null>(null);
   /** 값 입력 상자에 띄울 지금 치수 */
@@ -415,6 +450,17 @@ export function SketchCanvas(): JSX.Element {
     },
     [],
   );
+  /** 고정해 둔 벽이 따라 움직였다고 리본에 알린다 (상태줄 알림과 겹치지 않게) */
+  const notifyPinned = useCallback((ids: string[]): void => {
+    useApp
+      .getState()
+      .notify(
+        ids.length === 1
+          ? `고정한 ${ids[0]} 의 끝이 이웃을 따라 늘었습니다 — 고정은 그 벽을 직접 옮기는 것만 막습니다`
+          : `고정한 벽 ${ids.length}매의 끝이 이웃을 따라 늘었습니다 — 고정은 직접 옮기는 것만 막습니다`,
+      );
+  }, []);
+
   /**
    * 벽을 하나 들여놓고 가로지른 자리를 정리해서 반영한다.
    *
@@ -447,9 +493,19 @@ export function SketchCanvas(): JSX.Element {
         else select({ kind: 'WALLS', ids });
       }
       if (live) setSketchLive(out);
-      else setSketch(out, label);
+      else {
+        // 고정해 둔 벽이 이웃 때문에 따라 움직였으면 말없이 지나가지 않는다.
+        // 막지는 않는다 — 막으면 외벽을 고정하는 순간 거기 닿은 칸막이를
+        // 하나도 못 옮기게 되어 고정이 쓸 수 없는 기능이 된다 (레빗도 경고만).
+        // 끌기는 뗄 때 따로 본다 (여기서는 이미 live 로 바뀌어 있어 못 잡는다).
+        if (!dragRef.current) {
+          const hurt = pinnedDisturbed(useApp.getState().settings.sketch, out);
+          if (hurt.length > 0) notifyPinned(hurt);
+        }
+        setSketch(out, label);
+      }
     },
-    [flash, setSketch, setSketchLive, selection, select],
+    [flash, notifyPinned, setSketch, setSketchLive, selection, select],
   );
   /** 화살표 미세조정 묶음 — 이 동안은 되돌리기 칸을 더 쌓지 않는다 */
   const nudgeTimer = useRef<number | null>(null);
@@ -661,6 +717,21 @@ export function SketchCanvas(): JSX.Element {
     [sketchGrid, pen, pxW, vb.w, snapKinds],
   );
 
+  /**
+   * Alt 가 눌린 상태의 스냅 설정.
+   *
+   * 미리보기(pointermove)에만 Alt 를 걸어 두고 **확정하는 쪽**(pointerdown ·
+   * pointerup · 줄자 클릭 · 사각형)은 그대로 `snapOpts` 를 썼더니, 값 칸에
+   * 1743 을 보여 주고 모델에는 격자로 깎인 1700 이 들어갔다 — 눈에 보인 숫자와
+   * 모델이 다른, 가장 나쁜 종류의 어긋남이다. 미리보기와 확정이 반드시 같은
+   * 기준을 써야 한다.
+   */
+  const optsFor = useCallback(
+    (alt: boolean): SnapOptions =>
+      alt ? { ...snapOpts, grid: 0, nodeTol: 0, edgeTol: 0 } : snapOpts,
+    [snapOpts],
+  );
+
   /** 커서에서 가장 가까운 벽 위 자리를 찾는다 (문·창 배치용) */
   const findHost = useCallback(
     (raw: Pt, width: number): HostHit | null => {
@@ -761,19 +832,41 @@ export function SketchCanvas(): JSX.Element {
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      // Ctrl+Shift+M — 속성 입히기 (오토캐드의 MATCHPROP). 처음 고른 벽이 본보기.
+      // Ctrl+Shift+M (또는 Ctrl+Alt+M) — 속성 입히기 (오토캐드의 MATCHPROP).
+      // 본보기는 '커서가 올라가 있는 벽' 이다. 예전에는 '처음 고른 벽' 이었는데,
+      // 띠 선택·방 선택·연쇄 선택은 클릭 순서가 아니라 스케치 순서로 담기므로
+      // 안내문과 실제 본보기가 어긋났다. 커서로 집는 쪽이 캐드와 같고, 오른쪽
+      // 단추 메뉴의 '이 벽 속성을 …' 와도 같은 벽을 가리킨다.
       // Ctrl 이 붙은 키는 아래 가드에서 통째로 걸러지므로 그보다 앞에 둔다.
-      if (isLetter(e, 'm') && (e.ctrlKey || e.metaKey) && e.shiftKey) {
+      if (isLetter(e, 'm') && (e.ctrlKey || e.metaKey) && (e.shiftKey || e.altKey)) {
         if (e.repeat) return;
         if (dragRef.current) return;
         e.preventDefault();
-        if (selection?.kind !== 'WALLS' || selection.ids.length < 2) {
-          flash(
-            '본보기 벽을 먼저 고르고 Ctrl 클릭으로 입힐 벽을 더하세요 — 처음 고른 벽이 본보기입니다',
-          );
+        const src = hoverIdRef.current;
+        const tgt =
+          selection?.kind === 'WALLS'
+            ? selection.ids
+            : selection?.kind === 'WALL'
+              ? [selection.id]
+              : [];
+        if (!src) {
+          flash('본보기로 쓸 벽 위에 커서를 두고 Ctrl+Shift+M 하세요');
           return;
         }
-        matchPropsSel(selection.ids[0]!, selection.ids);
+        if (tgt.filter((id) => id !== src).length === 0) {
+          flash('입힐 벽을 먼저 고르세요 — Ctrl 클릭으로 여러 장을 더할 수 있습니다');
+          return;
+        }
+        matchPropsSel(src, tgt);
+        return;
+      }
+      // Tab / Shift+Tab — 커서 밑 후보를 차례로 (레빗·오토캐드 공통).
+      // 브라우저의 칸 이동을 막아야 하므로 preventDefault 한다.
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (dragRef.current) return;
+        if (tool !== 'SELECT' && tool !== 'MOVE') return;
+        e.preventDefault();
+        tabCycle(e.shiftKey);
         return;
       }
       // 떠내기·붙여넣기 — 층 복제에 쓴다.
@@ -877,7 +970,8 @@ export function SketchCanvas(): JSX.Element {
         if (d) {
           // 취소는 끌기 시작 상태로 통째로 되돌린다.
           // info.base 는 복사 끌기에서 복사본이 들어간 뒤라 그것으로 되돌리면 안 된다.
-          if (d.armed) cancelSketchEdit();
+          // **자기가 쌓은 칸만** 거둔다 (화면이동·범위선택·사각형은 쌓지 않는다).
+          if (d.pushed) cancelSketchEdit();
           dragWin.current?.();
           dragRef.current = null;
           setDragKind(null);
@@ -969,6 +1063,7 @@ export function SketchCanvas(): JSX.Element {
           return;
         }
         if (e.key === 'Enter' && typed) {
+          if (pinStop([splitAt.wallId], '나눌')) return;
           const r = splitEdge(sketch, splitAt.wallId, Number(typed));
           if ('error' in r) setSplitErr(r.error);
           else {
@@ -1021,6 +1116,13 @@ export function SketchCanvas(): JSX.Element {
         if (e.key === 'ArrowUp') d.y = step;
         if (e.key === 'ArrowDown') d.y = -step;
         if (d.x === 0 && d.y === 0) return;
+        // 고정된 벽은 화살표로도 안 움직인다 (손으로 끌 때와 같은 규칙)
+        const ids = selection.kind === 'WALLS' ? selection.ids : [selection.id];
+        const stuck = pinnedBlock(sketch, ids);
+        if (stuck) {
+          flash(stuck);
+          return;
+        }
 
         let next: Sketch | null = null;
         if (selection.kind === 'WALLS') {
@@ -1044,6 +1146,15 @@ export function SketchCanvas(): JSX.Element {
           next = pushWall(sketch, selection.id, t);
         }
         if (!next) return;
+        // 개구부·최소길이 한계에 걸려 제자리면 되돌리기 칸을 쌓지 않는다
+        // (헛칸이 쌓이면 Ctrl+Z 를 눌러도 화면이 그대로다)
+        if (sameSketch(next, sketch)) {
+          flash('여기까지입니다 — 더 밀리지 않습니다');
+          return;
+        }
+        // 화살표는 live 로 고치므로 commitWalls 를 안 지난다 — 여기서 따로 본다
+        const hurt = pinnedDisturbed(sketch, next);
+        if (hurt.length > 0) notifyPinned(hurt);
         if (nudgeTimer.current === null) beginSketchEdit('화살표 미세조정');
         else window.clearTimeout(nudgeTimer.current);
         nudgeTimer.current = window.setTimeout(() => {
@@ -1068,6 +1179,36 @@ export function SketchCanvas(): JSX.Element {
         return;
       }
       if (isLetter(e, 'f')) setView(fitView());
+      // P — 고정 (레빗의 핀). 다 잡은 벽을 실수로 끌거나 지우는 것을 막는다.
+      // 잠기는 것은 자리·길이뿐이고, 역할·단면·개구부는 그대로 고칠 수 있다.
+      if (isLetter(e, 'p')) {
+        // 두 글자 도구 별칭(WA·DE…)으로 이미 먹은 글자는 넘긴다
+        if (e.defaultPrevented) return;
+        if (e.ctrlKey || e.metaKey) return; // Ctrl+P 는 인쇄다
+        if (e.repeat) return;
+        if (dragRef.current) return;
+        const ids =
+          selection?.kind === 'WALLS'
+            ? selection.ids
+            : selection?.kind === 'WALL'
+              ? [selection.id]
+              : null;
+        if (!ids) {
+          flash('고정할 벽을 고르세요');
+          return;
+        }
+        e.preventDefault();
+        const r = useApp.getState().togglePin(ids);
+        if (r) {
+          flash(
+            r.pinned
+              ? `${r.n}매를 고정했습니다 — 자리·길이가 잠깁니다 (P 로 풀기)`
+              : `${r.n}매의 고정을 풀었습니다`,
+          );
+        }
+        return;
+      }
+
       // J — 고른 두 벽을 교점까지 늘이거나 잘라 모서리로 잇는다 (캐드의 trim/extend)
       if (isLetter(e, 'j')) {
         // 두 글자 도구 별칭(WA·DE…)으로 이미 먹은 글자는 넘긴다
@@ -1121,7 +1262,43 @@ export function SketchCanvas(): JSX.Element {
   const dragWin = useRef<(() => void) | null>(null);
   const onMoveRef = useRef<(e: PointerLike) => void>(() => undefined);
   const onUpRef = useRef<(e: PointerLike) => void>(() => undefined);
+  /**
+   * 이 끌기가 건드리게 될 벽들 — 고정(P) 검사에 쓴다.
+   *
+   * 끌기는 전부 `beginDrag` 를 지나므로 여기 한 곳에서 막으면 빠지는 길이 없다.
+   * 개구부를 벽 안에서 미끄러뜨리는 것은 벽 자리를 안 바꾸므로 뺀다 (레빗도 같다).
+   */
+  const dragTouches = (info: NonNullable<DragInfo>): string[] => {
+    switch (info.kind) {
+      case 'NODE':
+        // 절점을 끌면 그 절점에 매달린 벽이 모두 따라 움직인다
+        return sketch.edges.filter((x) => x.a === info.id || x.b === info.id).map((x) => x.id);
+      case 'MULTI':
+        // 끌면서 Ctrl 을 눌러 복사로 바꿀 수 있어, 시작 때는 옮기기로 본다.
+        // 고정된 벽을 복사하려면 Ctrl+C · Ctrl+V 를 쓴다.
+        return info.ids;
+      case 'MOVE':
+        // 누를 때 이미 Ctrl 이었으면 복사다 — 원본을 안 건드리므로 통과시킨다
+        return info.mode === 'COPY' ? [] : [info.id];
+      case 'END': {
+        // 벽 끝을 끌면 그 절점을 공유한 이웃 벽도 따라 늘어난다
+        const ids = sketch.edges
+          .filter((x) => x.a === info.nodeId || x.b === info.nodeId)
+          .map((x) => x.id);
+        return ids;
+      }
+      default:
+        return [];
+    }
+  };
+
   const beginDrag = (e: PointerLike, info: NonNullable<DragInfo>): void => {
+    // 고정된 벽은 손으로 끌 수 없다 (레빗의 핀)
+    const blocked = pinnedBlock(sketch, dragTouches(info));
+    if (blocked) {
+      flash(blocked);
+      return;
+    }
     dragWin.current?.();
     setArr(null);
     setTyped('');
@@ -1344,6 +1521,9 @@ export function SketchCanvas(): JSX.Element {
     return false;
   };
 
+  /** 복사본을 뺀 스케치를 끌기 내내 다시 쓰려고 들고 있는다 */
+  const trimmedRef = useRef<{ base: Sketch; key: string; out: Sketch } | null>(null);
+
   /**
    * 스냅 기준점 모음.
    *
@@ -1360,15 +1540,93 @@ export function SketchCanvas(): JSX.Element {
     far: boolean,
   ): SnapPoint[] => {
     if (copyIds && copyIds.length > 0 && far) {
-      let b = base;
-      for (const id of copyIds) b = removeEdge(b, id);
-      return snapAnchors(b, new Set<string>(), thicknessOf);
+      // 복사본을 뺀 스케치도 끌기 내내 같다 — 한 번 만들어 두고 다시 쓴다.
+      // 매번 새 객체를 만들면 기준점 기억(snapAnchorsCached)이 소용없어진다.
+      const key = copyIds.join(',');
+      const got = trimmedRef.current;
+      let b: Sketch;
+      if (got && got.base === base && got.key === key) b = got.out;
+      else {
+        b = base;
+        for (const id of copyIds) b = removeEdge(b, id);
+        trimmedRef.current = { base, key, out: b };
+      }
+      return snapAnchorsCached(b, EMPTY_SKIP, thicknessOf);
     }
-    return snapAnchors(base, moveNodes, thicknessOf);
+    return snapAnchorsCached(base, moveNodes, thicknessOf);
+  };
+
+  /**
+   * Tab 연쇄 선택 — 커서 밑에 겹쳐 있는 후보를 차례로 돌려 본다 (캐드 공통).
+   *
+   * 문이 얹힌 벽, 가로지르는 두 벽, 같은 줄에 맞붙은 벽은 클릭만으로는
+   * 위에 있는 것만 집힌다. 레빗·오토캐드는 그때 Tab 으로 다음 후보를 보여 준다.
+   * Shift+Tab 은 거꾸로.
+   *
+   * 후보 목록이 바뀌면(커서가 다른 자리로 갔으면) 처음부터 센다.
+   */
+  const tabRef = useRef<{ key: string; i: number }>({ key: '', i: 0 });
+  const tabCycle = (back: boolean): void => {
+    const raw = cursorRef.current;
+    if (!raw) {
+      flash('커서를 평면 위에 두고 Tab 을 누르세요');
+      return;
+    }
+    type Cand = { sel: Selection; label: string; d: number; ord: number };
+    const cands: Cand[] = [];
+    const slack = Math.max(fsRef.current(10), 15);
+    for (const sg of segs) {
+      const pr = projectOnSegment(raw, sg.a, sg.b, 1);
+      // 벽 몸 안쪽까지 후보로 본다 — 두꺼운 벽은 중심선이 멀어도 눌린 셈이다
+      const reach = slack + thicknessOf(sg.id) / 2;
+      if (pr.distance > reach) continue;
+      const edge = sketch.edges.find((x) => x.id === sg.id);
+      // 그 자리에 개구부가 있으면 개구부가 위에 있다 (클릭도 그렇게 집는다)
+      for (const o of edge?.openings ?? []) {
+        if (pr.t >= o.offset && pr.t <= o.offset + o.width) {
+          cands.push({
+            sel: { kind: 'OPENING', wallId: sg.id, id: o.id },
+            label: `${OPENING_LABEL[o.kind]} ${o.id}`,
+            d: pr.distance,
+            ord: 0,
+          });
+        }
+      }
+      cands.push({ sel: { kind: 'WALL', id: sg.id }, label: `벽 ${sg.id}`, d: pr.distance, ord: 1 });
+    }
+    if (cands.length === 0) {
+      flash('커서 밑에 고를 것이 없습니다');
+      return;
+    }
+    cands.sort((a, b) => a.d - b.d || a.ord - b.ord || a.label.localeCompare(b.label));
+    const idOf = (q: Selection): string =>
+      q?.kind === 'OPENING' ? `o:${q.wallId}:${q.id}` : q?.kind === 'WALL' ? `w:${q.id}` : '';
+    const key = cands.map((c) => idOf(c.sel)).join('|');
+    const here = cands.findIndex((c) => idOf(c.sel) === idOf(selection));
+    const step = back ? -1 : 1;
+    const from = tabRef.current.key === key ? tabRef.current.i : here;
+    const n = cands.length;
+    const i = ((from + step) % n + n) % n;
+    tabRef.current = { key, i };
+    select(cands[i]!.sel);
+    flash(`${cands[i]!.label} (${i + 1}/${n})`);
+  };
+
+  /**
+   * 고정된 벽이 끼어 있으면 그 작업을 하지 않고 까닭을 알린다.
+   *
+   * 키와 우클릭 메뉴가 같은 함수를 지나므로, 함수 머리에서 한 번만 막으면
+   * 두 길이 함께 막힌다 — 키마다 따로 적으면 반드시 하나가 빠진다.
+   */
+  const pinStop = (ids: string[], what = '움직일'): boolean => {
+    const msg = pinnedBlock(useApp.getState().settings.sketch, ids, what);
+    if (msg) flash(msg);
+    return !!msg;
   };
 
   /** 두 벽을 모서리로 잇는다 (J · 우클릭 메뉴) */
   const joinCorner = (id1: string, id2: string): void => {
+    if (pinStop([id1, id2], '이을')) return;
     const r = cornerEdges(useApp.getState().settings.sketch, id1, id2);
     if ('error' in r) {
       flash(r.error);
@@ -1382,6 +1640,8 @@ export function SketchCanvas(): JSX.Element {
 
   /** 고른 벽을 뒤집는다 (G · Shift+G · Ctrl+G) */
   const mirrorSel = (ids: string[], axis: 'X' | 'Y', copy: boolean): void => {
+    // 대칭 복사(copy)는 원본을 안 건드리므로 통과시킨다
+    if (!copy && pinStop(ids, '뒤집을')) return;
     const sk = useApp.getState().settings.sketch;
     const b = edgesBounds(sk, ids);
     if (!b) {
@@ -1448,6 +1708,7 @@ export function SketchCanvas(): JSX.Element {
 
   /** 고른 벽을 90° 돌린다 (Q · Shift+Q) */
   const rotateSel = (ids: string[], turns: 1 | -1): void => {
+    if (pinStop(ids, '돌릴')) return;
     const sk = useApp.getState().settings.sketch;
     const b = edgesBounds(sk, ids);
     if (!b) {
@@ -1492,6 +1753,7 @@ export function SketchCanvas(): JSX.Element {
 
   /** 고른 벽들을 한 줄로 맞춘다 (A · Shift+A · 우클릭 메뉴) */
   const alignSel = (ids: string[], mode: 'MIN' | 'MAX' | 'CENTER'): void => {
+    if (pinStop(ids, '맞출')) return;
     const axis = axisOfSel(ids);
     if (!axis) {
       flash('가로끼리 또는 세로끼리 고르세요 — 섞여 있으면 어디에 맞출지 정할 수 없습니다');
@@ -1542,6 +1804,7 @@ export function SketchCanvas(): JSX.Element {
 
   /** 고른 벽들의 간격을 고르게 벌린다 (우클릭 메뉴) */
   const distributeSel = (ids: string[]): void => {
+    if (pinStop(ids, '벌릴')) return;
     const axis = axisOfSel(ids);
     if (!axis) {
       flash('가로끼리 또는 세로끼리 고르세요 — 섞여 있으면 간격을 잴 수 없습니다');
@@ -1567,6 +1830,10 @@ export function SketchCanvas(): JSX.Element {
     const seg0 = now ? segments(sk).find((x) => x.id === d.id) : null;
     if (!Number.isFinite(v) || v <= 0 || (seg0 && Math.abs(dist(seg0.a, seg0.b) - v) < 0.5)) {
       setDimEdit(null); // 빈칸이거나 바뀐 것이 없다 — 조용히 닫는다
+      return;
+    }
+    if (pinStop([d.id], '길이를 바꿀')) {
+      setDimEdit(null);
       return;
     }
     // 속성 패널의 '고정할 끝'과 같은 값을 쓴다 (설정이 한 군데만 듣는 일이 없도록)
@@ -1597,6 +1864,8 @@ export function SketchCanvas(): JSX.Element {
       // Ctrl+Z 를 누르기 전에 무엇이 취소될지 보인다.
       if (d.info.kind !== 'PAN' && d.info.kind !== 'BAND' && d.info.kind !== 'RECT') {
         beginSketchEdit(DRAG_LABEL[d.info.kind]);
+        d.pushed = true;
+        d.pushedAt = useApp.getState().settings.sketch;
       }
     }
 
@@ -1620,7 +1889,7 @@ export function SketchCanvas(): JSX.Element {
     }
 
     if (d?.info.kind === 'RECT') {
-      const sr2 = snap(sketch, raw, { ...snapOpts, from: null, ortho: false });
+      const sr2 = snap(sketch, raw, { ...optsFor(e.altKey), from: null, ortho: false });
       setRect({ a: d.info.a, b: sr2.point });
       return;
     }
@@ -1666,6 +1935,13 @@ export function SketchCanvas(): JSX.Element {
       }
       setSplitAt(best);
       if (best) {
+        // 미리보기에서는 상태줄을 울리지 않는다 — 포인터가 움직일 때마다
+        // 같은 말을 다시 띄우면 깜박거린다. 나누기 칸의 안내문으로만 보여 준다.
+        const stuck = pinnedBlock(sketch, [best.wallId], '나눌');
+        if (stuck) {
+          setSplitErr(stuck);
+          return;
+        }
         const r = splitEdge(sketch, best.wallId, best.station);
         setSplitErr('error' in r ? r.error : null);
       } else setSplitErr(null);
@@ -1682,9 +1958,7 @@ export function SketchCanvas(): JSX.Element {
     // Alt 는 어디서나 "스냅·격자 무시" 로 같게 둔다 — 끌기 종류마다 다르면
     // 손이 기억할 수 없다. 격자·절점·변 스냅만 끄고 직교(Shift)는 그대로.
     const freeSnap = e.altKey;
-    const liveOpts = freeSnap
-      ? { ...snapOpts, grid: 0, nodeTol: 0, edgeTol: 0 }
-      : snapOpts;
+    const liveOpts = optsFor(freeSnap);
     const sr = snap(
       sketch,
       raw,
@@ -1704,7 +1978,7 @@ export function SketchCanvas(): JSX.Element {
       const cur = nodePt(sketch, info.id);
       if (freeSnap) setSnapHits([]);
       else if (cur) {
-        const anchors = snapAnchors(sketch, new Set([info.id]), thicknessOf);
+        const anchors = snapAnchorsCached(sketch, skipSet(info.id), thicknessOf);
         const r = snapTranslation(
           [cur],
           anchors,
@@ -1738,7 +2012,41 @@ export function SketchCanvas(): JSX.Element {
       const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
       const t = (raw.x - other.x) * u.x + (raw.y - other.y) * u.y;
       const gridNow = freeSnap ? 0 : sketchGrid;
-      let g = gridNow > 0 ? Math.round(t / gridNow) * gridNow : t;
+      // 객체 스냅 — 벽 끝도 다른 벽의 기준점에 물려야 한다. 끝을 늘려 옆 벽
+      // 면에 딱 맞추는 건 평면에서 가장 흔한 손짓인데, 예전에는 격자뿐이라
+      // 격자에 안 맞는 자리(벽 두께 140 등)에는 눈대중으로 맞출 수밖에 없었다.
+      // 축 하나 위를 가므로 M 끌기·3D 벽 밀기와 같은 규칙(snapAlongAxis)을 쓴다.
+      //
+      // 단, **아직 안 움직인** 상태에서는 물리면 안 된다. 끌기 시작 자리에는
+      // 이웃 벽(끝점을 공유해 함께 늘어나는 벽)의 면 기준점이 반 두께 옆에
+      // 그대로 남아 있어, 손을 조금 떼자마자 원래 길이로 되끌려 간다.
+      // M 끌기 쪽에 이미 같은 문턱이 있다.
+      if (d.t0 === undefined) {
+        const node0 = info.nodeId === edge.a ? seg.a : seg.b;
+        d.t0 = (node0.x - other.x) * u.x + (node0.y - other.y) * u.y;
+      }
+      const t0 = d.t0;
+      const MIN_PUSH = Math.max(sketchGrid, 20);
+      let g: number;
+      let hit = false;
+      if (!freeSnap && Math.abs(t - t0) > MIN_PUSH) {
+        // 끌리는 벽 자신의 기준점은 길이가 바뀌는 동안 모두 헛값이라 뺀다
+        const anchors = snapAnchorsCached(sketch, skipSet(edge.a, edge.b), thicknessOf);
+        const r = snapAlongAxis([{ x: other.x, y: other.y }], anchors, u, t, joinTol, snapKinds);
+        if (r.hits.length > 0) {
+          g = r.t;
+          hit = true;
+          setSnapHits(r.hits);
+        } else {
+          g = t;
+          setSnapHits([]);
+        }
+      } else {
+        g = t;
+        setSnapHits([]);
+      }
+      // 격자는 객체 스냅에 밀린다 (캐드 공통)
+      if (!hit) g = gridNow > 0 ? Math.round(t / gridNow) * gridNow : t;
       const lmin = minWallLength(edge);
       const sgn = g < 0 ? -1 : 1;
       if (Math.abs(g) < lmin) {
@@ -1916,7 +2224,7 @@ export function SketchCanvas(): JSX.Element {
         const MIN_PUSH = Math.max(sketchGrid, 20);
         if (!info.noSnap && Math.abs(rawT) > MIN_PUSH) {
           const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id));
-          const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]), thicknessOf);
+          const anchors = snapAnchorsCached(info.base, skipSet(e0.a, e0.b), thicknessOf);
           const r = snapAlongAxis(mv, anchors, nv, t, joinTol, snapKinds);
           // 스냅이 끌던 방향을 뒤집어 버리면 쓰지 않는다 — 오른쪽으로 끄는데
           // 왼쪽 기준점에 붙으면 손과 화면이 어긋난다.
@@ -2009,13 +2317,13 @@ export function SketchCanvas(): JSX.Element {
 
     if (tool === 'RECT') {
       capture(svgRef.current, e.pointerId);
-      const sr = snap(sketch, raw, { ...snapOpts, from: null, ortho: false });
+      const sr = snap(sketch, raw, { ...optsFor(e.altKey), from: null, ortho: false });
       beginDrag(e, { kind: 'RECT', a: sr.point });
       return;
     }
 
     if (tool === 'WALL') {
-      const sr = snap(sketch, raw, snapOpts);
+      const sr = snap(sketch, raw, optsFor(e.altKey));
       penDownRef.current = { x: e.clientX, y: e.clientY };
       if (!pen) {
         setPen(sr.point);
@@ -2044,6 +2352,7 @@ export function SketchCanvas(): JSX.Element {
 
     if (tool === 'SPLIT') {
       if (!splitAt) return;
+      if (pinStop([splitAt.wallId], '나눌')) return;
       const r = splitEdge(sketch, splitAt.wallId, splitAt.station);
       if ('error' in r) {
         setSplitErr(r.error);
@@ -2067,7 +2376,10 @@ export function SketchCanvas(): JSX.Element {
     }
 
     if (tool === 'TAPE') {
-      const sr = snap(sketch, raw, { ...snapOpts, from: tape && !tape.done ? tape.a : null });
+      const sr = snap(sketch, raw, {
+        ...optsFor(e.altKey),
+        from: tape && !tape.done ? tape.a : null,
+      });
       if (!tape || tape.done) setTape({ a: sr.point, b: sr.point, done: false });
       else setTape({ a: tape.a, b: sr.point, done: true });
       return;
@@ -2117,7 +2429,7 @@ export function SketchCanvas(): JSX.Element {
         e.clientY - penDownRef.current.y,
       );
       if (moved >= DRAG_THRESHOLD) {
-        const sr = snap(sketch, toWorld(e), snapOpts);
+        const sr = snap(sketch, toWorld(e), optsFor(e.altKey));
         if (dist(pen, sr.point) > 1) {
           commitWalls(addEdge(sketch, pen, sr.point, joinTol), false, undefined, '벽 그리기');
           setPen(sr.kind === 'NODE' ? null : sr.point);
@@ -2192,8 +2504,13 @@ export function SketchCanvas(): JSX.Element {
       const id = d.info.id;
       const node = sketch.nodes.find((n) => n.id === id);
       if (d.armed) {
-        // 다른 절점 위에 놓았으면 합친다
-        if (node) {
+        // 다른 절점 위에 놓았으면 합친다.
+        //
+        // 이것도 꼭지점 스냅이다 — 끌면서는 스냅 설정과 Alt 를 지키면서 뗄 때만
+        // 60mm 안을 말없이 합치면, "스냅 껐는데 절점이 먹혔다" 가 된다.
+        // 꼭지점 스냅을 껐거나 Alt 를 누른 채 뗐으면 합치지 않는다.
+        const mergeOk = useApp.getState().snapKinds.vertex && !e.altKey;
+        if (node && mergeOk) {
           const other = sketch.nodes.find(
             (n) => n.id !== id && dist({ x: n.x, y: n.y }, { x: node.x, y: node.y }) <= 60,
           );
@@ -2246,6 +2563,19 @@ export function SketchCanvas(): JSX.Element {
     ) {
       commitWalls(useApp.getState().settings.sketch, true);
     }
+    // 아무것도 안 바뀐 끌기는 되돌리기 칸을 차지하지 않는다.
+    // (가로벽을 가로로 끌면 법선 성분이 0 이라 제자리다. 그래도 칸이 쌓여
+    //  Ctrl+Z 를 눌러도 화면이 그대로인 '헛칸'이 생겼고, 80칸 제한에서
+    //  정작 되돌려야 할 조작을 밀어냈다. 레빗·캐드의 되돌리기 목록에는
+    //  결과 없는 조작이 올라오지 않는다.)
+    if (d?.pushed && d.pushedAt) {
+      const now = useApp.getState().settings.sketch;
+      if (sameSketch(now, d.pushedAt)) cancelSketchEdit();
+      else {
+        const hurt = pinnedDisturbed(d.pushedAt, now);
+        if (hurt.length > 0) notifyPinned(hurt);
+      }
+    }
     dragRef.current = null;
     setDragKind(null);
   };
@@ -2276,8 +2606,9 @@ export function SketchCanvas(): JSX.Element {
     if (e.button !== 0) return;
     if (tool === 'ERASE') {
       e.stopPropagation();
-      setSketch(removeEdge(sketch, id), '벽 삭제');
-      select(null);
+      // 지워졌으면 deleteWalls 가 선택도 비운다. 고정에 막혔으면 그대로 둔다.
+      const msg = useApp.getState().deleteWalls([id]);
+      if (msg) flash(msg);
       return;
     }
     if (e.button !== 0) return;
@@ -2420,7 +2751,7 @@ export function SketchCanvas(): JSX.Element {
   const selSpace = selection?.kind === 'SPACE' ? selection.id : null;
 
   return (
-    <div className="plan">
+    <div className="plan" data-numkeys="1">
       <svg
         ref={svgRef}
         viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
@@ -2581,9 +2912,35 @@ export function SketchCanvas(): JSX.Element {
                   stroke="transparent" strokeWidth={Math.max(th, fs(14))}
                   style={{ cursor: tool === 'ERASE' ? 'not-allowed' : tool === 'SELECT' ? 'move' : 'crosshair' }}
                   onPointerDown={(e) => onWallDown(e, seg.id)}
-                  onPointerEnter={() => setHoverId(seg.id)}
-                  onPointerLeave={() => setHoverId(null)}
+                  onPointerEnter={() => hoverWall(seg.id)}
+                  onPointerLeave={() => hoverWall(null)}
                 />
+
+                {/*
+                  고정 표식 — 레빗의 핀처럼 그 벽 위에 작은 압정을 올린다.
+                  표식이 없으면 왜 안 움직이는지 알 길이 없다.
+                  글자(🔒)는 테마·폰트에 따라 들쭉날쭉하므로 도형으로 그린다.
+                */}
+                {edge.pinned && (
+                  <g className="pin-mark" style={{ pointerEvents: 'none' }}>
+                    <circle
+                      cx={(seg.a.x + seg.b.x) / 2 + n.x * fs(11)}
+                      cy={(seg.a.y + seg.b.y) / 2 + n.y * fs(11)}
+                      r={fs(4.2)}
+                      fill={p.status.warning}
+                      stroke={p.surface}
+                      strokeWidth={fs(1.2)}
+                    />
+                    <line
+                      x1={(seg.a.x + seg.b.x) / 2 + n.x * fs(11)}
+                      y1={(seg.a.y + seg.b.y) / 2 + n.y * fs(11)}
+                      x2={(seg.a.x + seg.b.x) / 2}
+                      y2={(seg.a.y + seg.b.y) / 2}
+                      stroke={p.status.warning}
+                      strokeWidth={fs(1.6)}
+                    />
+                  </g>
+                )}
 
                 {/* 개구부 — 캐드 기호 */}
                 {edge.openings.map((o) => {
@@ -3267,7 +3624,10 @@ export function SketchCanvas(): JSX.Element {
           <span className="cs-snap">{SNAP_LABEL[snapHits[0]!.kind]}</span>
         ) : (
           hover &&
-          (hover.kind === 'NODE' || hover.kind === 'MID' || hover.kind === 'EDGE') && (
+          (hover.kind === 'NODE' ||
+            hover.kind === 'MID' ||
+            hover.kind === 'CROSS' ||
+            hover.kind === 'EDGE') && (
             <span className="cs-snap">{SNAP_LABEL[hover.kind]}</span>
           )
         )}
@@ -3378,6 +3738,26 @@ export function SketchCanvas(): JSX.Element {
                 });
               }
               if (selIds.length > 0) {
+                // 고정 — 맨 위 가까이에 둔다. 왜 안 움직이는지 찾을 때 제일 먼저 본다.
+                const allPinned = selIds.every(
+                  (id) => sketch.edges.find((x) => x.id === id)?.pinned,
+                );
+                items.push({
+                  label: allPinned
+                    ? `고정 풀기 (${selIds.length}매)`
+                    : `고정 (${selIds.length}매)`,
+                  hint: 'P',
+                  run: () => {
+                    const r = useApp.getState().togglePin(selIds);
+                    if (r) {
+                      flash(
+                        r.pinned
+                          ? `${r.n}매를 고정했습니다 — 자리·길이가 잠깁니다 (P 로 풀기)`
+                          : `${r.n}매의 고정을 풀었습니다`,
+                      );
+                    }
+                  },
+                });
                 items.push({
                   label: '좌우 뒤집기',
                   hint: 'G',
@@ -3429,10 +3809,8 @@ export function SketchCanvas(): JSX.Element {
                   label: `${selIds.length}매 지우기`,
                   hint: 'Delete',
                   run: () => {
-                    let next = sketch;
-                    for (const id of selIds) next = removeEdge(next, id);
-                    setSketch(next, `벽 ${selIds.length}매 삭제`);
-                    select(null);
+                    const msg = useApp.getState().deleteWalls(selIds);
+                    if (msg) flash(msg);
                   },
                 });
               }

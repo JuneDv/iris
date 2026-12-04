@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { carryRoomNames, detectRooms } from '../src/core/sketch/rooms';
 import {
   addEdge,
+  isPinned,
+  sameSketch,
+  pinnedBlock,
+  setPinned,
   faces,
   healCrossings,
   autoRole,
@@ -661,6 +665,67 @@ describe('스냅 설정 (OSNAP)', () => {
     expect(
       snap(s, { x: 20, y: 0 }, { ...o, kinds: { ...ALL_SNAPS, vertex: false, mid: false } }).kind,
     ).toBe('EDGE');
+  });
+
+  it('점 스냅을 다 꺼도 축 정렬은 산다', () => {
+    const s = twoRows();
+    const anchors = snapAnchors(s, new Set());
+    const want = { x: 3950, y: 2500 };
+    const r = snapTranslation([{ x: 0, y: 0 }], anchors, want, 120, {
+      vertex: false,
+      mid: false,
+      cross: false,
+      edge: false,
+      align: true,
+    });
+    // 기준점의 '종류' 는 축 정렬과 상관이 없다 — 같은 X·Y 인지만 본다
+    expect(r.hits.some((h) => h.kind === 'ALIGN_X')).toBe(true);
+    expect(r.delta.x).toBeCloseTo(4000, 6);
+  });
+
+  it('밀기(한 축) 에서도 축 정렬만 켜 두면 산다', () => {
+    const s = twoRows();
+    const e = s.edges[0]!;
+    const mv = wallSnapPoints(s, e.id, 140);
+    const anchors = snapAnchors(s, new Set([e.a, e.b]), () => 140);
+    const r = snapAlongAxis(mv, anchors, { x: 0, y: 1 }, 2900, 200, {
+      vertex: false,
+      mid: false,
+      cross: false,
+      edge: false,
+      align: true,
+    });
+    expect(r.hits.every((h) => h.kind === 'ALIGN_X' || h.kind === 'ALIGN_Y')).toBe(true);
+  });
+
+  it('그리면서도 가상 교차점(×)에 붙는다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    // ㄴ 자로 떨어져 있는 두 벽. 늘리면 (6000, 0) 에서 만난다.
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 6000, y: 2000 }, { x: 6000, y: 5000 });
+    const o = { grid: 0, ortho: false, nodeTol: 150, edgeTol: 100, from: null };
+    const hit = snap(s, { x: 6040, y: 60 }, o);
+    expect(hit.kind).toBe('CROSS');
+    expect(hit.point.x).toBeCloseTo(6000, 6);
+    expect(hit.point.y).toBeCloseTo(0, 6);
+    // 교차점만 끄면 안 걸린다
+    const off = snap(s, { x: 6040, y: 60 }, { ...o, kinds: { ...ALL_SNAPS, cross: false } });
+    expect(off.kind).not.toBe('CROSS');
+  });
+
+  it('이미 절점인 자리는 교차점(×)으로 두 번 세지 않는다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 3000 });
+    const o = { grid: 0, ortho: false, nodeTol: 150, edgeTol: 100, from: null };
+    // 모서리는 ○(절점)이다
+    expect(snap(s, { x: 4020, y: 20 }, o).kind).toBe('NODE');
+    // 꼭지점을 꺼도 그 자리를 ×로 둔갑시키지 않는다
+    expect(
+      snap(s, { x: 4020, y: 20 }, { ...o, kinds: { ...ALL_SNAPS, vertex: false } }).kind,
+    ).not.toBe('CROSS');
   });
 
   it('밀기(한 축) 스냅도 설정을 따른다', () => {
@@ -1619,5 +1684,75 @@ describe('중심선 점과 면 점을 섞어 물리지 않는다', () => {
     // 분류가 없는 날 점이므로 면 위 기준점에도 붙는다
     const r = snapTranslation([{ x: 0, y: 0 }], anchors, { x: 0, y: 70 }, 120);
     expect(r.hits.length).toBeGreaterThan(0);
+  });
+});
+
+describe('고정 (pin)', () => {
+  const two = (): Sketch => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 3000 });
+    return s;
+  };
+
+  it('켜고 끈다', () => {
+    const s = two();
+    const id = s.edges[0]!.id;
+    expect(isPinned(s, id)).toBe(false);
+    const on = setPinned(s, [id], true);
+    expect(isPinned(on, id)).toBe(true);
+    // 끈 뒤에는 필드가 남지 않는다 (저장한 평면이 깔끔하도록)
+    const off = setPinned(on, [id], false);
+    expect(isPinned(off, id)).toBe(false);
+    expect(off.edges[0]!.pinned).toBeUndefined();
+    // 다른 벽은 건드리지 않는다
+    expect(isPinned(on, s.edges[1]!.id)).toBe(false);
+  });
+
+  it('막을 때 몇 매가 걸렸는지 알려 준다', () => {
+    const s0 = two();
+    const ids = s0.edges.map((e) => e.id);
+    expect(pinnedBlock(s0, ids)).toBeNull();
+    const one = setPinned(s0, [ids[0]!], true);
+    expect(pinnedBlock(one, ids)).toContain(ids[0]!);
+    const both = setPinned(s0, ids, true);
+    expect(pinnedBlock(both, ids)).toContain('2매');
+    // 쓰임말이 들어간다 — "지울 수 없습니다" / "움직일 수 없습니다"
+    expect(pinnedBlock(both, ids, '지울')).toContain('지울 수 없습니다');
+  });
+
+  it('복사본은 고정을 물려받지 않는다', () => {
+    const s0 = setPinned(two(), [two().edges[0]!.id], true);
+    const id = s0.edges[0]!.id;
+    expect(isPinned(s0, id)).toBe(true);
+    const d1 = duplicateEdge(s0, id, 0, 2000);
+    expect(isPinned(d1.sketch, d1.edgeId)).toBe(false);
+    const d2 = duplicateEdges(s0, [id], 0, 4000);
+    expect(d2.edgeIds.every((x) => !isPinned(d2.sketch, x))).toBe(true);
+  });
+
+  it('나뉘어도 두 쪽 모두 고정이 남는다 (교차 정리로 나뉠 수 있다)', () => {
+    const s0 = setPinned(two(), [two().edges[0]!.id], true);
+    const r = splitEdge(s0, s0.edges[0]!.id, 2000);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.edgeIds.every((x) => isPinned(r.sketch, x))).toBe(true);
+  });
+
+  it('고정만 바뀌어도 같은 평면으로 보지 않는다 (되돌리기 한 칸이어야 한다)', () => {
+    const s0 = two();
+    const s1 = setPinned(s0, [s0.edges[0]!.id], true);
+    expect(sameSketch(s0, s1)).toBe(false);
+    expect(sameSketch(s1, setPinned(s0, [s0.edges[0]!.id], true))).toBe(true);
+  });
+
+  it('속성 입히기는 고정을 옮기지 않는다', () => {
+    let s0 = two();
+    s0 = updateEdge(s0, s0.edges[0]!.id, { role: 'INTERIOR_BEARING' });
+    s0 = setPinned(s0, [s0.edges[0]!.id], true);
+    const r = matchEdgeProps(s0, s0.edges[0]!.id, [s0.edges[1]!.id]);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.sketch.edges[1]!.role).toBe('INTERIOR_BEARING');
+    expect(isPinned(r.sketch, s0.edges[1]!.id)).toBe(false);
   });
 });

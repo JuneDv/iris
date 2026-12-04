@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { detectRooms, autoName } from '../core/sketch/rooms';
 import {
   exteriorEdgeIds,
-  removeEdge,
   setEdgeLength,
   splitEdge,
   updateEdge,
@@ -22,6 +21,18 @@ import { Check, Field, Num, Select, Text } from './Controls';
 import { useApp, TOOL_LABEL, type BimTool } from './store';
 import { palette } from './theme';
 import { OPENING } from '../core/kds/code-data';
+
+/**
+ * 역할·단면을 비워 두면(undefined) 자동판정이다 — 캐드의 ByLayer 와 같은 자리.
+ * `<select>` 는 undefined 를 담을 수 없으니 이 자리표를 쓴다.
+ */
+const AUTO = '__AUTO__';
+
+const ROLE_LABEL: Record<WallRole, string> = {
+  EXTERIOR_BEARING: '외벽 내력벽',
+  INTERIOR_BEARING: '내부 내력벽',
+  PARTITION: '칸막이벽',
+};
 
 const TOOL_ICON: Record<BimTool, string> = {
   SELECT: '↖',
@@ -68,6 +79,14 @@ const TOOL_KEY: Record<BimTool, string> = {
 };
 
 export function Ribbon(): JSX.Element {
+  const notice = useApp((st) => st.notice);
+  const notify = useApp((st) => st.notify);
+  // 알림은 잠깐만 띄운다 — 지나간 말이 화면에 붙어 있으면 지금 상태로 읽힌다
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => notify(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [notice, notify]);
   const {
     tool,
     setTool,
@@ -142,6 +161,14 @@ export function Ribbon(): JSX.Element {
       // 치던 중이라 칸이 스스로 처리한 경우는 defaultPrevented 로 알려 온다.
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z' && !ev.defaultPrevented) {
         ev.preventDefault();
+        // 끌고 있는 중에는 되돌리지 않는다.
+        //
+        // 예전에는 끌는 도중 Ctrl+Z 가 `beginSketchEdit` 이 쌓아 둔 칸을 먹었다.
+        // 손은 아직 끌고 있으니 끌기는 그대로 끝나는데(뗄 때는 live 라 새 칸을
+        // 쌓지 않는다) 그 칸이 없어, **그 끌기를 영원히 되돌릴 수 없고** 다음
+        // Ctrl+Z 는 그 앞의 조작(예: 벽 그리기)을 취소해 벽이 사라졌다.
+        // 먼저 Esc 로 끌기를 끊어야 한다.
+        if (useApp.getState().hold) return;
         if (ev.shiftKey) useApp.getState().redoSketch();
         else useApp.getState().undoSketch();
         return;
@@ -159,11 +186,11 @@ export function Ribbon(): JSX.Element {
         const sk = useApp.getState().settings.sketch;
         if (!sel) return;
         ev.preventDefault();
-        if (sel.kind === 'WALL') useApp.getState().setSketch(removeEdge(sk, sel.id), '벽 삭제');
-        else if (sel.kind === 'WALLS') {
-          let next = sk;
-          for (const id of sel.ids) next = removeEdge(next, id);
-          useApp.getState().setSketch(next, `벽 ${sel.ids.length}매 삭제`);
+        if (sel.kind === 'WALL' || sel.kind === 'WALLS') {
+          // 고정된 벽은 지워지지 않는다. 막혔으면 선택도 그대로 둔다.
+          const msg = useApp.getState().deleteWalls(sel.kind === 'WALL' ? [sel.id] : sel.ids);
+          if (msg) useApp.getState().notify(msg);
+          return;
         } else if (sel.kind === 'OPENING') {
           const edge = sk.edges.find((x) => x.id === sel.wallId);
           if (edge) {
@@ -386,6 +413,12 @@ export function Ribbon(): JSX.Element {
               <em>mm</em>
             </label>
           </>
+        )}
+
+        {notice && (
+          <span className="rib-notice" title="알림">
+            {notice}
+          </span>
         )}
 
         {(tool === 'SELECT' || tool === 'SPACE' || tool === 'ERASE') && (
@@ -759,7 +792,10 @@ export function PropertiesPanel(): JSX.Element {
 
   if (selection.kind === 'WALLS') {
     const ids = selection.ids;
-    const bulk = (q: { role?: WallRole; studSection?: SectionId }): void => {
+    const bulk = (q: {
+      role?: WallRole | undefined;
+      studSection?: SectionId | undefined;
+    }): void => {
       let next = sketch;
       for (const id of ids) next = updateEdge(next, id, q);
       setSketch(next, `벽 ${ids.length}매 속성`);
@@ -771,36 +807,53 @@ export function PropertiesPanel(): JSX.Element {
           <p className="note">{ids.join(', ')}</p>
           <Field label="역할 일괄 변경">
             <Select
-              value={'' as WallRole | ''}
+              value={''}
               options={[
-                { value: '' as const, label: '선택…' },
-                { value: 'EXTERIOR_BEARING' as WallRole, label: '외벽 내력벽' },
-                { value: 'INTERIOR_BEARING' as WallRole, label: '내부 내력벽' },
-                { value: 'PARTITION' as WallRole, label: '칸막이벽' },
+                { value: '', label: '선택…' },
+                { value: AUTO, label: '자동 (바깥쪽이면 외벽)' },
+                { value: 'EXTERIOR_BEARING', label: '외벽 내력벽' },
+                { value: 'INTERIOR_BEARING', label: '내부 내력벽' },
+                { value: 'PARTITION', label: '칸막이벽' },
               ]}
-              onChange={(v) => v && bulk({ role: v as WallRole })}
+              onChange={(v) => v && bulk({ role: v === AUTO ? undefined : (v as WallRole) })}
             />
           </Field>
           <Field label="단면 일괄 변경">
             <Select
-              value={'' as SectionId | ''}
+              value={''}
               options={[
-                { value: '' as const, label: '선택…' },
+                { value: '', label: '선택…' },
+                { value: AUTO, label: '자동 (외벽 2×6 · 그 외 2×4)' },
                 ...WALL_SECTIONS.map((id) => ({
-                  value: id,
+                  value: id as string,
                   label: `${SECTIONS[id]!.nominal} (${SECTIONS[id]!.b}×${SECTIONS[id]!.d})`,
                 })),
               ]}
-              onChange={(v) => v && bulk({ studSection: v as SectionId })}
+              onChange={(v) =>
+                v && bulk({ studSection: v === AUTO ? undefined : (v as SectionId) })
+              }
             />
           </Field>
           <button
             type="button"
             onClick={() => {
-              let next = sketch;
-              for (const id of ids) next = removeEdge(next, id);
-              setSketch(next, `벽 ${ids.length}매 삭제`);
-              select(null);
+              const r = useApp.getState().togglePin(ids);
+              if (r) {
+                useApp
+                  .getState()
+                  .notify(r.pinned ? `${r.n}매를 고정했습니다` : `${r.n}매의 고정을 풀었습니다`);
+              }
+            }}
+          >
+            {ids.every((id) => sketch.edges.find((e) => e.id === id)?.pinned)
+              ? `고정 풀기 (${ids.length}매)`
+              : `고정 (${ids.length}매)`}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const msg = useApp.getState().deleteWalls(ids);
+              if (msg) useApp.getState().notify(msg);
             }}
           >
             {ids.length}매 모두 삭제
@@ -827,7 +880,9 @@ export function PropertiesPanel(): JSX.Element {
       setSketch(updateEdge(sketch, edge.id, q), '벽 속성');
     // 평면·3D·물량은 외벽 자동판정을 쓴다. 패널도 같은 기준으로 보여야
     // "패널은 2×6 외벽인데 도면은 2×4 칸막이" 같은 어긋남이 안 생긴다.
-    const role = edge.role ?? (exteriorEdgeIds(sketch).has(edge.id) ? 'EXTERIOR_BEARING' : 'PARTITION');
+    const role: WallRole =
+      edge.role ?? (exteriorEdgeIds(sketch).has(edge.id) ? 'EXTERIOR_BEARING' : 'PARTITION');
+    const autoSection: SectionId = role === 'EXTERIOR_BEARING' ? '2x6' : '2x4';
 
     const byKind = new Map<string, number>();
     for (const m of members) {
@@ -870,6 +925,10 @@ export function PropertiesPanel(): JSX.Element {
               <button
                 type="button"
                 onClick={() => {
+                  if (edge.pinned) {
+                    setLenErr('고정된 벽입니다 — 나눌 수 없습니다 (P 로 고정 풀기)');
+                    return;
+                  }
                   const r = splitEdge(sketch, edge.id, splitStation);
                   if ('error' in r) setLenErr(r.error);
                   else {
@@ -883,28 +942,57 @@ export function PropertiesPanel(): JSX.Element {
               </button>
             </span>
           </Field>
-          <Field label="역할">
+          <Check
+            checked={edge.pinned === true}
+            onChange={() => {
+              const r = useApp.getState().togglePin([edge.id]);
+              if (r) useApp.getState().notify(r.pinned ? '고정했습니다 (P)' : '고정을 풀었습니다 (P)');
+            }}
+            label="고정 — 자리·길이를 잠근다 (P · 레빗의 핀)"
+          />
+          {/*
+            역할·단면은 비워 두면 자동판정이다 (바깥 테두리면 외벽, 외벽이면 2×6).
+            예전에는 자동 상태에서도 판정 결과가 그냥 골라진 것처럼 보여서,
+            '자동' 으로 되돌릴 길도 없고 지금이 자동인지도 알 수 없었다.
+            캐드의 ByLayer 와 같은 첫 칸을 둔다.
+          */}
+          <Field label="역할" hint={edge.role === undefined ? '자동판정 중' : '직접 지정'}>
             <Select
-              value={role}
+              value={edge.role ?? AUTO}
               options={[
-                { value: 'EXTERIOR_BEARING' as WallRole, label: '외벽 내력벽 (전단벽)' },
-                { value: 'INTERIOR_BEARING' as WallRole, label: '내부 내력벽' },
-                { value: 'PARTITION' as WallRole, label: '칸막이벽' },
+                { value: AUTO, label: `자동 — 지금은 ${ROLE_LABEL[role]}` },
+                { value: 'EXTERIOR_BEARING', label: '외벽 내력벽 (전단벽)' },
+                { value: 'INTERIOR_BEARING', label: '내부 내력벽' },
+                { value: 'PARTITION', label: '칸막이벽' },
               ]}
-              onChange={(v) => patchEdge({ role: v })}
+              onChange={(v) => patchEdge({ role: v === AUTO ? undefined : (v as WallRole) })}
             />
           </Field>
-          <Field label="스터드 단면">
+          <Field
+            label="스터드 단면"
+            hint={edge.studSection === undefined ? '자동판정 중' : '직접 지정'}
+          >
             <Select
-              value={edge.studSection ?? (role === 'EXTERIOR_BEARING' ? '2x6' : '2x4')}
-              options={WALL_SECTIONS.map((id) => ({
-                value: id,
-                label: `${SECTIONS[id]!.nominal} (${SECTIONS[id]!.b}×${SECTIONS[id]!.d})`,
-              }))}
-              onChange={(v) => patchEdge({ studSection: v })}
+              value={edge.studSection ?? AUTO}
+              options={[
+                { value: AUTO, label: `자동 — 지금은 ${SECTIONS[autoSection]!.nominal}` },
+                ...WALL_SECTIONS.map((id) => ({
+                  value: id as string,
+                  label: `${SECTIONS[id]!.nominal} (${SECTIONS[id]!.b}×${SECTIONS[id]!.d})`,
+                })),
+              ]}
+              onChange={(v) =>
+                patchEdge({ studSection: v === AUTO ? undefined : (v as SectionId) })
+              }
             />
           </Field>
-          <button type="button" onClick={() => { setSketch(removeEdge(sketch, edge.id), '벽 삭제'); select(null); }}>
+          <button
+            type="button"
+            onClick={() => {
+              const msg = useApp.getState().deleteWalls([edge.id]);
+              if (msg) useApp.getState().notify(msg);
+            }}
+          >
             이 벽 삭제
           </button>
         </section>
