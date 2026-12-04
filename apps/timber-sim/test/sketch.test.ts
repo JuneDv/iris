@@ -45,6 +45,7 @@ import {
   snapAlongAxis,
   alignEdges,
   distributeEdges,
+  matchEdgeProps,
   type Sketch,
   type SnapPoint,
 } from '../src/core/sketch/sketch';
@@ -517,6 +518,74 @@ describe('이동 도구가 쓰는 조작', () => {
     expect(edgeLength(r.sketch, copy)).toBeCloseTo(8000, 6);
     // 원본은 그대로
     expect(edgeLength(r.sketch, r.sketch.edges.find((x) => x.id === id)!)).toBeCloseTo(8000, 6);
+  });
+});
+
+describe('속성 입히기', () => {
+  const twoWalls = (): Sketch => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 4000, y: 3000 });
+    return s;
+  };
+
+  it('본보기 벽의 역할·단면을 고른 벽에 입힌다', () => {
+    let s = twoWalls();
+    const [a, b] = [s.edges[0]!.id, s.edges[1]!.id];
+    s = updateEdge(s, a, { role: 'INTERIOR_BEARING', studSection: '2x6' });
+    const r = matchEdgeProps(s, a, [b]);
+    expect('error' in r).toBe(false);
+    if ('error' in r) return;
+    expect(r.changed).toBe(1);
+    expect(r.auto).toBe(false);
+    const got = r.sketch.edges.find((e) => e.id === b)!;
+    expect(got.role).toBe('INTERIOR_BEARING');
+    expect(got.studSection).toBe('2x6');
+  });
+
+  it('길이·위치·개구부는 손대지 않는다', () => {
+    let s = twoWalls();
+    const [a, b] = [s.edges[0]!.id, s.edges[1]!.id];
+    s = updateEdge(s, a, { role: 'PARTITION', studSection: '2x4' });
+    s = updateEdge(s, b, {
+      openings: [{ id: 'o1', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 }],
+    });
+    const r = matchEdgeProps(s, a, [b]);
+    if ('error' in r) throw new Error(r.error);
+    const got = r.sketch.edges.find((e) => e.id === b)!;
+    expect(got.openings).toHaveLength(1);
+    expect(got.openings[0]!.offset).toBe(1000);
+    expect(r.sketch.nodes).toEqual(s.nodes);
+  });
+
+  it('자동 설정은 자동 그대로 입힌다 (캐드의 ByLayer 와 같다)', () => {
+    let s = twoWalls();
+    const [a, b] = [s.edges[0]!.id, s.edges[1]!.id];
+    // 본보기는 손댄 적 없고(자동), 입힐 벽은 굳혀 둔 상태
+    s = updateEdge(s, b, { role: 'INTERIOR_BEARING', studSection: '2x6' });
+    const r = matchEdgeProps(s, a, [b]);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.auto).toBe(true);
+    const got = r.sketch.edges.find((e) => e.id === b)!;
+    expect(got.role).toBeUndefined();
+    expect(got.studSection).toBeUndefined();
+  });
+
+  it('이미 같으면 바꾼 매수가 0 이다', () => {
+    let s = twoWalls();
+    const [a, b] = [s.edges[0]!.id, s.edges[1]!.id];
+    s = updateEdge(s, a, { role: 'PARTITION' });
+    s = updateEdge(s, b, { role: 'PARTITION' });
+    const r = matchEdgeProps(s, a, [b]);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.changed).toBe(0);
+  });
+
+  it('본보기 벽 혼자면 거절하고 까닭을 알린다', () => {
+    const s = twoWalls();
+    const r = matchEdgeProps(s, s.edges[0]!.id, [s.edges[0]!.id]);
+    expect('error' in r).toBe(true);
   });
 });
 

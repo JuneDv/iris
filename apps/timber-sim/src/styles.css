@@ -726,3 +726,15 @@ em.kbd {
   white-space: nowrap;
   align-self: center;
 }
+
+/* Ctrl+Z 가 무엇을 되돌릴지 — 레빗의 `되돌리기: 벽 이동` 과 같은 안심장치 */
+.cs-undo {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  border-left: 1px solid var(--border);
+  padding-left: 8px;
+}
+/* 스냅 글자는 늘 맨 오른쪽에 둔다 (되돌리기 이름이 생겨도 자리가 안 흔들리게) */
+.cs-undo + .cs-snap { margin-left: 0; }

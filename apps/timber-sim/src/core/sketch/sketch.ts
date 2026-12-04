@@ -1043,6 +1043,47 @@ export function distributeEdges(
   return { sketch: cur, moved, stuck };
 }
 
+/**
+ * 속성 입히기 — 오토캐드의 MATCHPROP, 레빗의 유형 일치.
+ *
+ * 본보기 벽의 **역할**과 **스터드 단면**을 고른 벽들에 그대로 입힌다.
+ * 길이·위치·개구부는 손대지 않는다 (그건 벽의 속성이 아니라 그 벽 자체다).
+ *
+ * 자동 설정은 **자동 그대로** 입힌다. 본보기가 "역할: 자동" 이면 입힌 벽도
+ * 자동이 되어, 외벽 자동판정이 다시 돈다. 캐드의 MATCHPROP 가 ByLayer 를
+ * ByLayer 로 복사하는 것과 같다 — 보이는 값을 억지로 굳히면, 나중에 벽을
+ * 옮겨 바깥이 안이 되어도 역할이 따라오지 않아 도면과 물량이 어긋난다.
+ */
+export function matchEdgeProps(
+  s: Sketch,
+  sourceId: string,
+  targetIds: string[],
+): { sketch: Sketch; changed: number; auto: boolean } | { error: string } {
+  const src = s.edges.find((e) => e.id === sourceId);
+  if (!src) return { error: '본보기로 삼을 벽을 찾을 수 없습니다' };
+  const want = new Set(targetIds.filter((id) => id !== sourceId));
+  if (want.size === 0) {
+    return { error: '속성을 입힐 벽을 함께 고르세요 — 본보기 벽 하나만으로는 입힐 곳이 없습니다' };
+  }
+  let changed = 0;
+  const edges = s.edges.map((e) => {
+    if (!want.has(e.id)) return e;
+    if (e.role === src.role && e.studSection === src.studSection) return e;
+    changed += 1;
+    const next: SketchEdge = { ...e };
+    if (src.role === undefined) delete next.role;
+    else next.role = src.role;
+    if (src.studSection === undefined) delete next.studSection;
+    else next.studSection = src.studSection;
+    return next;
+  });
+  return {
+    sketch: { ...s, edges },
+    changed,
+    auto: src.role === undefined && src.studSection === undefined,
+  };
+}
+
 export function pushWall(s: Sketch, edgeId: string, distance: number, grid = 0): Sketch {
   const e = s.edges.find((x) => x.id === edgeId);
   if (!e) return s;

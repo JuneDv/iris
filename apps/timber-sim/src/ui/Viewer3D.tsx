@@ -696,7 +696,7 @@ export function Viewer3D(): JSX.Element {
               if (!armedRef.current) {
                 if (Math.abs(want) < Math.max(grid, 20)) return;
                 armedRef.current = true;
-                beginSketchEdit();
+                beginSketchEdit('3D 벽 밀기');
               }
               if (grid > 0) want = Math.round(want / grid) * grid;
               // 평면과 같은 객체 스냅 — 다른 벽의 경계상자 기준점에 물린다

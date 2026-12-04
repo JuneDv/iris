@@ -72,6 +72,12 @@ export interface AppState {
   sketchGrid: number;
   canUndo: boolean;
   canRedo: boolean;
+  /**
+   * Ctrl+Z 가 무엇을 되돌릴지 · Ctrl+Shift+Z 가 무엇을 다시 할지.
+   * 레빗의 `되돌리기: 벽 이동` 처럼 이름을 보여 줘야 안심하고 누른다.
+   */
+  undoLabel: string | null;
+  redoLabel: string | null;
   /** 새 문·창의 기본 치수 */
   doorWidth: number;
   casedWidth: number;
@@ -92,20 +98,23 @@ export interface AppState {
   setShowJunctions: (v: boolean) => void;
   setSnapToGrid: (v: boolean) => void;
   selectModule: (id: string | null) => void;
-  setModules: (mods: ModuleBox[]) => void;
+  setModules: (mods: ModuleBox[], label?: string) => void;
   /** 끌는 중 — 되돌리기 칸을 쌓지 않는다 (스케치의 setSketchLive 와 같다) */
   setModulesLive: (mods: ModuleBox[]) => void;
   /** 끌기 한 번을 되돌리기 한 칸으로 묶는다 */
-  beginModuleEdit: () => void;
+  beginModuleEdit: (label?: string) => void;
+  /** 모듈 Ctrl+Z 가 무엇을 되돌릴지 */
+  modUndoLabel: string | null;
+  modRedoLabel: string | null;
   undoModules: () => void;
   redoModules: () => void;
   canModUndo: boolean;
   canModRedo: boolean;
   select: (sel: Selection) => void;
   setDrill: (v: boolean) => void;
-  setSketch: (sk: Sketch) => void;
+  setSketch: (sk: Sketch, label?: string) => void;
   /** 드래그 한 번을 되돌리기 한 칸으로 만든다 — 드래그 시작에서 부른다 */
-  beginSketchEdit: () => void;
+  beginSketchEdit: (label?: string) => void;
   /** 끌기를 취소한다 — beginSketchEdit 가 쌓은 칸으로 되돌리되 '다시'에는 남기지 않는다 */
   cancelSketchEdit: () => void;
   /** 이력에 쌓지 않고 바꾼다 — 드래그 중 미리보기용 */
@@ -150,12 +159,25 @@ function compute(settings: Settings): DesignResult {
 const initialDesign = compute(DEFAULT_SETTINGS);
 
 /** 스케치 되돌리기 이력 (상태 바깥에 둬서 재계산을 유발하지 않는다) */
-const undoStack: Sketch[] = [];
-const redoStack: Sketch[] = [];
+interface UndoStep {
+  sketch: Sketch;
+  /** 이 칸을 되돌리면 어떤 조작이 취소되는지 — 사람에게 보여 줄 이름 */
+  label: string;
+}
+const undoStack: UndoStep[] = [];
+const redoStack: UndoStep[] = [];
+const EDIT = '평면 편집';
+const top = (st: UndoStep[]): string | null => st[st.length - 1]?.label ?? null;
 // 모듈 조립 모드의 되돌리기. 모듈에는 개구부·골조 규격이 통째로 들어 있어서
 // 한 번 지우면 그 설정이 모두 날아간다 — 스케치와 같은 이력을 둔다.
-const modUndo: ModuleBox[][] = [];
-const modRedo: ModuleBox[][] = [];
+interface ModStep {
+  modules: ModuleBox[];
+  label: string;
+}
+const modUndo: ModStep[] = [];
+const modRedo: ModStep[] = [];
+const MOD_EDIT = '모듈 편집';
+const modTop = (st: ModStep[]): string | null => st[st.length - 1]?.label ?? null;
 
 /**
  * 되돌린 뒤에도 고른 것이 그대로 있으면 선택을 유지한다.
@@ -202,6 +224,8 @@ export const useApp = create<AppState>((set, get) => ({
   sketchGrid: 100,
   canUndo: false,
   canRedo: false,
+  undoLabel: null,
+  redoLabel: null,
   doorWidth: 900,
   casedWidth: 1800,
   casedHeight: 2100,
@@ -252,37 +276,48 @@ export const useApp = create<AppState>((set, get) => ({
   },
   canModUndo: false,
   canModRedo: false,
-  setModules: (modules) => {
+  modUndoLabel: null,
+  modRedoLabel: null,
+  setModules: (modules, label = MOD_EDIT) => {
     // 모듈 편집은 선택 상태를 유지한 채 즉시 재계산한다
     const prev = get().settings.modules;
     if (prev === modules) return;
-    modUndo.push(prev);
+    modUndo.push({ modules: prev, label });
     if (modUndo.length > 80) modUndo.shift();
     modRedo.length = 0;
     const settings = { ...get().settings, modules };
-    set({ settings, design: compute(settings), canModUndo: true, canModRedo: false });
+    set({
+      settings,
+      design: compute(settings),
+      canModUndo: true,
+      canModRedo: false,
+      modUndoLabel: label,
+      modRedoLabel: null,
+    });
   },
   setModulesLive: (modules) => {
     const settings = { ...get().settings, modules };
     set({ settings, design: compute(settings) });
   },
-  beginModuleEdit: () => {
-    modUndo.push(get().settings.modules);
+  beginModuleEdit: (label = MOD_EDIT) => {
+    modUndo.push({ modules: get().settings.modules, label });
     if (modUndo.length > 80) modUndo.shift();
     modRedo.length = 0;
-    set({ canModUndo: true, canModRedo: false });
+    set({ canModUndo: true, canModRedo: false, modUndoLabel: label, modRedoLabel: null });
   },
   undoModules: () => {
     const prev = modUndo.pop();
     if (!prev) return;
-    modRedo.push(get().settings.modules);
-    const settings = { ...get().settings, modules: prev };
-    const alive = new Set(prev.map((m) => m.id));
+    modRedo.push({ modules: get().settings.modules, label: prev.label });
+    const settings = { ...get().settings, modules: prev.modules };
+    const alive = new Set(prev.modules.map((m) => m.id));
     set({
       settings,
       design: compute(settings),
       canModUndo: modUndo.length > 0,
       canModRedo: modRedo.length > 0,
+      modUndoLabel: modTop(modUndo),
+      modRedoLabel: prev.label,
       // 없어진 모듈을 고른 채로 두면 패널이 빈 속성을 보여 준다
       selectedModuleId: alive.has(get().selectedModuleId ?? '') ? get().selectedModuleId : null,
     });
@@ -290,14 +325,16 @@ export const useApp = create<AppState>((set, get) => ({
   redoModules: () => {
     const next = modRedo.pop();
     if (!next) return;
-    modUndo.push(get().settings.modules);
-    const settings = { ...get().settings, modules: next };
-    const alive = new Set(next.map((m) => m.id));
+    modUndo.push({ modules: get().settings.modules, label: next.label });
+    const settings = { ...get().settings, modules: next.modules };
+    const alive = new Set(next.modules.map((m) => m.id));
     set({
       settings,
       design: compute(settings),
       canModUndo: modUndo.length > 0,
       canModRedo: modRedo.length > 0,
+      modUndoLabel: next.label,
+      modRedoLabel: modTop(modRedo),
       selectedModuleId: alive.has(get().selectedModuleId ?? '') ? get().selectedModuleId : null,
     });
   },
@@ -317,11 +354,11 @@ export const useApp = create<AppState>((set, get) => ({
   },
   setDrill: (drillToMember) => set({ drillToMember, selection: null }),
   setOpeningDefaults: (p) => set(p),
-  beginSketchEdit: () => {
-    undoStack.push(get().settings.sketch);
+  beginSketchEdit: (label = EDIT) => {
+    undoStack.push({ sketch: get().settings.sketch, label });
     if (undoStack.length > 80) undoStack.shift();
     redoStack.length = 0;
-    set({ canUndo: true, canRedo: false });
+    set({ canUndo: true, canRedo: false, undoLabel: label, redoLabel: null });
   },
   setSketchLive: (sketch) => {
     const prev = get().settings.sketch;
@@ -329,14 +366,14 @@ export const useApp = create<AppState>((set, get) => ({
     const settings = { ...get().settings, sketch: carryRoomNames(prev, sketch) };
     set({ settings, design: compute(settings) });
   },
-  setSketch: (sketch0) => {
+  setSketch: (sketch0, label = EDIT) => {
     // 되돌리기용 이력. 같은 상태가 연속으로 들어오면 쌓지 않는다.
     const prev = get().settings.sketch;
     if (prev === sketch0) return;
     // 방 이름은 둘레 벽 id 로 신분이 정해진다. 벽을 나누거나 지우면 id 가 바뀌어
     // 같은 자리의 방인데도 이름이 사라졌다. 자리로 이어 준다.
     const sketch = carryRoomNames(prev, sketch0);
-    undoStack.push(prev);
+    undoStack.push({ sketch: prev, label });
     if (undoStack.length > 80) undoStack.shift();
     redoStack.length = 0;
     const settings = { ...get().settings, sketch };
@@ -345,6 +382,8 @@ export const useApp = create<AppState>((set, get) => ({
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: false,
+      undoLabel: label,
+      redoLabel: null,
     });
   },
   clip: null,
@@ -355,38 +394,45 @@ export const useApp = create<AppState>((set, get) => ({
     // '다시' 칸에 남아, Ctrl+Shift+Z 를 누르면 유령 벽이 튀어나왔다.
     const prev = undoStack.pop();
     if (!prev) return;
-    const settings = { ...get().settings, sketch: prev };
+    const settings = { ...get().settings, sketch: prev.sketch };
     set({
       settings,
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
+      undoLabel: top(undoStack),
+      redoLabel: top(redoStack),
     });
   },
   undoSketch: () => {
     const prev = undoStack.pop();
     if (!prev) return;
-    redoStack.push(get().settings.sketch);
-    const settings = { ...get().settings, sketch: prev };
+    // 되돌린 칸의 이름이 그대로 '다시' 의 이름이 된다 — 같은 조작이니까.
+    redoStack.push({ sketch: get().settings.sketch, label: prev.label });
+    const settings = { ...get().settings, sketch: prev.sketch };
     set({
       settings,
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      selection: keepSelection(get().selection, prev),
+      undoLabel: top(undoStack),
+      redoLabel: prev.label,
+      selection: keepSelection(get().selection, prev.sketch),
     });
   },
   redoSketch: () => {
     const next = redoStack.pop();
     if (!next) return;
-    undoStack.push(get().settings.sketch);
-    const settings = { ...get().settings, sketch: next };
+    undoStack.push({ sketch: get().settings.sketch, label: next.label });
+    const settings = { ...get().settings, sketch: next.sketch };
     set({
       settings,
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      selection: keepSelection(get().selection, next),
+      undoLabel: next.label,
+      redoLabel: top(redoStack),
+      selection: keepSelection(get().selection, next.sketch),
     });
   },
   // 도구를 바꿔도 고른 것은 그대로 둔다.

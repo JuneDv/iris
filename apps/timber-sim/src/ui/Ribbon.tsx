@@ -158,11 +158,11 @@ export function Ribbon(): JSX.Element {
         const sk = useApp.getState().settings.sketch;
         if (!sel) return;
         ev.preventDefault();
-        if (sel.kind === 'WALL') useApp.getState().setSketch(removeEdge(sk, sel.id));
+        if (sel.kind === 'WALL') useApp.getState().setSketch(removeEdge(sk, sel.id), '벽 삭제');
         else if (sel.kind === 'WALLS') {
           let next = sk;
           for (const id of sel.ids) next = removeEdge(next, id);
-          useApp.getState().setSketch(next);
+          useApp.getState().setSketch(next, `벽 ${sel.ids.length}매 삭제`);
         } else if (sel.kind === 'OPENING') {
           const edge = sk.edges.find((x) => x.id === sel.wallId);
           if (edge) {
@@ -170,6 +170,7 @@ export function Ribbon(): JSX.Element {
               updateEdge(sk, edge.id, {
                 openings: edge.openings.filter((o) => o.id !== sel.id),
               }),
+              '개구부 삭제',
             );
           }
         } else return;
@@ -629,7 +630,10 @@ export function PropertiesPanel(): JSX.Element {
       );
     }
     const setName = (name: string): void =>
-      setSketch({ ...sketch, roomNames: { ...(sketch.roomNames ?? {}), [room.id]: name } });
+      setSketch(
+        { ...sketch, roomNames: { ...(sketch.roomNames ?? {}), [room.id]: name } },
+        '공간 이름',
+      );
 
     return (
       <div className="panel-body">
@@ -687,7 +691,7 @@ export function PropertiesPanel(): JSX.Element {
     const bulk = (q: { role?: WallRole; studSection?: SectionId }): void => {
       let next = sketch;
       for (const id of ids) next = updateEdge(next, id, q);
-      setSketch(next);
+      setSketch(next, `벽 ${ids.length}매 속성`);
     };
     return (
       <div className="panel-body">
@@ -724,7 +728,7 @@ export function PropertiesPanel(): JSX.Element {
             onClick={() => {
               let next = sketch;
               for (const id of ids) next = removeEdge(next, id);
-              setSketch(next);
+              setSketch(next, `벽 ${ids.length}매 삭제`);
               select(null);
             }}
           >
@@ -749,7 +753,7 @@ export function PropertiesPanel(): JSX.Element {
     const L = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
     const members = design.framing.members.filter((m) => m.wallId?.replace(/_\d+F$/, '') === edge.id);
     const patchEdge = (q: Partial<typeof edge>): void =>
-      setSketch(updateEdge(sketch, edge.id, q));
+      setSketch(updateEdge(sketch, edge.id, q), '벽 속성');
     // 평면·3D·물량은 외벽 자동판정을 쓴다. 패널도 같은 기준으로 보여야
     // "패널은 2×6 외벽인데 도면은 2×4 칸막이" 같은 어긋남이 안 생긴다.
     const role = edge.role ?? (exteriorEdgeIds(sketch).has(edge.id) ? 'EXTERIOR_BEARING' : 'PARTITION');
@@ -774,7 +778,7 @@ export function PropertiesPanel(): JSX.Element {
                 if ('error' in r) setLenErr(r.error);
                 else {
                   setLenErr(null);
-                  setSketch(r.sketch);
+                  setSketch(r.sketch, '벽 길이');
                 }
               }}
             />
@@ -799,7 +803,7 @@ export function PropertiesPanel(): JSX.Element {
                   if ('error' in r) setLenErr(r.error);
                   else {
                     setLenErr(null);
-                    setSketch(r.sketch);
+                    setSketch(r.sketch, '벽 나누기');
                     select({ kind: 'WALL', id: r.edgeIds[0] });
                   }
                 }}
@@ -829,7 +833,7 @@ export function PropertiesPanel(): JSX.Element {
               onChange={(v) => patchEdge({ studSection: v })}
             />
           </Field>
-          <button type="button" onClick={() => { setSketch(removeEdge(sketch, edge.id)); select(null); }}>
+          <button type="button" onClick={() => { setSketch(removeEdge(sketch, edge.id), '벽 삭제'); select(null); }}>
             이 벽 삭제
           </button>
         </section>
@@ -919,6 +923,7 @@ export function PropertiesPanel(): JSX.Element {
         updateEdge(sketch, edge.id, {
           openings: edge.openings.map((x) => (x.id === o.id ? next : x)),
         }),
+        '개구부 속성',
       );
     };
     const fixtures = design.framing.fixtures.filter((f) => f.openingId.startsWith(o.id));
@@ -1009,6 +1014,7 @@ export function PropertiesPanel(): JSX.Element {
                 updateEdge(sketch, edge.id, {
                   openings: edge.openings.filter((x) => x.id !== o.id),
                 }),
+                '개구부 삭제',
               );
               select(null);
             }}

@@ -77,6 +77,8 @@ export function ModuleCanvas(): JSX.Element {
     redoModules,
     canModUndo,
     canModRedo,
+    modUndoLabel,
+    modRedoLabel,
     selectedModuleId,
     selectModule,
     theme,
@@ -155,8 +157,8 @@ export function ModuleCanvas(): JSX.Element {
   };
 
   /** 한 번의 조작 = 되돌리기 한 칸 (단추·패널에서 쓴다) */
-  const update = (id: string, patch: Partial<ModuleBox>): void => {
-    setModules(mods.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  const update = (id: string, patch: Partial<ModuleBox>, label?: string): void => {
+    setModules(mods.map((m) => (m.id === id ? { ...m, ...patch } : m)), label);
   };
   /** 끌는 중 — 칸은 끌기를 시작할 때 이미 쌓았다 */
   const updateLive = (id: string, patch: Partial<ModuleBox>): void => {
@@ -169,7 +171,7 @@ export function ModuleCanvas(): JSX.Element {
     setFrozenVb(autoVb);
     const w = toWorld(e);
     selectModule(m.id);
-    beginModuleEdit();
+    beginModuleEdit('모듈 이동');
     setDrag({ mode: 'MOVE', id: m.id, dx: w.x - m.x, dy: w.y - m.y });
   };
 
@@ -179,7 +181,7 @@ export function ModuleCanvas(): JSX.Element {
     setFrozenVb(autoVb);
     const w = toWorld(e);
     selectModule(m.id);
-    beginModuleEdit();
+    beginModuleEdit('모듈 길이');
     setDrag({
       mode: 'LENGTH',
       id: m.id,
@@ -258,7 +260,7 @@ export function ModuleCanvas(): JSX.Element {
       length: last?.length ?? 7200,
       widthAxis: last?.widthAxis ?? 'X',
     });
-    setModules([...mods, m]);
+    setModules([...mods, m], '모듈 추가');
     selectModule(m.id);
   };
 
@@ -275,7 +277,7 @@ export function ModuleCanvas(): JSX.Element {
       widthAxis: m.widthAxis,
       openings: m.openings.map((o) => ({ ...o })),
     });
-    setModules([...mods, copy]);
+    setModules([...mods, copy], '모듈 복사');
     selectModule(copy.id);
   };
 
@@ -289,16 +291,20 @@ export function ModuleCanvas(): JSX.Element {
     const cy = (f.y0 + f.y1) / 2;
     const sizeX = f.x1 - f.x0;
     const sizeY = f.y1 - f.y0;
-    update(m.id, {
-      widthAxis: m.widthAxis === 'X' ? 'Y' : 'X',
-      x: Math.round(cx - sizeY / 2),
-      y: Math.round(cy - sizeX / 2),
-    });
+    update(
+      m.id,
+      {
+        widthAxis: m.widthAxis === 'X' ? 'Y' : 'X',
+        x: Math.round(cx - sizeY / 2),
+        y: Math.round(cy - sizeX / 2),
+      },
+      '모듈 90° 회전',
+    );
   };
 
   const remove = (): void => {
     if (!selectedModuleId) return;
-    setModules(mods.filter((m) => m.id !== selectedModuleId));
+    setModules(mods.filter((m) => m.id !== selectedModuleId), '모듈 삭제');
     selectModule(null);
   };
 
@@ -322,11 +328,21 @@ export function ModuleCanvas(): JSX.Element {
           <button type="button" onClick={() => setFrozenVb(null)}>
             화면 맞춤
           </button>
-          <button type="button" onClick={undoModules} disabled={!canModUndo} title="Ctrl+Z">
-            되돌리기
+          <button
+            type="button"
+            onClick={undoModules}
+            disabled={!canModUndo}
+            title={modUndoLabel ? `되돌리기: ${modUndoLabel} (Ctrl+Z)` : 'Ctrl+Z'}
+          >
+            되돌리기{modUndoLabel ? `: ${modUndoLabel}` : ''}
           </button>
-          <button type="button" onClick={redoModules} disabled={!canModRedo} title="Ctrl+Shift+Z">
-            다시
+          <button
+            type="button"
+            onClick={redoModules}
+            disabled={!canModRedo}
+            title={modRedoLabel ? `다시: ${modRedoLabel} (Ctrl+Shift+Z)` : 'Ctrl+Shift+Z'}
+          >
+            다시{modRedoLabel ? `: ${modRedoLabel}` : ''}
           </button>
           <label className="check">
             <input
@@ -493,7 +509,10 @@ export function ModuleInspector(): JSX.Element {
   }
 
   const update = (patch: Partial<ModuleBox>): void =>
-    setModules(settings.modules.map((x) => (x.id === m.id ? { ...x, ...patch } : x)));
+    setModules(
+      settings.modules.map((x) => (x.id === m.id ? { ...x, ...patch } : x)),
+      '모듈 속성',
+    );
 
   const preset = presetOf(m.width);
 
@@ -591,6 +610,7 @@ function ModuleFramingEditor({ module: m }: { module: ModuleBox }): JSX.Element 
       settings.modules.map((x) =>
         x.id === m.id ? { ...x, framing: { ...x.framing, ...patch } } : x,
       ),
+      '모듈 골조 규격',
     );
 
   const setRoof = (patch: Partial<ModuleFraming['roof']>): void =>
@@ -602,6 +622,7 @@ function ModuleFramingEditor({ module: m }: { module: ModuleBox }): JSX.Element 
         ...x,
         framing: { ...m.framing, roof: { ...m.framing.roof } },
       })),
+      '골조 규격 모두에 적용',
     );
 
   const f = m.framing;

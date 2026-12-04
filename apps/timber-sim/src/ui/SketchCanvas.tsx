@@ -14,6 +14,7 @@ import {
   collinearChain,
   alignEdges,
   distributeEdges,
+  matchEdgeProps,
   cornerEdges,
   mirrorEdges,
   rotateEdges,
@@ -338,6 +339,16 @@ function doorSymbol(
  * 있다. 물리 키 자리(`e.code`)를 함께 보면 입력기 상태와 무관하게 먹는다
  * (영문 자판이 아닌 배열에서도 `e.key` 쪽이 받아 준다).
  */
+/** 끌기 종류별 되돌리기 칸 이름 — 레빗의 `되돌리기: 벽 이동` 처럼 보여 준다 */
+const DRAG_LABEL: Record<string, string> = {
+  NODE: '절점 이동',
+  MULTI: '벽 묶음 이동',
+  MOVE: '벽 이동',
+  OPENING: '개구부 이동',
+  OPENING_EDGE: '개구부 폭',
+  END: '벽 길이',
+};
+
 function isLetter(e: KeyboardEvent, ch: string): boolean {
   return e.key.toLowerCase() === ch || e.code === `Key${ch.toUpperCase()}`;
 }
@@ -354,6 +365,8 @@ export function SketchCanvas(): JSX.Element {
     cancelSketchEdit,
     redoSketch,
     canUndo,
+    undoLabel,
+    redoLabel,
     canRedo,
     selection,
     select,
@@ -408,7 +421,7 @@ export function SketchCanvas(): JSX.Element {
    * 방이 갈리고 골조가 T 접합으로 짜인다.
    */
   const commitWalls = useCallback(
-    (next: Sketch, live = false, keep?: string[]): void => {
+    (next: Sketch, live = false, keep?: string[], label?: string): void => {
       const r = healCrossings(next);
       // live: 끌기를 뗀 뒤의 정리. 끌기 한 번은 되돌리기 한 칸이므로
       // 칸을 더 쌓지 않고, 나눌 것이 없으면 아무것도 하지 않는다.
@@ -433,7 +446,7 @@ export function SketchCanvas(): JSX.Element {
         else select({ kind: 'WALLS', ids });
       }
       if (live) setSketchLive(out);
-      else setSketch(out);
+      else setSketch(out, label);
     },
     [flash, setSketch, setSketchLive, selection, select],
   );
@@ -727,6 +740,7 @@ export function SketchCanvas(): JSX.Element {
           },
         ],
       }),
+      `${isDoor ? '문' : isCased ? '문틀' : '창'} 놓기`,
     );
     select({ kind: 'OPENING', wallId: edge.id, id });
     if (isDoor) {
@@ -745,6 +759,21 @@ export function SketchCanvas(): JSX.Element {
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      // Ctrl+Shift+M — 속성 입히기 (오토캐드의 MATCHPROP). 처음 고른 벽이 본보기.
+      // Ctrl 이 붙은 키는 아래 가드에서 통째로 걸러지므로 그보다 앞에 둔다.
+      if (isLetter(e, 'm') && (e.ctrlKey || e.metaKey) && e.shiftKey) {
+        if (e.repeat) return;
+        if (dragRef.current) return;
+        e.preventDefault();
+        if (selection?.kind !== 'WALLS' || selection.ids.length < 2) {
+          flash(
+            '본보기 벽을 먼저 고르고 Ctrl 클릭으로 입힐 벽을 더하세요 — 처음 고른 벽이 본보기입니다',
+          );
+          return;
+        }
+        matchPropsSel(selection.ids[0]!, selection.ids);
+        return;
+      }
       // 떠내기·붙여넣기 — 층 복제에 쓴다.
       // Ctrl+V 는 커서 자리에, Ctrl+Shift+V 는 같은 자리에 붙인다 (레빗의
       // '같은 자리 붙여넣기'). 커서가 캔버스 밖이면 같은 자리로 본다.
@@ -783,7 +812,7 @@ export function SketchCanvas(): JSX.Element {
         const r = pasteEdges(sketch, clip.edges, dx, dy);
         if (r.edgeIds.length === 0) return;
         // 붙인 벽이 다른 벽을 가로지르면 나뉘면서 id 가 바뀐다 — 나뉜 조각으로 고른다
-        commitWalls(r.sketch, false, r.edgeIds);
+        commitWalls(r.sketch, false, r.edgeIds, `벽 ${r.edgeIds.length}매 붙여넣기`);
         flash(
           at
             ? `${r.edgeIds.length}매를 붙였습니다 — 선택된 채이니 화살표나 M 으로 다듬으세요`
@@ -941,7 +970,7 @@ export function SketchCanvas(): JSX.Element {
           const r = splitEdge(sketch, splitAt.wallId, Number(typed));
           if ('error' in r) setSplitErr(r.error);
           else {
-            setSketch(r.sketch);
+            setSketch(r.sketch, '벽 나누기');
             select({ kind: 'WALL', id: r.edgeIds[0] });
             setSplitErr(null);
           }
@@ -964,7 +993,7 @@ export function SketchCanvas(): JSX.Element {
           const n = Math.hypot(d.x, d.y);
           if (L > 0 && n > 1) {
             const to = { x: pen.x + (d.x / n) * L, y: pen.y + (d.y / n) * L };
-            commitWalls(addEdge(sketch, pen, to, joinTol));
+            commitWalls(addEdge(sketch, pen, to, joinTol), false, undefined, '벽 그리기');
             setPen(to);
             setTyped('');
             return;
@@ -1013,7 +1042,7 @@ export function SketchCanvas(): JSX.Element {
           next = pushWall(sketch, selection.id, t);
         }
         if (!next) return;
-        if (nudgeTimer.current === null) beginSketchEdit();
+        if (nudgeTimer.current === null) beginSketchEdit('화살표 미세조정');
         else window.clearTimeout(nudgeTimer.current);
         nudgeTimer.current = window.setTimeout(() => {
           nudgeTimer.current = null;
@@ -1199,7 +1228,7 @@ export function SketchCanvas(): JSX.Element {
       setArr(null);
       return;
     }
-    commitWalls(next, false, added);
+    commitWalls(next, false, added, `벽 ${added.length}매 배열`);
     flash(mode === 'TIMES' ? `${n}벌로 배열했습니다` : `${n}칸으로 나눠 배열했습니다`);
     setArr(null);
   };
@@ -1343,7 +1372,7 @@ export function SketchCanvas(): JSX.Element {
       flash(r.error);
       return;
     }
-    commitWalls(r.sketch, false, [id1, id2]);
+    commitWalls(r.sketch, false, [id1, id2], '모서리로 잇기');
     const how = r.moved > 0 ? `모서리로 이었습니다 — 끝을 ${r.moved}mm 옮겼습니다` : '모서리로 이었습니다';
     // 자리를 잃은 개구부는 반드시 알린다 (말없이 사라지면 도면을 보고서야 안다)
     flash(r.dropped > 0 ? `${how} · 자리가 없어진 개구부 ${r.dropped}개를 지웠습니다` : how);
@@ -1404,7 +1433,7 @@ export function SketchCanvas(): JSX.Element {
       flash(r.error);
       return;
     }
-    commitWalls(r.sketch, false, r.edgeIds);
+    commitWalls(r.sketch, false, r.edgeIds, copy ? '대칭 복사' : '거울 뒤집기');
     const side = axis === 'X' ? '좌우' : '상하';
     flash(
       copy
@@ -1437,7 +1466,7 @@ export function SketchCanvas(): JSX.Element {
       flash(r.error);
       return;
     }
-    commitWalls(r.sketch, false, r.edgeIds);
+    commitWalls(r.sketch, false, r.edgeIds, '90° 회전');
     flash(`${r.edgeIds.length}매를 ${turns > 0 ? '반시계' : '시계'} 방향으로 90° 돌렸습니다`);
   };
 
@@ -1471,7 +1500,7 @@ export function SketchCanvas(): JSX.Element {
       flash(r.error);
       return;
     }
-    commitWalls(r.sketch, false, ids);
+    commitWalls(r.sketch, false, ids, '한 줄로 맞추기');
     // 조사까지 같이 적는다 (왼쪽'으로' · 가운데'로')
     const where =
       mode === 'CENTER'
@@ -1487,6 +1516,28 @@ export function SketchCanvas(): JSX.Element {
     flash(`${r.moved}매를 ${where} 맞췄습니다${tail}`);
   };
 
+  /**
+   * 본보기 벽의 속성을 고른 벽들에 입힌다 (오토캐드의 MATCHPROP).
+   * 역할·스터드 단면만 간다 — 길이·개구부는 그 벽 자체이므로 손대지 않는다.
+   */
+  const matchPropsSel = (sourceId: string, ids: string[]): void => {
+    const r = matchEdgeProps(useApp.getState().settings.sketch, sourceId, ids);
+    if ('error' in r) {
+      flash(r.error);
+      return;
+    }
+    if (r.changed === 0) {
+      flash('이미 본보기 벽과 같은 속성입니다');
+      return;
+    }
+    // 속성만 바뀌므로 교차 정리가 필요 없다 — 되돌리기 한 칸으로 바로 반영한다
+    setSketch(r.sketch, `속성 입히기 ${r.changed}매`);
+    flash(
+      `본보기 벽(${sourceId})의 역할·단면을 ${r.changed}매에 입혔습니다` +
+        (r.auto ? ' — 본보기가 자동 설정이라 입힌 벽도 자동이 됩니다' : ''),
+    );
+  };
+
   /** 고른 벽들의 간격을 고르게 벌린다 (우클릭 메뉴) */
   const distributeSel = (ids: string[]): void => {
     const axis = axisOfSel(ids);
@@ -1499,7 +1550,7 @@ export function SketchCanvas(): JSX.Element {
       flash(r.error);
       return;
     }
-    commitWalls(r.sketch, false, ids);
+    commitWalls(r.sketch, false, ids, '간격 고르게 벌리기');
     const tail = r.stuck.length > 0 ? ` · 개구부에 걸린 ${r.stuck.length}매는 그대로입니다` : '';
     flash(`${r.moved}매를 고른 간격으로 벌렸습니다${tail}`);
   };
@@ -1524,7 +1575,7 @@ export function SketchCanvas(): JSX.Element {
       return;
     }
     setDimEdit(null);
-    commitWalls(r.sketch, false, [d.id]);
+    commitWalls(r.sketch, false, [d.id], '벽 길이');
     flash(`길이를 ${Math.round(v)}mm 로 고쳤습니다`);
   };
 
@@ -1540,9 +1591,10 @@ export function SketchCanvas(): JSX.Element {
       // 끌기 시작 — 열려 있던 우클릭 메뉴는 닫는다. 리눅스·맥은 누르는
       // 순간 메뉴를 띄우므로, 그대로 끌면 메뉴가 화면에 남았다.
       setMenu(null);
-      // 드래그 한 번 = 되돌리기 한 칸
+      // 드래그 한 번 = 되돌리기 한 칸. 무엇을 끌었는지 이름을 붙여 둬야
+      // Ctrl+Z 를 누르기 전에 무엇이 취소될지 보인다.
       if (d.info.kind !== 'PAN' && d.info.kind !== 'BAND' && d.info.kind !== 'RECT') {
-        beginSketchEdit();
+        beginSketchEdit(DRAG_LABEL[d.info.kind]);
       }
     }
 
@@ -1976,7 +2028,7 @@ export function SketchCanvas(): JSX.Element {
               : '이미 같은 자리에 벽이 있습니다',
           );
         } else {
-          commitWalls(next);
+          commitWalls(next, false, undefined, '벽 그리기');
           setPen(sr.kind === 'NODE' ? null : sr.point);
         }
       } else {
@@ -1994,7 +2046,7 @@ export function SketchCanvas(): JSX.Element {
         setSplitErr(r.error);
         return;
       }
-      setSketch(r.sketch);
+      setSketch(r.sketch, '벽 나누기');
       select({ kind: 'WALL', id: r.edgeIds[0] });
       setTyped('');
       return;
@@ -2064,7 +2116,7 @@ export function SketchCanvas(): JSX.Element {
       if (moved >= DRAG_THRESHOLD) {
         const sr = snap(sketch, toWorld(e), snapOpts);
         if (dist(pen, sr.point) > 1) {
-          commitWalls(addEdge(sketch, pen, sr.point, joinTol));
+          commitWalls(addEdge(sketch, pen, sr.point, joinTol), false, undefined, '벽 그리기');
           setPen(sr.kind === 'NODE' ? null : sr.point);
         }
       }
@@ -2090,7 +2142,7 @@ export function SketchCanvas(): JSX.Element {
           for (let i = 0; i < 4; i++) {
             next = addEdge(next, corners[i]!, corners[(i + 1) % 4]!, joinTol);
           }
-          commitWalls(next);
+          commitWalls(next, false, undefined, '사각형 그리기');
         }
       }
       setRect(null);
@@ -2221,7 +2273,7 @@ export function SketchCanvas(): JSX.Element {
     if (e.button !== 0) return;
     if (tool === 'ERASE') {
       e.stopPropagation();
-      setSketch(removeEdge(sketch, id));
+      setSketch(removeEdge(sketch, id), '벽 삭제');
       select(null);
       return;
     }
@@ -2300,6 +2352,7 @@ export function SketchCanvas(): JSX.Element {
           updateEdge(sketch, edge.id, {
             openings: edge.openings.filter((x) => x.id !== o.id),
           }),
+          '개구부 삭제',
         );
       }
       select(null);
@@ -3202,6 +3255,11 @@ export function SketchCanvas(): JSX.Element {
           </span>
         )}
         {hint && <span className="cs-flash">{hint}</span>}
+        {undoLabel && (
+          <span className="cs-undo" title="Ctrl+Z 로 되돌립니다 (Ctrl+Shift+Z 로 다시)">
+            ↶ {undoLabel}
+          </span>
+        )}
         {snapHits.length > 0 ? (
           <span className="cs-snap">{SNAP_LABEL[snapHits[0]!.kind]}</span>
         ) : (
@@ -3306,6 +3364,16 @@ export function SketchCanvas(): JSX.Element {
                   run: () => joinCorner(selIds[0]!, selIds[1]!),
                 });
               }
+              // 속성 입히기 — 누른 벽이 본보기, 고른 벽들이 받는 쪽.
+              // 캐드의 MATCHPROP 과 같은 방향(본보기 → 대상)이다.
+              if (hitWall && selIds.some((id) => id !== hitWall.id)) {
+                const n = selIds.filter((id) => id !== hitWall.id).length;
+                items.push({
+                  label: `이 벽 속성을 고른 ${n}매에 입히기`,
+                  hint: 'Ctrl+Shift+M',
+                  run: () => matchPropsSel(hitWall.id, selIds),
+                });
+              }
               if (selIds.length > 0) {
                 items.push({
                   label: '좌우 뒤집기',
@@ -3360,7 +3428,7 @@ export function SketchCanvas(): JSX.Element {
                   run: () => {
                     let next = sketch;
                     for (const id of selIds) next = removeEdge(next, id);
-                    setSketch(next);
+                    setSketch(next, `벽 ${selIds.length}매 삭제`);
                     select(null);
                   },
                 });
@@ -3380,7 +3448,7 @@ export function SketchCanvas(): JSX.Element {
                     : 0;
                   const r = pasteEdges(sketch, clip.edges, dx, dy);
                   if (r.edgeIds.length === 0) return;
-                  commitWalls(r.sketch, false, r.edgeIds);
+                  commitWalls(r.sketch, false, r.edgeIds, `벽 ${r.edgeIds.length}매 붙여넣기`);
                   flash(`${r.edgeIds.length}매를 붙였습니다`);
                 };
                 items.push({ label: '여기에 붙이기', hint: 'Ctrl+V', run: paste(true) });
@@ -3391,8 +3459,19 @@ export function SketchCanvas(): JSX.Element {
                 });
               }
               items.push({ label: '화면 맞춤', hint: 'F', run: () => setView(fitView()) });
-              if (canUndo) items.push({ label: '되돌리기', hint: 'Ctrl+Z', run: undoSketch });
-              if (canRedo) items.push({ label: '다시', hint: 'Ctrl+Shift+Z', run: redoSketch });
+              // 무엇을 되돌리는지 적어 둔다 — 레빗·오토캐드의 되돌리기 메뉴와 같다
+              if (canUndo)
+                items.push({
+                  label: undoLabel ? `되돌리기: ${undoLabel}` : '되돌리기',
+                  hint: 'Ctrl+Z',
+                  run: undoSketch,
+                });
+              if (canRedo)
+                items.push({
+                  label: redoLabel ? `다시: ${redoLabel}` : '다시',
+                  hint: 'Ctrl+Shift+Z',
+                  run: redoSketch,
+                });
               return items.map((it) => (
                 <button key={it.label} type="button" onClick={close(it.run)}>
                   <span>{it.label}</span>
@@ -3435,8 +3514,14 @@ export function SketchCanvas(): JSX.Element {
         <button type="button" className="mini" onClick={() => setView(fitView())}>
           화면 맞춤 F
         </button>
-        <button type="button" className="mini" onClick={undoSketch} disabled={!canUndo}>
-          되돌리기
+        <button
+          type="button"
+          className="mini"
+          onClick={undoSketch}
+          disabled={!canUndo}
+          title={undoLabel ? `되돌리기: ${undoLabel} (Ctrl+Z)` : '되돌리기 (Ctrl+Z)'}
+        >
+          되돌리기{undoLabel ? `: ${undoLabel}` : ''}
         </button>
         <button
           type="button"
@@ -3444,7 +3529,7 @@ export function SketchCanvas(): JSX.Element {
           title="벽을 모두 지우고 빈 평면에서 시작합니다"
           onClick={() => {
             if (sketch.edges.length === 0) return;
-            setSketch(emptySketch());
+            setSketch(emptySketch(), '평면 비우기');
             select(null);
             setView(null); // 빈 평면의 기본 화면으로 되돌린다
           }}
