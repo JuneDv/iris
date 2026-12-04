@@ -340,10 +340,50 @@ function planSheet(
     }
   }
 
+  // 개구부 위치 치수 — 외벽에 달린 문·창을 그 벽 안에서의 거리 사슬로 적는다.
+  // 현장에서 개구부를 어디에 뚫는지 이 숫자로 잡는다. 안쪽(건물 가운데 쪽)에
+  // 적어 벽 기호·전체 치수·모듈 치수와 겹치지 않게 한다.
+  const EDGE_EPS = 1;
+  for (const w of st.walls) {
+    if (w.openings.length === 0) continue;
+    const horiz = Math.abs(w.end.y - w.start.y) < EDGE_EPS;
+    const vert = Math.abs(w.end.x - w.start.x) < EDGE_EPS;
+    if (horiz === vert) continue; // 비스듬한 벽은 전개도에서 잡는다
+    // 외곽에 놓인 벽만 — 내벽까지 적으면 평면이 숫자로 덮인다
+    const onEdge = horiz
+      ? Math.abs(w.start.y - b.minY) < EDGE_EPS || Math.abs(w.start.y - b.maxY) < EDGE_EPS
+      : Math.abs(w.start.x - b.minX) < EDGE_EPS || Math.abs(w.start.x - b.maxX) < EDGE_EPS;
+    if (!onEdge) continue;
+    const dir = wallDirection(w);
+    const L = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+    const stations = [0];
+    for (const o of [...w.openings].sort((x, y) => x.offset - y.offset)) {
+      stations.push(o.offset, o.offset + o.width);
+    }
+    stations.push(L);
+    // 건물 가운데 쪽으로 적는다 (도면 좌표는 y 가 아래로 커진다)
+    // dimH 는 +offset 이 종이 아래쪽, dimV 는 +offset 이 종이 왼쪽이다.
+    // 아래쪽(모델 y 작은) 벽은 위로, 왼쪽(모델 x 작은) 벽은 오른쪽으로 적는다.
+    const inward = horiz ? (w.start.y < cen.y ? -1 : 1) : (w.start.x < cen.x ? -1 : 1);
+    const OFF = 5;
+    for (let i = 0; i < stations.length - 1; i++) {
+      const s0 = stations[i]!;
+      const s1 = stations[i + 1]!;
+      if (s1 - s0 < 1) continue; // 끝에 딱 붙은 개구부
+      const p0 = { x: w.start.x + dir.x * s0, y: w.start.y + dir.y * s0 };
+      const p1 = { x: w.start.x + dir.x * s1, y: w.start.y + dir.y * s1 };
+      parts.push(
+        horiz
+          ? dimH(tx, p0.x, p1.x, w.start.y, OFF * inward)
+          : dimV(tx, p0.y, p1.y, w.start.x, OFF * inward),
+      );
+    }
+  }
+
   parts.push(
     `<text x="${AREA.x + 2}" y="${(AREA.y + AREA.h - 1).toFixed(
       2,
-    )}" class="t25 mut">벽 기호 ◯ = 모듈 면 (S/E/N/W) · D=문 W=창 · 점선 = 모듈 경계</text>`,
+    )}" class="t25 mut">벽 기호 ◯ = 모듈 면 (S/E/N/W) · D=문 W=창 · 점선 = 모듈 경계 · 안쪽 치수 = 개구부 위치</text>`,
   );
 
   // 방위

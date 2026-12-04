@@ -144,6 +144,23 @@ describe('도면 출력', () => {
     expect(sheet.svg).toContain('rx="1.9"');
   });
 
+  it('외벽 개구부 위치가 평면에 치수 사슬로 들어간다', () => {
+    const plan = buildDrawingSet(planDesign());
+    const sheet = plan.find((s) => s.title === '골조 평면도')!;
+    // 기본 평면의 남쪽 외벽: 문 900@900, 창 1800@5200 (벽 길이 8000)
+    // → 사슬 900 · 900 · 3400 · 1800 · 1000
+    const labels = [...sheet.svg.matchAll(/class="t25" text-anchor="middle"[^>]*>(\d+)</g)].map(
+      (m) => Number(m[1]),
+    );
+    for (const want of [900, 3400, 1800, 1000]) {
+      expect(labels).toContain(want);
+    }
+    // 내벽(x=4000 의 문 달린 벽)은 적지 않는다 — 평면이 숫자로 덮인다
+    // 그 벽의 사슬에만 나올 값(2400)이 없어야 한다
+    expect(labels).not.toContain(2400);
+    expect(sheet.svg).toContain('안쪽 치수 = 개구부 위치');
+  });
+
   it('XML 특수문자를 이스케이프한다', () => {
     const bad = moduleDesign();
     bad.spec.name = 'A & B <test>';
