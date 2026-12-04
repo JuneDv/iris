@@ -393,6 +393,47 @@ export function duplicateEdges(
   };
 }
 
+/**
+ * 같은 줄로 이어지는 벽들 (더블클릭 연쇄 선택).
+ *
+ * 벽은 T 접합이나 교차점에서 여러 토막으로 나뉜다. 길이를 고치거나 통째로
+ * 옮길 때는 그 줄 전체를 한 번에 잡아야 한다. 절점을 타고 가면서 **같은
+ * 방향으로 이어지는**(1° 안) 벽만 모은다. 갈림길(세 갈래 이상)에서도
+ * 같은 줄만 따라가므로 평면 전체로 번지지 않는다.
+ */
+export function collinearChain(s: Sketch, edgeId: string): string[] {
+  const start = s.edges.find((e) => e.id === edgeId);
+  if (!start) return [];
+  const dirOf = (e: SketchEdge): Pt | null => {
+    const a = nodePt(s, e.a);
+    const b = nodePt(s, e.b);
+    if (!a || !b) return null;
+    const L = dist(a, b);
+    return L < 1 ? null : { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  };
+  const u0 = dirOf(start);
+  if (!u0) return [edgeId];
+  const picked = new Set<string>([edgeId]);
+  const queue: string[] = [edgeId];
+  while (queue.length > 0) {
+    const id = queue.pop()!;
+    const e = s.edges.find((x) => x.id === id);
+    if (!e) continue;
+    for (const node of [e.a, e.b]) {
+      for (const other of s.edges) {
+        if (picked.has(other.id)) continue;
+        if (other.a !== node && other.b !== node) continue;
+        const u = dirOf(other);
+        if (!u) continue;
+        if (Math.abs(u0.x * u.y - u0.y * u.x) > 0.02) continue; // 꺾인다
+        picked.add(other.id);
+        queue.push(other.id);
+      }
+    }
+  }
+  return [...picked];
+}
+
 /** 떠낸 벽 한 장 — 좌표로 들고 있으므로 스케치가 바뀌어도 살아 있다 */
 export interface ClipEdge {
   a: Pt;

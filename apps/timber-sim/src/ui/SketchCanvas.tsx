@@ -11,6 +11,7 @@ import {
   translateEdges,
   wallsSnapPoints,
   duplicateEdge,
+  collinearChain,
   copyEdges,
   duplicateEdges,
   openingId,
@@ -1786,6 +1787,20 @@ export function SketchCanvas(): JSX.Element {
     beginDrag(e, { kind: 'NODE', id });
   };
 
+  /**
+   * 벽 더블클릭 — 같은 줄로 이어지는 토막을 한 번에 잡는다.
+   * T 접합·교차점에서 나뉜 벽을 통째로 옮기거나 길이를 고칠 때 쓴다.
+   */
+  const onWallDouble = (e: React.MouseEvent, id: string): void => {
+    if (tool !== 'SELECT' && tool !== 'MOVE') return;
+    e.stopPropagation();
+    const chain = collinearChain(sketch, id);
+    if (chain.length > 1) {
+      select({ kind: 'WALLS', ids: chain });
+      flash(`같은 줄 ${chain.length}매를 골랐습니다`);
+    } else select({ kind: 'WALL', id });
+  };
+
   const onWallDown = (e: React.PointerEvent, id: string): void => {
     // 오른쪽·가운데 버튼은 화면이동이다. 무엇도 지우거나 옮기지 않는다.
     if (e.button !== 0) return;
@@ -1958,7 +1973,17 @@ export function SketchCanvas(): JSX.Element {
           setHostHit(null);
           setSnapHits([]);
         }}
-        onDoubleClick={() => setPen(null)}
+        onDoubleClick={() => {
+          setPen(null);
+          // 방 안을 더블클릭하면 그 방의 둘레 벽을 한 번에 잡는다
+          if (tool !== 'SELECT' && tool !== 'MOVE') return;
+          const q = cursorRef.current;
+          if (!q) return;
+          const room = roomAt(rooms, q);
+          if (!room || room.edgeIds.length === 0) return;
+          select({ kind: 'WALLS', ids: room.edgeIds });
+          flash(`${room.name || '이 공간'}의 둘레 ${room.edgeIds.length}매를 골랐습니다`);
+        }}
         onContextMenu={(e) => e.preventDefault()}
         onDragStart={(e) => e.preventDefault()}
       >
@@ -2037,7 +2062,10 @@ export function SketchCanvas(): JSX.Element {
             const lx = (seg.a.x + seg.b.x) / 2 + n.x * (th / 2 + fs(11)) + u.x * slide;
             const ly = (seg.a.y + seg.b.y) / 2 + n.y * (th / 2 + fs(11)) + u.y * slide;
             return (
-              <g key={seg.id}>
+              // 더블클릭은 <g> 에서 받는다. 히트라인에만 달면, 첫 클릭으로
+              // 선택되는 순간 그 안의 자식 수가 바뀌어 리액트가 선을 다시 만들고,
+              // 브라우저가 두 클릭의 대상이 다르다며 더블클릭을 안 쏜다.
+              <g key={seg.id} onDoubleClick={(e) => onWallDouble(e, seg.id)}>
                 {(active || hot) && (
                   <line
                     x1={seg.a.x} y1={seg.a.y} x2={seg.b.x} y2={seg.b.y}
@@ -2301,6 +2329,7 @@ export function SketchCanvas(): JSX.Element {
                   strokeWidth={fs(1.6)}
                   style={{ cursor: 'pointer' }}
                   onPointerDown={(e) => onWallDown(e, selWall)}
+                  onDoubleClick={(e) => onWallDouble(e, selWall)}
                 />
               </g>
             );

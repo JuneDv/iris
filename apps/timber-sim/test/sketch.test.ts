@@ -31,6 +31,7 @@ import {
   wallSnapPoints,
   nodePt,
   MIN_WALL_LENGTH,
+  collinearChain,
   collinearOverlaps,
   copyEdges,
   pasteEdges,
@@ -935,5 +936,38 @@ describe('조금 띄운 나란한 벽', () => {
     };
     // 2×6(140) 두 장이면 몸이 겹치는 한계는 130mm 다 — 200mm 는 안 겹친다
     expect(collinearOverlaps(s)).toHaveLength(0);
+  });
+});
+
+describe('같은 줄 연쇄 선택', () => {
+  it('나뉜 토막을 한 줄로 모은다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 9000, y: 0 });
+    const long = s.edges[0]!.id;
+    // 두 군데서 나눈다
+    const r1 = splitEdge(s, long, 3000);
+    expect('sketch' in r1).toBe(true);
+    const s1 = (r1 as { sketch: Sketch; edgeIds: string[] }).sketch;
+    const second = (r1 as { sketch: Sketch; edgeIds: string[] }).edgeIds[1]!;
+    const r2 = splitEdge(s1, second, 3000);
+    const s2 = (r2 as { sketch: Sketch; edgeIds: string[] }).sketch;
+    expect(s2.edges).toHaveLength(3);
+    const chain = collinearChain(s2, s2.edges[0]!.id);
+    expect(chain).toHaveLength(3);
+  });
+
+  it('꺾이는 데서 멈춘다', () => {
+    const s = rectSketch(8000, 6000);
+    const chain = collinearChain(s, s.edges[0]!.id);
+    expect(chain).toHaveLength(1);
+  });
+
+  it('T 접합으로 갈라져도 같은 줄만 따라간다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 8000, y: 0 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 4000 });
+    const chain = collinearChain(s, s.edges[0]!.id);
+    expect(chain).toHaveLength(2);
   });
 });
