@@ -205,6 +205,9 @@ export function Ribbon(): JSX.Element {
       if (two) {
         setTool(two);
         buf = '';
+        // 두 글자 별칭으로 먹은 글자다 — 캔버스의 한 글자 명령(A·G·Q·J)이
+        // 같은 글자를 또 받아 "WA" 가 벽 도구 + 맞추기로 겹치지 않게 표시해 둔다
+        ev.preventDefault();
         return;
       }
       const next = keyToTool[k];

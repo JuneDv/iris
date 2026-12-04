@@ -12,6 +12,8 @@ import {
   wallsSnapPoints,
   duplicateEdge,
   collinearChain,
+  alignEdges,
+  distributeEdges,
   cornerEdges,
   mirrorEdges,
   rotateEdges,
@@ -776,6 +778,8 @@ export function SketchCanvas(): JSX.Element {
       // Q — 90° 돌리기 (스케치업의 Q 와 같은 자리). Shift 로 반대 방향.
       // 직각만 다루므로 90° 단위면 충분하다.
       if (isLetter(e, 'q')) {
+        // 두 글자 도구 별칭(WA·DE…)으로 이미 먹은 글자는 넘긴다
+        if (e.defaultPrevented) return;
         if (e.ctrlKey || e.metaKey) return; // Ctrl+Q 는 건드리지 않는다
         // 누르고 있는 동안 자동반복으로 되돌리기 이력이 통째로 밀려 나가는 것을 막는다
         if (e.repeat) return;
@@ -798,6 +802,8 @@ export function SketchCanvas(): JSX.Element {
       // G — 거울. 제자리 뒤집기(G · Shift+G)와 대칭 복사(Ctrl 과 함께).
       // 모듈 유닛을 좌우 반전해 붙이는 일이 흔하다.
       if (isLetter(e, 'g')) {
+        // 두 글자 도구 별칭(WA·DE…)으로 이미 먹은 글자는 넘긴다
+        if (e.defaultPrevented) return;
         if (e.repeat) return;
         if (dragRef.current) return;
         const ids =
@@ -999,9 +1005,26 @@ export function SketchCanvas(): JSX.Element {
         setSketchLive(next);
         return;
       }
+      // A — 고른 벽들을 한 줄로 맞춘다 (레빗의 AL). Shift 로 반대쪽에 맞춘다.
+      if (isLetter(e, 'a')) {
+        // 두 글자 도구 별칭(WA·DE…)으로 이미 먹은 글자는 넘긴다
+        if (e.defaultPrevented) return;
+        if (e.ctrlKey || e.metaKey) return; // Ctrl+A 는 건드리지 않는다
+        if (e.repeat) return;
+        if (dragRef.current) return;
+        if (selection?.kind !== 'WALLS' || selection.ids.length < 2) {
+          flash('맞출 벽을 둘 이상 고르세요 (Ctrl 클릭으로 더하기)');
+          return;
+        }
+        e.preventDefault();
+        alignSel(selection.ids, e.shiftKey ? 'MAX' : 'MIN');
+        return;
+      }
       if (isLetter(e, 'f')) setView(fitView());
       // J — 고른 두 벽을 교점까지 늘이거나 잘라 모서리로 잇는다 (캐드의 trim/extend)
       if (isLetter(e, 'j')) {
+        // 두 글자 도구 별칭(WA·DE…)으로 이미 먹은 글자는 넘긴다
+        if (e.defaultPrevented) return;
         if (e.repeat) return;
         if (dragRef.current) return;
         if (selection?.kind !== 'WALLS' || selection.ids.length !== 2) {
@@ -1400,6 +1423,69 @@ export function SketchCanvas(): JSX.Element {
     }
     commitWalls(r.sketch, false, r.edgeIds);
     flash(`${r.edgeIds.length}매를 ${turns > 0 ? '반시계' : '시계'} 방향으로 90° 돌렸습니다`);
+  };
+
+  /**
+   * 고른 벽들이 모두 세로면 'X', 모두 가로면 'Y'.
+   * 섞여 있거나 비스듬하면 null — 무엇을 맞출지 정할 수 없다.
+   */
+  const axisOfSel = (ids: string[]): 'X' | 'Y' | null => {
+    let vert = 0;
+    let horiz = 0;
+    for (const id of ids) {
+      const seg = segs.find((x) => x.id === id);
+      if (!seg) continue;
+      if (Math.abs(seg.a.x - seg.b.x) < 1) vert += 1;
+      else if (Math.abs(seg.a.y - seg.b.y) < 1) horiz += 1;
+      else return null;
+    }
+    if (vert > 0 && horiz > 0) return null;
+    return vert > 0 ? 'X' : horiz > 0 ? 'Y' : null;
+  };
+
+  /** 고른 벽들을 한 줄로 맞춘다 (A · Shift+A · 우클릭 메뉴) */
+  const alignSel = (ids: string[], mode: 'MIN' | 'MAX' | 'CENTER'): void => {
+    const axis = axisOfSel(ids);
+    if (!axis) {
+      flash('가로끼리 또는 세로끼리 고르세요 — 섞여 있으면 어디에 맞출지 정할 수 없습니다');
+      return;
+    }
+    const r = alignEdges(useApp.getState().settings.sketch, ids, axis, mode);
+    if ('error' in r) {
+      flash(r.error);
+      return;
+    }
+    commitWalls(r.sketch, false, ids);
+    // 조사까지 같이 적는다 (왼쪽'으로' · 가운데'로')
+    const where =
+      mode === 'CENTER'
+        ? '가운데로'
+        : axis === 'X'
+          ? mode === 'MIN'
+            ? '왼쪽으로'
+            : '오른쪽으로'
+          : mode === 'MIN'
+            ? '아래로'
+            : '위로';
+    const tail = r.stuck.length > 0 ? ` · 개구부에 걸린 ${r.stuck.length}매는 그대로입니다` : '';
+    flash(`${r.moved}매를 ${where} 맞췄습니다${tail}`);
+  };
+
+  /** 고른 벽들의 간격을 고르게 벌린다 (우클릭 메뉴) */
+  const distributeSel = (ids: string[]): void => {
+    const axis = axisOfSel(ids);
+    if (!axis) {
+      flash('가로끼리 또는 세로끼리 고르세요 — 섞여 있으면 간격을 잴 수 없습니다');
+      return;
+    }
+    const r = distributeEdges(useApp.getState().settings.sketch, ids, axis);
+    if ('error' in r) {
+      flash(r.error);
+      return;
+    }
+    commitWalls(r.sketch, false, ids);
+    const tail = r.stuck.length > 0 ? ` · 개구부에 걸린 ${r.stuck.length}매는 그대로입니다` : '';
+    flash(`${r.moved}매를 고른 간격으로 벌렸습니다${tail}`);
   };
 
   /** 도면 위에서 고친 치수를 먹인다 (시작점을 붙잡고 끝점을 옮긴다) */
@@ -3206,6 +3292,23 @@ export function SketchCanvas(): JSX.Element {
                   hint: 'Q · Shift+Q 반대',
                   run: () => rotateSel(selIds, 1),
                 });
+                if (selIds.length >= 2) {
+                  items.push({
+                    label: '한 줄로 맞추기',
+                    hint: 'A · Shift+A 반대쪽',
+                    run: () => alignSel(selIds, 'MIN'),
+                  });
+                  items.push({
+                    label: '가운데로 맞추기',
+                    run: () => alignSel(selIds, 'CENTER'),
+                  });
+                }
+                if (selIds.length >= 3) {
+                  items.push({
+                    label: '간격 고르게 벌리기',
+                    run: () => distributeSel(selIds),
+                  });
+                }
                 items.push({
                   label: `${selIds.length}매 떠내기`,
                   hint: 'Ctrl+C',

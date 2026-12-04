@@ -43,6 +43,8 @@ import {
   pasteEdges,
   duplicateEdges,
   snapAlongAxis,
+  alignEdges,
+  distributeEdges,
   type Sketch,
   type SnapPoint,
 } from '../src/core/sketch/sketch';
@@ -1184,6 +1186,25 @@ describe('거울 · 대칭 복사', () => {
     expect(e2.openings.find((o) => o.id === 'd1')!.swing).toBe('POS');
   });
 
+  it('대칭 복사는 복사본만 열림 방향을 뒤집는다 (원본은 그대로)', () => {
+    let s = rectSketch(8000, 6000);
+    const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    s = updateEdge(s, south.id, {
+      openings: [
+        { id: 'd1', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100, swing: 'POS' },
+      ],
+    });
+    const ids = s.edges.map((e) => e.id);
+    const b = edgesBounds(s, ids)!;
+    const r = mirrorEdges(s, ids, 'X', b.maxX, true);
+    if ('error' in r) throw new Error(r.error);
+    const orig = r.sketch.edges.find((x) => x.id === south.id)!;
+    expect(orig.openings[0]?.swing).toBe('POS');
+    const copies = r.sketch.edges.filter((x) => r.edgeIds.includes(x.id));
+    const copiedDoor = copies.flatMap((x) => x.openings).find((o) => o.kind === 'DOOR');
+    expect(copiedDoor?.swing).toBe('NEG');
+  });
+
   it('90° 돌리기는 문 열림 방향을 건드리지 않는다', () => {
     let s = rectSketch(8000, 6000);
     const south = segments(s).find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
@@ -1272,5 +1293,104 @@ describe('90° 돌리기', () => {
     const s = rectSketch(4000, 3000);
     const r = rotateEdges(s, ['없는벽'], 1, 0, 0);
     expect('error' in r && r.error).toMatch(/없습니다/);
+  });
+});
+
+describe('맞추기 · 간격 벌리기', () => {
+  /**
+   * 8000×6000 방 안에 세로 칸막이들 — 제각각 어긋나 있다.
+   * 바깥벽에 닿으면 교차 치유로 벽이 쪼개져 id 가 흔들리므로,
+   * 기본 틀은 바깥벽에서 떨어뜨려 둔다 (닿는 경우는 따로 본다).
+   */
+  const withPartitions = (xs: number[]): { s: Sketch; ids: string[] } => {
+    let s = rectSketch(8000, 6000);
+    const ids: string[] = [];
+    for (let i = 0; i < xs.length; i++) {
+      // 한 줄로 맞춘 뒤에도 서로 겹치지 않도록 y 를 완전히 떼어 둔다
+      const y0 = 500 + i * 1300;
+      s = addEdge(s, { x: xs[i]!, y: y0 }, { x: xs[i]!, y: y0 + 1000 });
+      ids.push(s.edges[s.edges.length - 1]!.id);
+    }
+    return { s, ids };
+  };
+  const xOf = (s: Sketch, id: string): number =>
+    Math.round(segments(s).find((x) => x.id === id)!.a.x);
+
+  it('세로벽들을 왼쪽에 맞춘다', () => {
+    const { s, ids } = withPartitions([2000, 2130, 1950]);
+    const r = alignEdges(s, ids, 'X', 'MIN');
+    if ('error' in r) throw new Error(r.error);
+    for (const id of ids) expect(xOf(r.sketch, id)).toBe(1950);
+    expect(r.moved).toBe(2); // 이미 맞아 있던 한 매는 건드리지 않는다
+  });
+
+  it('오른쪽·가운데로도 맞춘다', () => {
+    const { s, ids } = withPartitions([2000, 3000]);
+    const hi = alignEdges(s, ids, 'X', 'MAX');
+    if ('error' in hi) throw new Error(hi.error);
+    for (const id of ids) expect(xOf(hi.sketch, id)).toBe(3000);
+    const mid = alignEdges(s, ids, 'X', 'CENTER');
+    if ('error' in mid) throw new Error(mid.error);
+    for (const id of ids) expect(xOf(mid.sketch, id)).toBe(2500);
+  });
+
+  it('가로벽들은 위아래로 맞춘다', () => {
+    let s = rectSketch(8000, 6000);
+    const ids: string[] = [];
+    for (const [x0, y] of [[1000, 2000], [4000, 2150]] as [number, number][]) {
+      s = addEdge(s, { x: x0, y }, { x: x0 + 2000, y });
+      ids.push(s.edges[s.edges.length - 1]!.id);
+    }
+    const r = alignEdges(s, ids, 'Y', 'MIN');
+    if ('error' in r) throw new Error(r.error);
+    for (const id of ids) {
+      expect(Math.round(segments(r.sketch).find((x) => x.id === id)!.a.y)).toBe(2000);
+    }
+  });
+
+  it('방향이 어긋난 벽을 주면 왜 안 되는지 알린다', () => {
+    const s = rectSketch(8000, 6000);
+    const r = alignEdges(s, s.edges.map((e) => e.id), 'X', 'MIN');
+    expect('error' in r && r.error).toMatch(/세로로 놓인 벽/);
+  });
+
+  it('한 매만 주면 거절한다', () => {
+    const { s, ids } = withPartitions([2000]);
+    const r = alignEdges(s, ids, 'X', 'MIN');
+    expect('error' in r && r.error).toMatch(/둘 이상/);
+  });
+
+  it('이미 맞아 있으면 그렇다고 알린다', () => {
+    const { s, ids } = withPartitions([2000, 2000]);
+    const r = alignEdges(s, ids, 'X', 'MIN');
+    expect('error' in r && r.error).toMatch(/이미 한 줄/);
+  });
+
+  it('바깥벽에 닿은 칸막이도 맞춘다 (이웃 벽이 따라온다)', () => {
+    let s = rectSketch(8000, 6000);
+    s = addEdge(s, { x: 2000, y: 0 }, { x: 2000, y: 6000 });
+    s = addEdge(s, { x: 2130, y: 0 }, { x: 2130, y: 6000 });
+    const vert = segments(s).filter(
+      (x) => Math.abs(x.a.x - x.b.x) < 1 && Math.abs(x.a.x - 2000) < 200,
+    );
+    const ids = vert.map((x) => x.id);
+    expect(ids.length).toBe(2);
+    const r = alignEdges(s, ids, 'X', 'MIN');
+    if ('error' in r) throw new Error(r.error);
+    for (const id of ids) expect(xOf(r.sketch, id)).toBe(2000);
+  });
+
+  it('간격을 고르게 벌린다 — 양 끝은 그대로', () => {
+    const { s, ids } = withPartitions([1000, 1200, 5000, 7000]);
+    const r = distributeEdges(s, ids, 'X');
+    if ('error' in r) throw new Error(r.error);
+    const xs = ids.map((id) => xOf(r.sketch, id)).sort((p, q) => p - q);
+    expect(xs).toEqual([1000, 3000, 5000, 7000]);
+  });
+
+  it('셋보다 적으면 벌릴 것이 없다', () => {
+    const { s, ids } = withPartitions([1000, 3000]);
+    const r = distributeEdges(s, ids, 'X');
+    expect('error' in r && r.error).toMatch(/셋 이상/);
   });
 });

@@ -896,6 +896,153 @@ function clampByOpenings(s: Sketch, moving: Set<string>, n: Pt, d: number): numb
  * 기준 스케치에 대해 절대값으로 동작한다.
  * 개구부가 있는 벽을 한계 아래로 줄이게 되면 거기서 멈춘다.
  */
+/** 축과 나란한 벽인지 보고, 그 벽의 축 좌표를 돌려준다 (아니면 null) */
+function axisCoord(s: Sketch, edgeId: string, axis: 'X' | 'Y'): number | null {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return null;
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return null;
+  // axis 'X' 로 맞춘다 = x 가 일정한 세로벽이어야 한다
+  const spread = axis === 'X' ? Math.abs(a.x - b.x) : Math.abs(a.y - b.y);
+  if (spread > 1) return null;
+  return axis === 'X' ? (a.x + b.x) / 2 : (a.y + b.y) / 2;
+}
+
+/** 벽을 제 법선 방향으로 밀어 축 좌표를 target 에 맞춘다 */
+function pushToCoord(s: Sketch, edgeId: string, axis: 'X' | 'Y', target: number): Sketch {
+  const e = s.edges.find((x) => x.id === edgeId);
+  if (!e) return s;
+  const a = nodePt(s, e.a);
+  const b = nodePt(s, e.b);
+  if (!a || !b) return s;
+  const L = dist(a, b);
+  if (L < 1) return s;
+  const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  const n = { x: -u.y, y: u.x };
+  const cur = axis === 'X' ? (a.x + b.x) / 2 : (a.y + b.y) / 2;
+  const comp = axis === 'X' ? n.x : n.y;
+  if (Math.abs(comp) < 0.5) return s;
+  return pushWall(s, edgeId, (target - cur) * comp);
+}
+
+/**
+ * 고른 벽들을 한 줄로 맞춘다 (캐드의 AL · 레빗의 정렬).
+ *
+ * axis 'X' 는 **세로벽들의 x** 를, 'Y' 는 **가로벽들의 y** 를 맞춘다.
+ * 벽을 제 법선 방향으로 미는 것이므로 밀기와 규칙이 같다 — 끝점을 공유한
+ * 이웃 벽은 따라 늘어나고, 개구부가 벽 끝으로 밀려 나가면 거기서 멈춘다.
+ * (거울·회전과 달리 평면이 꼬이지 않으므로 이웃을 끌고 가도 안전하다.)
+ */
+export function alignEdges(
+  s: Sketch,
+  edgeIds: string[],
+  axis: 'X' | 'Y',
+  mode: 'MIN' | 'MAX' | 'CENTER',
+): { sketch: Sketch; moved: number; stuck: string[] } | { error: string } {
+  const ids = [...new Set(edgeIds)].filter((id) => s.edges.some((e) => e.id === id));
+  if (ids.length < 2) return { error: '맞출 벽을 둘 이상 고르세요' };
+  const vs: number[] = [];
+  for (const id of ids) {
+    const v = axisCoord(s, id, axis);
+    if (v === null) {
+      return {
+        error:
+          axis === 'X'
+            ? '세로로 놓인 벽들만 좌우로 맞출 수 있습니다'
+            : '가로로 놓인 벽들만 위아래로 맞출 수 있습니다',
+      };
+    }
+    vs.push(v);
+  }
+  const lo = Math.min(...vs);
+  const hi = Math.max(...vs);
+  const target = Math.round(mode === 'MIN' ? lo : mode === 'MAX' ? hi : (lo + hi) / 2);
+  let cur = s;
+  let moved = 0;
+  const stuck: string[] = [];
+  for (const id of ids) {
+    // 앞의 벽을 밀면서 이웃이 따라왔을 수 있으므로 그때그때 다시 잰다
+    const now = axisCoord(cur, id, axis);
+    if (now === null || Math.abs(now - target) < 1) continue;
+    const next = pushToCoord(cur, id, axis, target);
+    if (next === cur) {
+      stuck.push(id);
+      continue;
+    }
+    cur = next;
+    moved += 1;
+  }
+  if (moved === 0) {
+    return {
+      error:
+        stuck.length > 0
+          ? `개구부에 걸려 ${fewIds(stuck)} 를 옮길 수 없습니다`
+          : '이미 한 줄로 맞춰져 있습니다',
+    };
+  }
+  return { sketch: cur, moved, stuck };
+}
+
+/**
+ * 고른 벽들의 간격을 고르게 벌린다 (캐드·레빗의 분배).
+ *
+ * 양 끝 두 매는 그대로 두고 가운데 것들만 등간격 자리로 옮긴다.
+ * 맞추기와 같은 규칙으로 민다.
+ */
+export function distributeEdges(
+  s: Sketch,
+  edgeIds: string[],
+  axis: 'X' | 'Y',
+): { sketch: Sketch; moved: number; stuck: string[] } | { error: string } {
+  const ids = [...new Set(edgeIds)].filter((id) => s.edges.some((e) => e.id === id));
+  if (ids.length < 3) return { error: '간격을 벌릴 벽을 셋 이상 고르세요' };
+  const rows: { id: string; v: number }[] = [];
+  for (const id of ids) {
+    const v = axisCoord(s, id, axis);
+    if (v === null) {
+      return {
+        error:
+          axis === 'X'
+            ? '세로로 놓인 벽들만 좌우로 벌릴 수 있습니다'
+            : '가로로 놓인 벽들만 위아래로 벌릴 수 있습니다',
+      };
+    }
+    rows.push({ id, v });
+  }
+  rows.sort((p, q) => p.v - q.v);
+  const first = rows[0]!;
+  const last = rows[rows.length - 1]!;
+  const span = last.v - first.v;
+  if (span < 1) return { error: '벽들이 같은 자리에 있어 벌릴 수 없습니다' };
+  const gap = span / (rows.length - 1);
+  let cur = s;
+  let moved = 0;
+  const stuck: string[] = [];
+  for (let i = 1; i < rows.length - 1; i++) {
+    const row = rows[i]!;
+    const target = Math.round(first.v + gap * i);
+    const now = axisCoord(cur, row.id, axis);
+    if (now === null || Math.abs(now - target) < 1) continue;
+    const next = pushToCoord(cur, row.id, axis, target);
+    if (next === cur) {
+      stuck.push(row.id);
+      continue;
+    }
+    cur = next;
+    moved += 1;
+  }
+  if (moved === 0) {
+    return {
+      error:
+        stuck.length > 0
+          ? `개구부에 걸려 ${fewIds(stuck)} 를 옮길 수 없습니다`
+          : '이미 고른 간격입니다',
+    };
+  }
+  return { sketch: cur, moved, stuck };
+}
+
 export function pushWall(s: Sketch, edgeId: string, distance: number, grid = 0): Sketch {
   const e = s.edges.find((x) => x.id === edgeId);
   if (!e) return s;
