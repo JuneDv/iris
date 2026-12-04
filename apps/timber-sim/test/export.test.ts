@@ -130,6 +130,20 @@ describe('도면 출력', () => {
     expect(html).toContain('부재 리스트');
   });
 
+  it('벽 기호가 길면 원 대신 알약으로 그린다 (글자가 넘치지 않게)', () => {
+    const plan = buildDrawingSet(planDesign());
+    const sheet = plan.find((s) => s.title === '골조 평면도')!;
+    // 스케치/평면 모드의 벽 이름(w14 같은)은 두 글자를 넘으므로 알약(rect rx)이다
+    const tags = [...sheet.svg.matchAll(/class="t25" text-anchor="middle">([^<]+)</g)].map(
+      (m) => m[1]!,
+    );
+    const long = tags.filter((t) => /^w\d+$/.test(t));
+    expect(long.length).toBeGreaterThan(0);
+    // 층 꼬리표(_1F)는 떼어 낸다
+    expect(long.some((t) => t.includes('_'))).toBe(false);
+    expect(sheet.svg).toContain('rx="1.9"');
+  });
+
   it('XML 특수문자를 이스케이프한다', () => {
     const bad = moduleDesign();
     bad.spec.name = 'A & B <test>';
