@@ -505,6 +505,31 @@ export function Viewer3D(): JSX.Element {
     setRequest((r) => ({ key: r?.key ?? 'ISO', n: seqRef.current }));
   }, [hasModel]);
 
+  // 시점 숫자키 — 1 등각 · 2 평면 · 3 정면 · 4 측면 · 0 화면 맞춤.
+  // 레빗·아키캐드·스케치업 모두 시점을 손가락 하나로 바꾼다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const map: Record<string, ViewKey> = { '1': 'ISO', '2': 'TOP', '3': 'FRONT', '4': 'SIDE' };
+      const key = map[e.key];
+      if (key) {
+        e.preventDefault();
+        seqRef.current += 1;
+        setRequest({ key, n: seqRef.current });
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        seqRef.current += 1;
+        setRequest((r) => ({ key: r?.key ?? 'ISO', n: seqRef.current }));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const roofOn = visibleGroups.includes('ROOF');
 
   const hoverMembers = useMemo(() => {
@@ -705,12 +730,13 @@ export function Viewer3D(): JSX.Element {
               type="button"
               className={request?.key === v ? 'on' : ''}
               onClick={() => setView(v)}
+              title={`숫자키 ${{ ISO: 1, TOP: 2, FRONT: 3, SIDE: 4 }[v]}`}
             >
               {VIEW_LABEL[v]}
             </button>
           ))}
         </div>
-        <button type="button" onClick={() => setView(request?.key ?? 'ISO')}>
+        <button type="button" onClick={() => setView(request?.key ?? 'ISO')} title="숫자키 0">
           화면 맞춤
         </button>
         <button

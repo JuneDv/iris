@@ -422,6 +422,10 @@ export function SketchCanvas(): JSX.Element {
   const [arr, setArr] = useState<{ ids: string[]; dx: number; dy: number } | null>(null);
   /** 마지막 커서 자리 (평면 좌표) — Ctrl+V 가 여기에 붙인다 */
   const cursorRef = useRef<Pt | null>(null);
+  /** 마지막으로 화면을 끈 시각 — 끌어서 옮긴 직후의 우클릭은 메뉴가 아니다 */
+  const pannedRef = useRef(0);
+  /** 우클릭 메뉴 — 화면 좌표와 그때의 평면 좌표 */
+  const [menu, setMenu] = useState<{ x: number; y: number; at: Pt } | null>(null);
   const [view, setView] = useState<ViewBox | null>(null);
   /** 포인터 처리에서 쓰는 최신 viewBox */
   const vbRef = useRef<ViewBox>({ x: 0, y: 0, w: 12000, h: 9000 });
@@ -769,8 +773,9 @@ export function SketchCanvas(): JSX.Element {
           return;
         }
         // 그리던 것이 있으면 그것만 끊는다. 없으면 리본이 선택 도구로 돌린다.
-        const wasBusy = !!pen || !!orient || !!arr;
+        const wasBusy = !!pen || !!orient || !!arr || !!menu;
         setArr(null);
+        setMenu(null);
         setOrient(null);
         setPen(null);
         if (!wasBusy) {
@@ -953,7 +958,7 @@ export function SketchCanvas(): JSX.Element {
     };
   }, [
     sketch, pen, typed, hover, selection, segs, sketchGrid, tool, splitAt, arr,
-    clip, setClip, commitWalls,
+    clip, setClip, commitWalls, menu,
     setSketch, setSketchLive, beginSketchEdit, flash,
     select, undoSketch, cancelSketchEdit, redoSketch, snapOpts.nodeTol, fitView, setTool,
   ]);
@@ -1189,6 +1194,9 @@ export function SketchCanvas(): JSX.Element {
       const moved = Math.hypot(e.clientX - d.downX, e.clientY - d.downY);
       if (moved < DRAG_THRESHOLD) return;
       d.armed = true;
+      // 끌기 시작 — 열려 있던 우클릭 메뉴는 닫는다. 리눅스·맥은 누르는
+      // 순간 메뉴를 띄우므로, 그대로 끌면 메뉴가 화면에 남았다.
+      setMenu(null);
       // 드래그 한 번 = 되돌리기 한 칸
       if (d.info.kind !== 'PAN' && d.info.kind !== 'BAND' && d.info.kind !== 'RECT') {
         beginSketchEdit();
@@ -1642,6 +1650,10 @@ export function SketchCanvas(): JSX.Element {
   };
 
   const onUp = (e: PointerLike): void => {
+    // 오른쪽 버튼으로 화면을 끌었으면 뗄 때 메뉴를 띄우지 않는다
+    if (dragRef.current?.info.kind === 'PAN' && dragRef.current.armed) {
+      pannedRef.current = Date.now();
+    }
     dragWin.current?.();
     setBlocked(null);
     setVcb(null);
@@ -1984,7 +1996,16 @@ export function SketchCanvas(): JSX.Element {
           select({ kind: 'WALLS', ids: room.edgeIds });
           flash(`${room.name || '이 공간'}의 둘레 ${room.edgeIds.length}매를 골랐습니다`);
         }}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (Date.now() - pannedRef.current < 250) return; // 화면을 끈 직후다
+          if (pen || orient) return;
+          // 리눅스·맥은 누르는 순간 contextmenu 를 쏘므로, 그때 이미 오른쪽
+          // 버튼의 화면이동 끌기가 걸려 있다. 아직 끌지 않았으면 메뉴를 띄운다.
+          const d = dragRef.current;
+          if (d && !(d.info.kind === 'PAN' && !d.armed)) return;
+          setMenu({ x: e.clientX, y: e.clientY, at: toWorld(e) });
+        }}
         onDragStart={(e) => e.preventDefault()}
       >
         <g ref={gRef} transform="scale(1,-1)">
@@ -2683,6 +2704,121 @@ export function SketchCanvas(): JSX.Element {
           <span className="vcb-hint">{typed ? '⏎ 확정' : '숫자 입력'}</span>
         )}
       </div>
+
+      {menu && (
+        <>
+          {/* 바깥을 누르면 닫힌다 */}
+          <div className="menu-veil" onPointerDown={() => setMenu(null)} />
+          <div className="ctx-menu" style={{ left: menu.x, top: menu.y }}>
+            {(() => {
+              const at = menu.at;
+              const hitWall = segs.find((sg) => {
+                const pr = projectOnSegment(at, sg.a, sg.b, 1);
+                return pr.distance <= Math.max(thicknessOf(sg.id) / 2, 60);
+              });
+              const room = roomAt(rooms, at);
+              const selIds =
+                selection?.kind === 'WALLS'
+                  ? selection.ids
+                  : selection?.kind === 'WALL'
+                    ? [selection.id]
+                    : [];
+              const close = (fn: () => void) => () => {
+                setMenu(null);
+                fn();
+              };
+              const items: { label: string; hint?: string; run: () => void }[] = [];
+              if (hitWall) {
+                items.push({
+                  label: '이 벽 고르기',
+                  run: () => select({ kind: 'WALL', id: hitWall.id }),
+                });
+                items.push({
+                  label: '같은 줄 모두 고르기',
+                  hint: '더블클릭',
+                  run: () => {
+                    const chain = collinearChain(sketch, hitWall.id);
+                    if (chain.length > 1) select({ kind: 'WALLS', ids: chain });
+                    else select({ kind: 'WALL', id: hitWall.id });
+                  },
+                });
+              }
+              if (room) {
+                items.push({
+                  label: `${room.name || '이 공간'} 둘레 고르기`,
+                  hint: '더블클릭',
+                  run: () => select({ kind: 'WALLS', ids: room.edgeIds }),
+                });
+                items.push({
+                  label: `${room.name || '이 공간'} 고르기`,
+                  run: () => select({ kind: 'SPACE', id: room.id }),
+                });
+              }
+              if (selIds.length > 0) {
+                items.push({
+                  label: `${selIds.length}매 떠내기`,
+                  hint: 'Ctrl+C',
+                  run: () => {
+                    const c = copyEdges(sketch, selIds);
+                    if (c.edges.length === 0) return;
+                    setClip(c);
+                    flash(`${c.edges.length}매를 떠냈습니다`);
+                  },
+                });
+                items.push({
+                  label: `${selIds.length}매 지우기`,
+                  hint: 'Delete',
+                  run: () => {
+                    let next = sketch;
+                    for (const id of selIds) next = removeEdge(next, id);
+                    setSketch(next);
+                    select(null);
+                  },
+                });
+              }
+              if (clip && clip.edges.length > 0) {
+                const paste = (here: boolean) => () => {
+                  const g = sketchGrid;
+                  const dx = here
+                    ? g > 0
+                      ? Math.round((at.x - clip.base.x) / g) * g
+                      : at.x - clip.base.x
+                    : 0;
+                  const dy = here
+                    ? g > 0
+                      ? Math.round((at.y - clip.base.y) / g) * g
+                      : at.y - clip.base.y
+                    : 0;
+                  const r = pasteEdges(sketch, clip.edges, dx, dy);
+                  if (r.edgeIds.length === 0) return;
+                  commitWalls(r.sketch);
+                  select(
+                    r.edgeIds.length === 1
+                      ? { kind: 'WALL', id: r.edgeIds[0]! }
+                      : { kind: 'WALLS', ids: r.edgeIds },
+                  );
+                  flash(`${r.edgeIds.length}매를 붙였습니다`);
+                };
+                items.push({ label: '여기에 붙이기', hint: 'Ctrl+V', run: paste(true) });
+                items.push({
+                  label: '같은 자리에 붙이기',
+                  hint: 'Ctrl+Shift+V',
+                  run: paste(false),
+                });
+              }
+              items.push({ label: '화면 맞춤', hint: 'F', run: () => setView(fitView()) });
+              if (canUndo) items.push({ label: '되돌리기', hint: 'Ctrl+Z', run: undoSketch });
+              if (canRedo) items.push({ label: '다시', hint: 'Ctrl+Shift+Z', run: redoSketch });
+              return items.map((it) => (
+                <button key={it.label} type="button" onClick={close(it.run)}>
+                  <span>{it.label}</span>
+                  {it.hint ? <em>{it.hint}</em> : null}
+                </button>
+              ));
+            })()}
+          </div>
+        </>
+      )}
 
       <div className="legend">
         <span className="legend-item">

@@ -483,6 +483,37 @@ em.kbd {
   border-left: 1px solid var(--border);
   padding-left: 8px;
 }
+/* 우클릭 메뉴 */
+.menu-veil { position: fixed; inset: 0; z-index: 40; }
+.ctx-menu {
+  position: fixed;
+  z-index: 41;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+}
+.ctx-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 9px;
+  border: none;
+  background: none;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-menu button:hover { background: var(--surface-2); }
+.ctx-menu em { font-style: normal; font-size: 10.5px; color: var(--text-secondary); }
+
 /* 복사 직후의 배열 안내 (스케치업의 3x) */
 .cs-array {
   color: var(--series-1);
