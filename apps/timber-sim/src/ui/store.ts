@@ -3,7 +3,8 @@ import type { DesignResult } from '../core/pipeline';
 import { runDesign } from '../core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS, type Settings } from '../data/settings';
 import type { ModuleBox } from '../core/modular/module';
-import type { ClipEdge, Sketch } from '../core/sketch/sketch';
+import type { ClipEdge, Sketch, SnapKinds } from '../core/sketch/sketch';
+import { ALL_SNAPS } from '../core/sketch/sketch';
 import { carryRoomNames, detectRooms } from '../core/sketch/rooms';
 import type { DetailGroup, ThemeMode } from './theme';
 import { DETAIL_GROUPS } from './theme';
@@ -68,6 +69,9 @@ export interface AppState {
   /** 3D 에 접합부 점을 띄울지 — 기본은 끈다 (평소에는 방해가 된다) */
   showJunctions: boolean;
   snapToGrid: boolean;
+  /** 켜 둔 객체 스냅 (오토캐드의 OSNAP 설정) */
+  snapKinds: SnapKinds;
+  setSnapKind: (k: keyof SnapKinds, on: boolean) => void;
   tool: BimTool;
   sketchGrid: number;
   canUndo: boolean;
@@ -220,6 +224,8 @@ export const useApp = create<AppState>((set, get) => ({
   showJunctionLabels: false,
   showJunctions: false,
   snapToGrid: true,
+  snapKinds: { ...ALL_SNAPS },
+  setSnapKind: (k, on) => set({ snapKinds: { ...get().snapKinds, [k]: on } }),
   tool: 'SELECT',
   sketchGrid: 100,
   canUndo: false,

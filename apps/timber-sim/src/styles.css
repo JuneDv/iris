@@ -738,3 +738,35 @@ em.kbd {
 }
 /* 스냅 글자는 늘 맨 오른쪽에 둔다 (되돌리기 이름이 생겨도 자리가 안 흔들리게) */
 .cs-undo + .cs-snap { margin-left: 0; }
+
+/* 객체 스냅 설정 (캐드의 OSNAP) — 격자 옆 작은 팝오버 */
+.snap-set { position: relative; display: inline-flex; }
+.opt-btn {
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.opt-btn:hover { border-color: var(--text-secondary); }
+.opt-btn.on { border-color: var(--warning); color: var(--warning); }
+.snap-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  min-width: 230px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+.snap-pop .note { margin: 6px 0 0; font-size: 11px; }

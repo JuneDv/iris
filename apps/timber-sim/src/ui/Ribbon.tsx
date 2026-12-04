@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { detectRooms, autoName } from '../core/sketch/rooms';
 import {
   exteriorEdgeIds,
@@ -6,6 +6,7 @@ import {
   setEdgeLength,
   splitEdge,
   updateEdge,
+  type SnapKinds,
 } from '../core/sketch/sketch';
 import { SECTIONS, type SectionId } from '../core/lumber';
 import {
@@ -409,12 +410,82 @@ export function Ribbon(): JSX.Element {
             ))}
           </select>
         </label>
+        <SnapSettings />
         <Check checked={drillToMember} onChange={setDrill} label="부재 단위 선택" />
       </div>
     </div>
   );
 }
 
+
+/**
+ * 객체 스냅 설정 — 오토캐드의 OSNAP 대화상자에 해당한다.
+ *
+ * 늘 모두 켜 두면 잡히지 말아야 할 점이 먼저 잡혀 손이 싸운다. Alt 는 한 번만
+ * 끄는 길이고, 이건 계속 끄는 길이다. 꺼 둔 개수를 단추에 적어, 왜 안 물리는지
+ * 모르는 채로 헤매지 않게 한다.
+ */
+const SNAP_ROWS: { key: keyof SnapKinds; glyph: string; label: string }[] = [
+  { key: 'vertex', glyph: '○', label: '꼭지점 (끝점)' },
+  { key: 'mid', glyph: '△', label: '중간점' },
+  { key: 'cross', glyph: '×', label: '교차점 (가상 모서리까지)' },
+  { key: 'edge', glyph: '◇', label: '변 위' },
+  { key: 'align', glyph: '□', label: '축 정렬 (연장선 · 직교)' },
+];
+
+function SnapSettings(): JSX.Element {
+  const snapKinds = useApp((s) => s.snapKinds);
+  const setSnapKind = useApp((s) => s.setSnapKind);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const off = SNAP_ROWS.filter((r) => !snapKinds[r.key]).length;
+  // 바깥을 누르면 닫는다. 그냥 두면 리본을 덮은 채로 남아 도구 단추를 가린다.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (ev: PointerEvent): void => {
+      const t = ev.target as Node | null;
+      if (t && box.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+  return (
+    <span className="snap-set" ref={box}>
+      <button
+        type="button"
+        className={off > 0 ? 'opt-btn on' : 'opt-btn'}
+        onClick={() => setOpen((v) => !v)}
+        title="어떤 객체 스냅을 쓸지 고릅니다 (캐드의 OSNAP). Alt 는 한 번만 끄는 길입니다."
+      >
+        스냅{off > 0 ? ` (${off}개 끔)` : ''}
+      </button>
+      {open && (
+        <div className="snap-pop">
+          {SNAP_ROWS.map((r) => (
+            <Check
+              key={r.key}
+              checked={snapKinds[r.key]}
+              onChange={(v) => setSnapKind(r.key, v)}
+              label={`${r.glyph} ${r.label}`}
+            />
+          ))}
+          <p className="note">
+            격자는 왼쪽에서 따로 고릅니다. <strong>Alt</strong> 를 누르고 끌면 이 설정과
+            격자를 한 번만 무시합니다.
+          </p>
+        </div>
+      )}
+    </span>
+  );
+}
 
 // ─────────────────────────────────────────────────────────────
 // 객체 계층

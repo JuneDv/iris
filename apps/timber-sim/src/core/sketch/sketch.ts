@@ -1244,6 +1244,34 @@ export interface SnapResult {
   nodeId?: string;
 }
 
+/**
+ * 어떤 객체 스냅을 쓸지 — 오토캐드의 OSNAP 설정.
+ *
+ * 늘 모두 켜 두면 잡히지 말아야 할 점이 먼저 잡혀 손이 싸운다. 칸막이를
+ * 외벽 중간점이 아니라 "아무 데나" 두고 싶을 때 끌 길이 있어야 한다.
+ * (Alt 는 한 번만 끄는 길이고, 이건 계속 끄는 길이다.)
+ */
+export interface SnapKinds {
+  /** ○ 꼭지점 · 절점 */
+  vertex: boolean;
+  /** △ 중간점 */
+  mid: boolean;
+  /** × 교차점 (늘려서 만나는 가상 모서리까지) */
+  cross: boolean;
+  /** ◇ 변 위 */
+  edge: boolean;
+  /** □ + 점선 축 정렬 (연장선 · 직교) */
+  align: boolean;
+}
+
+export const ALL_SNAPS: SnapKinds = {
+  vertex: true,
+  mid: true,
+  cross: true,
+  edge: true,
+  align: true,
+};
+
 export interface SnapOptions {
   grid: number;
   /** 직각 고정의 기준점 (선을 이어 그리는 중일 때) */
@@ -1251,6 +1279,8 @@ export interface SnapOptions {
   ortho: boolean;
   nodeTol: number;
   edgeTol: number;
+  /** 켜 둔 객체 스냅. 없으면 모두 켜진 것으로 본다. */
+  kinds?: SnapKinds;
 }
 
 /**
@@ -1258,21 +1288,28 @@ export interface SnapOptions {
  * 우선순위: 절점 → 기존 선 위 → 직각 → 격자
  */
 export function snap(s: Sketch, raw: Pt, o: SnapOptions): SnapResult {
-  const n = findNode(s, raw, o.nodeTol);
-  if (n) return { point: { x: n.x, y: n.y }, kind: 'NODE', nodeId: n.id };
+  const on = o.kinds ?? ALL_SNAPS;
+  if (on.vertex) {
+    const n = findNode(s, raw, o.nodeTol);
+    if (n) return { point: { x: n.x, y: n.y }, kind: 'NODE', nodeId: n.id };
+  }
 
   // 중간점 — 스케치업의 추론점
-  for (const seg of segments(s)) {
-    const m = { x: (seg.a.x + seg.b.x) / 2, y: (seg.a.y + seg.b.y) / 2 };
-    if (dist(raw, m) <= o.nodeTol) {
-      return { point: m, kind: 'MID', edgeId: seg.id };
+  if (on.mid) {
+    for (const seg of segments(s)) {
+      const m = { x: (seg.a.x + seg.b.x) / 2, y: (seg.a.y + seg.b.y) / 2 };
+      if (dist(raw, m) <= o.nodeTol) {
+        return { point: m, kind: 'MID', edgeId: seg.id };
+      }
     }
   }
 
-  for (const seg of segments(s)) {
-    const pr = projectOnSegment(raw, seg.a, seg.b, 1);
-    if (pr.distance <= o.edgeTol && pr.interior) {
-      return { point: pr.point, kind: 'EDGE', edgeId: seg.id };
+  if (on.edge) {
+    for (const seg of segments(s)) {
+      const pr = projectOnSegment(raw, seg.a, seg.b, 1);
+      if (pr.distance <= o.edgeTol && pr.interior) {
+        return { point: pr.point, kind: 'EDGE', edgeId: seg.id };
+      }
     }
   }
 
@@ -1894,14 +1931,22 @@ function intersectLines(
   return { point: { x: a1.x + rx * t, y: a1.y + ry * t }, t1: t * lr, t2: u * ls };
 }
 
+/** 그 종류의 스냅이 켜져 있나 */
+function onKind(k: SnapKinds, kind: SnapPoint['kind']): boolean {
+  return kind === 'VERTEX' ? k.vertex : kind === 'MID' ? k.mid : k.cross;
+}
+
 export function snapTranslation(
   moving: MovingPoint[],
-  anchors: SnapPoint[],
+  anchors0: SnapPoint[],
   delta: Pt,
   tol: number,
+  kinds: SnapKinds = ALL_SNAPS,
 ): SnapTranslation {
   // 점에 붙는 것이 축 정렬보다 세다. 같은 거리면 꼭지점 > 교차점 > 중간점.
   const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
+  // 꺼 둔 종류는 아예 없는 것으로 본다 (OSNAP 설정). 축 정렬은 그 다음에 본다.
+  const anchors = anchors0.filter((a) => onKind(kinds, a.kind));
   let best: { d: number; r: number; fix: Pt; hit: SnapHit } | null = null;
   for (const mp of moving) {
     const ms = asSnapPoint(mp);
@@ -1923,6 +1968,7 @@ export function snapTranslation(
     }
   }
   if (best) return { delta: best.fix, hits: [best.hit] };
+  if (!kinds.align) return { delta, hits: [] };
 
   // 점에 못 붙으면 축만 맞춘다
   const out: SnapHit[] = [];
@@ -1981,12 +2027,14 @@ export function snapTranslation(
  */
 export function snapAlongAxis(
   moving: MovingPoint[],
-  anchors: SnapPoint[],
+  anchors0: SnapPoint[],
   axis: Pt,
   t: number,
   tol: number,
+  kinds: SnapKinds = ALL_SNAPS,
 ): { t: number; hits: SnapHit[] } {
   const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
+  const anchors = anchors0.filter((a) => onKind(kinds, a.kind));
   const vertical = Math.abs(axis.x) > Math.abs(axis.y); // 가로로 밀면 세로 정렬선
   let best: { exact: number; r: number; d: number; t: number; hit: SnapHit } | null = null;
   for (const mp of moving) {
@@ -2025,6 +2073,10 @@ export function snapAlongAxis(
               },
       };
     }
+  }
+  // 축 정렬을 꺼 뒀으면 "점을 지나는 선에 맞추기" 는 쓰지 않는다 (점에 포개질 때만)
+  if (best && !kinds.align && (best.hit.kind === 'ALIGN_X' || best.hit.kind === 'ALIGN_Y')) {
+    return { t, hits: [] };
   }
   return best ? { t: best.t, hits: [best.hit] } : { t, hits: [] };
 }

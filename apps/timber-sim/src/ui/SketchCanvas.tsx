@@ -364,6 +364,7 @@ export function SketchCanvas(): JSX.Element {
     undoSketch,
     cancelSketchEdit,
     redoSketch,
+    snapKinds,
     canUndo,
     undoLabel,
     redoLabel,
@@ -655,8 +656,9 @@ export function SketchCanvas(): JSX.Element {
       // 화면에서 본 거리로 고정한다. 줌이 바뀌어도 손끝 느낌이 같다.
       nodeTol: Math.max(fsRef.current(12), 15),
       edgeTol: Math.max(fsRef.current(9), 10),
+      kinds: snapKinds,
     }),
-    [sketchGrid, pen, pxW, vb.w],
+    [sketchGrid, pen, pxW, vb.w, snapKinds],
   );
 
   /** 커서에서 가장 가까운 벽 위 자리를 찾는다 (문·창 배치용) */
@@ -1708,6 +1710,7 @@ export function SketchCanvas(): JSX.Element {
           anchors,
           { x: to.x - cur.x, y: to.y - cur.y },
           snapOpts.nodeTol,
+          snapKinds,
         );
         to = { x: cur.x + r.delta.x, y: cur.y + r.delta.y };
         setSnapHits(r.hits);
@@ -1853,7 +1856,7 @@ export function SketchCanvas(): JSX.Element {
           skip,
           Math.hypot(dx, dy) > joinTol * 2,
         );
-        const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol);
+        const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol, snapKinds);
         dx = r.delta.x;
         dy = r.delta.y;
         setSnapHits(r.hits);
@@ -1914,7 +1917,7 @@ export function SketchCanvas(): JSX.Element {
         if (!info.noSnap && Math.abs(rawT) > MIN_PUSH) {
           const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id));
           const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]), thicknessOf);
-          const r = snapAlongAxis(mv, anchors, nv, t, joinTol);
+          const r = snapAlongAxis(mv, anchors, nv, t, joinTol, snapKinds);
           // 스냅이 끌던 방향을 뒤집어 버리면 쓰지 않는다 — 오른쪽으로 끄는데
           // 왼쪽 기준점에 붙으면 손과 화면이 어긋난다.
           if (r.t * rawT >= 0) {
@@ -1963,7 +1966,7 @@ export function SketchCanvas(): JSX.Element {
             skip,
             Math.hypot(dx, dy) > joinTol * 2,
           );
-          const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol);
+          const r = snapTranslation(mv, anchors, { x: dx, y: dy }, joinTol, snapKinds);
           dx = r.delta.x;
           dy = r.delta.y;
           setSnapHits(r.hits);

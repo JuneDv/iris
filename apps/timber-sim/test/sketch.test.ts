@@ -46,6 +46,7 @@ import {
   alignEdges,
   distributeEdges,
   matchEdgeProps,
+  ALL_SNAPS,
   type Sketch,
   type SnapPoint,
 } from '../src/core/sketch/sketch';
@@ -586,6 +587,99 @@ describe('속성 입히기', () => {
     const s = twoWalls();
     const r = matchEdgeProps(s, s.edges[0]!.id, [s.edges[0]!.id]);
     expect('error' in r).toBe(true);
+  });
+});
+
+describe('스냅 설정 (OSNAP)', () => {
+  const twoRows = (): Sketch => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 0, y: 3000 }, { x: 4000, y: 3000 });
+    return s;
+  };
+
+  it('중간점을 끄면 중간점에 안 붙는다', () => {
+    const s = twoRows();
+    const anchors = snapAnchors(s, new Set());
+    const at = { x: 2000, y: 3000 }; // 위 벽 중간점
+    const near = { x: 2030, y: 3000 };
+    const on = snapTranslation([{ x: 0, y: 0 }], anchors, near, 120, ALL_SNAPS);
+    expect(on.hits[0]?.kind).toBe('MID');
+    expect(on.delta.x).toBeCloseTo(at.x, 6);
+    const off = snapTranslation([{ x: 0, y: 0 }], anchors, near, 120, {
+      ...ALL_SNAPS,
+      mid: false,
+    });
+    expect(off.hits.some((h) => h.kind === 'MID')).toBe(false);
+  });
+
+  it('꼭지점을 끄면 꼭지점에 안 붙는다', () => {
+    const s = twoRows();
+    const anchors = snapAnchors(s, new Set());
+    const near = { x: 3970, y: 20 };
+    const on = snapTranslation([{ x: 0, y: 0 }], anchors, near, 120, ALL_SNAPS);
+    expect(on.delta.x).toBeCloseTo(4000, 6);
+    const off = snapTranslation([{ x: 0, y: 0 }], anchors, near, 120, {
+      ...ALL_SNAPS,
+      vertex: false,
+      mid: false,
+      cross: false,
+    });
+    // 점에는 못 붙고 축 정렬만 남는다
+    expect(off.hits.every((h) => h.kind === 'ALIGN_X' || h.kind === 'ALIGN_Y')).toBe(true);
+  });
+
+  it('축 정렬을 끄면 정렬선이 아예 안 뜨고 좌표도 안 건드린다', () => {
+    const s = twoRows();
+    const anchors = snapAnchors(s, new Set());
+    const want = { x: 3950, y: 2500 };
+    const on = snapTranslation([{ x: 0, y: 0 }], anchors, want, 120, ALL_SNAPS);
+    expect(on.hits.some((h) => h.kind === 'ALIGN_X')).toBe(true);
+    const off = snapTranslation([{ x: 0, y: 0 }], anchors, want, 120, {
+      ...ALL_SNAPS,
+      align: false,
+    });
+    expect(off.hits).toHaveLength(0);
+    expect(off.delta.x).toBeCloseTo(3950, 6);
+    expect(off.delta.y).toBeCloseTo(2500, 6);
+  });
+
+  it('그리는 중의 추론도 설정을 따른다', () => {
+    const s = twoRows();
+    const o = { grid: 0, ortho: false, nodeTol: 120, edgeTol: 100, from: null };
+    // 중간점 근처
+    expect(snap(s, { x: 2020, y: 0 }, o).kind).toBe('MID');
+    expect(snap(s, { x: 2020, y: 0 }, { ...o, kinds: { ...ALL_SNAPS, mid: false } }).kind)
+      .toBe('EDGE');
+    // 변 위까지 끄면 아무것도 안 걸린다
+    expect(
+      snap(s, { x: 2020, y: 0 }, { ...o, kinds: { ...ALL_SNAPS, mid: false, edge: false } }).kind,
+    ).toBe('FREE');
+    // 절점 근처
+    expect(snap(s, { x: 20, y: 0 }, o).kind).toBe('NODE');
+    expect(
+      snap(s, { x: 20, y: 0 }, { ...o, kinds: { ...ALL_SNAPS, vertex: false, mid: false } }).kind,
+    ).toBe('EDGE');
+  });
+
+  it('밀기(한 축) 스냅도 설정을 따른다', () => {
+    const s = twoRows();
+    const e = s.edges[0]!;
+    const mv = wallSnapPoints(s, e.id, 140);
+    const anchors = snapAnchors(s, new Set([e.a, e.b]), () => 140);
+    const nv = { x: 0, y: 1 };
+    const on = snapAlongAxis(mv, anchors, nv, 2900, 200, ALL_SNAPS);
+    expect(on.hits.length).toBeGreaterThan(0);
+    const off = snapAlongAxis(mv, anchors, nv, 2900, 200, {
+      vertex: false,
+      mid: false,
+      cross: false,
+      edge: false,
+      align: false,
+    });
+    expect(off.hits).toHaveLength(0);
+    expect(off.t).toBe(2900);
   });
 });
 

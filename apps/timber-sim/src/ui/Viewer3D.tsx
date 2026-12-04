@@ -711,6 +711,7 @@ export function Viewer3D(): JSX.Element {
                   { x: wallDrag.nx, y: wallDrag.ny },
                   want,
                   SNAP_TOL_3D,
+                  useApp.getState().snapKinds,
                 );
                 want = r.t;
                 setSnapName(r.hits[0] ? (SNAP_LABEL_3D[r.hits[0].kind] ?? null) : null);
