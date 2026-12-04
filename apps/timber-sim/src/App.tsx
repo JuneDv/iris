@@ -3,6 +3,7 @@ import { Viewer3D } from './ui/Viewer3D';
 import { PlanView } from './ui/PlanView';
 import { ModuleCanvas } from './ui/ModuleCanvas';
 import { SketchCanvas } from './ui/SketchCanvas';
+import { HelpOverlay } from './ui/HelpOverlay';
 import { HierarchyTree, Ribbon, PropertiesPanel } from './ui/Ribbon';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { BomPanel, MembersPanel, ModularPanel, ReviewPanel } from './ui/Panels';
@@ -106,6 +107,7 @@ export default function App(): JSX.Element {
           <button type="button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
             {theme === 'light' ? '어두운 테마' : '밝은 테마'}
           </button>
+          <HelpOverlay />
         </div>
       </header>
 
