@@ -1002,10 +1002,15 @@ export function detailCallouts(
   storey: number,
 ): string {
   const out: string[] = [];
+  // 모듈을 맞붙이면 같은 자리에 같은 상세 호출이 둘씩 찍혀 기호가 겹쳤다.
+  // 도면에서 같은 자리의 같은 호출은 하나면 된다.
+  const placed: { x: number; y: number; dt: string }[] = [];
   for (const e of index) {
     for (const at of e.at) {
       if (at.storey !== storey) continue;
       const [x, y] = tx.p(at.x, at.y);
+      if (placed.some((q) => q.dt === e.dtNo && Math.hypot(q.x - x, q.y - y) < 6)) continue;
+      placed.push({ x, y, dt: e.dtNo });
       out.push(`<g>
 <circle cx="${f2(x)}" cy="${f2(y)}" r="3.4" class="ln med" fill="#fff"/>
 <line x1="${f2(x - 3.4)}" y1="${f2(y)}" x2="${f2(x + 3.4)}" y2="${f2(y)}" class="ln thin"/>

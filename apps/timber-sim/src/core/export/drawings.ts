@@ -304,9 +304,23 @@ function planSheet(
     const sgn = Math.sign(away.x * n.x + away.y * n.y) || 1;
     const off = th / 2 + 2.6 * scale;
     const [lx, ly] = tx.p(mid.x + n.x * sgn * off, mid.y + n.y * sgn * off);
-    const tag = w.id.split('-').pop() ?? w.id;
+    // 층 꼬리표(_1F)는 평면이 층별로 나뉘므로 떼어 낸다.
+    // 모듈 면 기호(S/E/N/W)는 원에 들어가지만, 스케치로 그린 벽 이름(w18)은
+    // 원을 넘쳐 다른 글자와 겹쳤다. 두 글자가 넘으면 알약 모양으로 그린다.
+    const tag = (w.id.split('-').pop() ?? w.id).replace(/_\d+F$/, '');
+    if (tag.length <= 2) {
+      parts.push(
+        `<circle cx="${lx.toFixed(2)}" cy="${ly.toFixed(2)}" r="2.4" class="ln thin" fill="#fff"/>`,
+      );
+    } else {
+      const tw = tag.length * 1.45 + 1.8;
+      parts.push(
+        `<rect x="${(lx - tw / 2).toFixed(2)}" y="${(ly - 1.9).toFixed(2)}" width="${tw.toFixed(
+          2,
+        )}" height="3.8" rx="1.9" class="ln thin" fill="#fff"/>`,
+      );
+    }
     parts.push(
-      `<circle cx="${lx.toFixed(2)}" cy="${ly.toFixed(2)}" r="2.4" class="ln thin" fill="#fff"/>`,
       `<text x="${lx.toFixed(2)}" y="${(ly + 0.9).toFixed(2)}" class="t25" text-anchor="middle">${esc(
         tag,
       )}</text>`,
