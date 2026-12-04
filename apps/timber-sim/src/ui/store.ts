@@ -4,7 +4,7 @@ import { runDesign } from '../core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS, type Settings } from '../data/settings';
 import type { ModuleBox } from '../core/modular/module';
 import type { Sketch } from '../core/sketch/sketch';
-import { carryRoomNames } from '../core/sketch/rooms';
+import { carryRoomNames, detectRooms } from '../core/sketch/rooms';
 import type { DetailGroup, ThemeMode } from './theme';
 import { DETAIL_GROUPS } from './theme';
 
@@ -122,6 +122,30 @@ const initialDesign = compute(DEFAULT_SETTINGS);
 /** 스케치 되돌리기 이력 (상태 바깥에 둬서 재계산을 유발하지 않는다) */
 const undoStack: Sketch[] = [];
 const redoStack: Sketch[] = [];
+
+/**
+ * 되돌린 뒤에도 고른 것이 그대로 있으면 선택을 유지한다.
+ *
+ * 늘 선택을 지우면, 숫자를 고치고 Ctrl+Z 를 누르는 순간 속성 패널이 닫혀
+ * 이어서 고칠 수가 없었다. 되돌린 평면에 없는 것만 놓는다.
+ */
+function keepSelection(sel: Selection | null, sk: Sketch): Selection | null {
+  if (!sel) return null;
+  if (sel.kind === 'WALL') return sk.edges.some((e) => e.id === sel.id) ? sel : null;
+  if (sel.kind === 'WALLS') {
+    const ids = sel.ids.filter((id) => sk.edges.some((e) => e.id === id));
+    if (ids.length === 0) return null;
+    return ids.length === 1 ? { kind: 'WALL', id: ids[0]! } : { kind: 'WALLS', ids };
+  }
+  if (sel.kind === 'OPENING') {
+    const e = sk.edges.find((x) => x.id === sel.wallId);
+    return e?.openings.some((o) => o.id === sel.id) ? sel : null;
+  }
+  // 공간은 둘레 벽이 그대로면 그대로다 (이름만 되돌린 경우가 흔하다)
+  if (sel.kind === 'SPACE') return detectRooms(sk).some((r) => r.id === sel.id) ? sel : null;
+  // 부재는 평면이 바뀌면 다시 만들어지므로 놓는다
+  return sel.kind === 'MEMBER' ? null : sel;
+}
 
 export const useApp = create<AppState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
@@ -255,7 +279,7 @@ export const useApp = create<AppState>((set, get) => ({
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      selection: null,
+      selection: keepSelection(get().selection, prev),
     });
   },
   redoSketch: () => {
@@ -268,7 +292,7 @@ export const useApp = create<AppState>((set, get) => ({
       design: compute(settings),
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
-      selection: null,
+      selection: keepSelection(get().selection, next),
     });
   },
   // 도구를 바꿔도 고른 것은 그대로 둔다.

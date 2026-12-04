@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 
 export function Field({
   label,
@@ -62,21 +62,111 @@ export function Num({
   max?: number;
   suffix?: string;
 }): JSX.Element {
+  /**
+   * 치는 동안은 글자를 그대로 들고 있다가, Enter 나 포커스를 뗄 때 넘긴다.
+   *
+   * 글자마다 넘기면 받는 쪽이 한계값으로 깎아 되돌려 보낸다. "1500" 을 치려고
+   * 1 을 누르는 순간 300 으로 깎여, 다음 글자가 300 안에 끼어 3005 가 됐다.
+   * 되돌리기 칸도 글자 수만큼 쌓였다. 캐드·레빗의 수치 입력과 같게 고친다.
+   */
+  const [draft, setDraft] = useState<string | null>(null);
+  // 치는 중인 글자를 렌더와 무관하게 들고 있는다. Enter 로 넘긴 직후 칸을 떼면
+  // blur 가 같은 값을 한 번 더 넘겨, 되돌리기 칸이 둘 쌓였다.
+  const live = useRef<string | null>(null);
+  const edit = (raw: string): void => {
+    live.current = raw;
+    setDraft(raw);
+  };
+  const drop = (): void => {
+    live.current = null;
+    setDraft(null);
+  };
+  const commit = (raw: string): void => {
+    if (live.current === null) return; // 넘길 것이 없다
+    drop();
+    const v = Number(raw);
+    if (raw.trim() !== '' && Number.isFinite(v) && v !== value) onChange(v);
+  };
   return (
     <span className="num">
       <input
         type="number"
-        value={value}
+        value={draft ?? value}
         step={step}
         {...(min !== undefined ? { min } : {})}
         {...(max !== undefined ? { max } : {})}
-        onChange={(e) => {
-          const v = Number(e.target.value);
-          if (Number.isFinite(v)) onChange(v);
+        onChange={(e) => edit(e.target.value)}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit((e.target as HTMLInputElement).value);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            drop();
+            (e.target as HTMLInputElement).blur();
+          } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && draft !== null) {
+            // 치던 글자부터 되돌린다. 넘긴 뒤의 Ctrl+Z 는 리본이 받아 모델을 되돌린다.
+            e.preventDefault();
+            drop();
+          }
         }}
       />
       {suffix ? <em>{suffix}</em> : null}
     </span>
+  );
+}
+
+/**
+ * 글자 입력 — 치는 동안은 들고 있다가 Enter·포커스 뗄 때 넘긴다.
+ * 글자마다 넘기면 "거실" 두 글자에 되돌리기 칸이 둘 쌓인다.
+ */
+export function Text({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}): JSX.Element {
+  const [draft, setDraft] = useState<string | null>(null);
+  const live = useRef<string | null>(null);
+  const edit = (raw: string): void => {
+    live.current = raw;
+    setDraft(raw);
+  };
+  const drop = (): void => {
+    live.current = null;
+    setDraft(null);
+  };
+  const commit = (raw: string): void => {
+    if (live.current === null) return;
+    drop();
+    if (raw !== value) onChange(raw);
+  };
+  return (
+    <input
+      type="text"
+      value={draft ?? value}
+      {...(placeholder !== undefined ? { placeholder } : {})}
+      onChange={(e) => edit(e.target.value)}
+      onBlur={(e) => commit(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit((e.target as HTMLInputElement).value);
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          drop();
+          (e.target as HTMLInputElement).blur();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && draft !== null) {
+          e.preventDefault();
+          drop();
+        }
+      }}
+    />
   );
 }
 

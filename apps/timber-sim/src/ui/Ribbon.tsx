@@ -17,7 +17,7 @@ import {
   OPENING_LABEL,
 } from '../core/model/types';
 import { FIXTURE_LABEL } from '../core/framing/fixtures';
-import { Check, Field, Num, Select } from './Controls';
+import { Check, Field, Num, Select, Text } from './Controls';
 import { useApp, TOOL_LABEL, type BimTool } from './store';
 import { palette } from './theme';
 import { OPENING } from '../core/kds/code-data';
@@ -129,14 +129,19 @@ export function Ribbon(): JSX.Element {
 
     const onKey = (ev: KeyboardEvent): void => {
       const t = ev.target as HTMLElement | null;
-      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      // 되돌리기도 3D 에서 먹어야 한다 (리본은 항상 떠 있다)
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+      const inField = !!t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+      // 되돌리기도 3D 에서 먹어야 한다 (리본은 항상 떠 있다).
+      // 값 칸에 커서가 있어도 먹어야 한다. 그냥 두면 브라우저의 글자 되돌리기가
+      // 끼어들어, 1200 을 확정한 칸에 반쯤 친 "1" 이 되살아나고 칸을 뗄 때
+      // 그 1 이 모델로 들어갔다. 캐드·레빗처럼 모델을 되돌린다.
+      // 치던 중이라 칸이 스스로 처리한 경우는 defaultPrevented 로 알려 온다.
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z' && !ev.defaultPrevented) {
         ev.preventDefault();
         if (ev.shiftKey) useApp.getState().redoSketch();
         else useApp.getState().undoSketch();
         return;
       }
+      if (inField) return;
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       // 3D 에서도 지워지도록 리본에서 받는다.
       // 다만 캔버스가 손을 붙들고 있으면(그리는 중·끌는 중·숫자 입력 중) 건드리지 않는다.
@@ -615,11 +620,10 @@ export function PropertiesPanel(): JSX.Element {
         <section>
           <h3>공간</h3>
           <Field label="이름">
-            <input
-              type="text"
+            <Text
               value={room.name}
               placeholder={autoName(rooms, room.id)}
-              onChange={(e) => setName(e.target.value)}
+              onChange={setName}
             />
           </Field>
           <div className="tiles">
