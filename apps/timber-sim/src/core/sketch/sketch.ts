@@ -79,6 +79,8 @@ export const edgeLength = (s: Sketch, e: SketchEdge): number => {
 let seq = 0;
 const nid = (): string => `n${++seq}`;
 const eid = (): string => `w${++seq}`;
+/** 개구부 id — 벽 id 에 일련번호를 붙인다 (시각으로 만들면 같은 밀리초에 겹친다) */
+export const openingId = (wallId: string): string => `${wallId}-o${++seq}`;
 
 export function resetSketchSeq(n = 0): void {
   seq = n;
@@ -215,19 +217,30 @@ export function setEdgeLength(
     };
   }
   const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  // 끝점을 옮기면 그 절점을 함께 쓰는 이웃 벽도 따라 움직인다.
+  // 이웃이 한계보다 짧아지거나 개구부가 끝에 붙어 버리면 거절한다.
+  // (예전에는 이 벽만 보고 넘겨, 옆의 짧은 벽이 0 으로 찌그러졌다)
+  const wasShort = new Set(tooShortWalls(s).map((x) => x.id));
+  const crushed = (next: Sketch): string | null => {
+    const now = tooShortWalls(next).filter((x) => x.id !== edgeId && !wasShort.has(x.id));
+    return now.length > 0 ? `옆 벽(${now.map((x) => x.id).join(', ')})이 한계보다 짧아진다` : null;
+  };
   if (anchor === 'START') {
-    return { sketch: moveNode(s, e.b, { x: a.x + u.x * length, y: a.y + u.y * length }) };
+    const next = moveNode(s, e.b, { x: a.x + u.x * length, y: a.y + u.y * length });
+    const bad = crushed(next);
+    return bad ? { error: bad } : { sketch: next };
   }
   // 끝점을 붙잡고 시작점을 당기면 개구부가 세계좌표상 제자리에 남도록 offset 을 고친다
   const shift = L - length;
   const next = moveNode(s, e.a, { x: b.x - u.x * length, y: b.y - u.y * length });
-  if (e.openings.length === 0) return { sketch: next };
   const moved = e.openings.map((o) => ({ ...o, offset: o.offset - shift }));
   const clear = OPENING.endClearance.value;
   if (moved.some((o) => o.offset < clear)) {
     return { error: '시작점을 그만큼 당기면 개구부가 벽 끝에 너무 붙는다' };
   }
-  return { sketch: updateEdge(next, e.id, { openings: moved }) };
+  const done = e.openings.length === 0 ? next : updateEdge(next, e.id, { openings: moved });
+  const bad = crushed(done);
+  return bad ? { error: bad } : { sketch: done };
 }
 
 /**
@@ -291,12 +304,16 @@ export function duplicateEdge(
   if (!a || !b) return { sketch: s, edgeId };
   const na: SketchNode = { id: nid(), x: a.x + dx, y: a.y + dy };
   const nb: SketchNode = { id: nid(), x: b.x + dx, y: b.y + dy };
+  const copyId = eid();
   const copy: SketchEdge = {
     ...e,
-    id: eid(),
+    id: copyId,
     a: na.id,
     b: nb.id,
-    openings: e.openings.map((o, i) => ({ ...o, id: `${o.id}c${i}` })),
+    // 복사본의 개구부는 id 를 새로 받는다. 같은 벽을 두 번 복사하면
+    // 예전 방식(`${o.id}c${i}`)은 두 복사본이 같은 id 를 갖게 됐고,
+    // 개구부 하나를 고르면 두 벽에서 함께 밝아졌다.
+    openings: e.openings.map((o) => ({ ...o, id: openingId(copyId) })),
   };
   return {
     sketch: { ...s, nodes: [...s.nodes, na, nb], edges: [...s.edges, copy] },
@@ -519,6 +536,7 @@ export function updateEdge(s: Sketch, edgeId: string, patch: Partial<SketchEdge>
 /** 두 절점을 하나로 합친다 (끌어다 붙였을 때) */
 export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
   if (keep === drop) return s;
+  const nodes = s.nodes.filter((n) => n.id !== drop);
   const edges = s.edges
     .map((e) => ({
       ...e,
@@ -526,15 +544,46 @@ export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
       b: e.b === drop ? keep : e.b,
     }))
     .filter((e) => e.a !== e.b);
-  // 중복 변 제거
-  const seen = new Set<string>();
-  const uniq = edges.filter((e) => {
+  // 같은 두 절점을 잇는 변이 둘이 되면 하나로 합친다.
+  //
+  // 예전에는 뒤에 오는 것을 그냥 버렸다. 벽을 끌어다 다른 벽에 겹쳐 놓으면
+  // 거기 달린 문·창과 역할·단면이 말없이 사라졌다. 이제 앞의 것에 얹는다.
+  // 두 변의 방향이 반대면 개구부 위치를 뒤집어 옮긴다.
+  const byKey = new Map<string, SketchEdge>();
+  const order: string[] = [];
+  const lengthOf = (e: SketchEdge): number => {
+    const a = nodes.find((n) => n.id === e.a);
+    const b = nodes.find((n) => n.id === e.b);
+    return a && b ? dist(a, b) : 0;
+  };
+  for (const e of edges) {
     const k = [e.a, e.b].sort().join('|');
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-  return { ...s, nodes: s.nodes.filter((n) => n.id !== drop), edges: uniq };
+    const prev = byKey.get(k);
+    if (!prev) {
+      byKey.set(k, e);
+      order.push(k);
+      continue;
+    }
+    const L = lengthOf(prev);
+    const flip = prev.a !== e.a;
+    const taken = [...prev.openings];
+    for (const o of e.openings) {
+      const offset = flip ? L - (o.offset + o.width) : o.offset;
+      if (offset < 0 || offset + o.width > L) continue; // 짧아진 벽을 벗어난다
+      const clash = taken.some((t) => offset < t.offset + t.width && t.offset < offset + o.width);
+      if (clash) continue;
+      taken.push({ ...o, id: openingId(prev.id), offset });
+    }
+    byKey.set(k, {
+      ...prev,
+      ...(prev.role ?? e.role ? { role: prev.role ?? e.role } : {}),
+      ...(prev.studSection ?? e.studSection
+        ? { studSection: prev.studSection ?? e.studSection }
+        : {}),
+      openings: taken.sort((x, y) => x.offset - y.offset),
+    });
+  }
+  return { ...s, nodes, edges: order.map((k) => byKey.get(k)!) };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1137,10 +1186,13 @@ export function snapAlongAxis(
       const off = dist(a.p, land); // 축에 직교한 남은 거리
       const exact = off < 1 ? 0 : 1;
       const r = rank[a.kind];
+      // 가까운 쪽이 먼저다. 1mm 안에서 비기면 꼭지점 > 교차점 > 중간점.
+      // (예전에는 종류 순위가 거리를 눌러, 2mm 앞의 중간점을 두고 140mm 떨어진
+      //  꼭지점으로 끌려갔다. snapTranslation 과 규칙을 맞춘다.)
       const better =
         !best ||
         exact < best.exact ||
-        (exact === best.exact && (r < best.r || (r === best.r && d < best.d - 1)));
+        (exact === best.exact && (d < best.d - 1 || (Math.abs(d - best.d) <= 1 && r < best.r)));
       if (!better) continue;
       best = {
         exact,

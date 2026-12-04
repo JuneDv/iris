@@ -31,7 +31,9 @@ import {
   wallSnapPoints,
   nodePt,
   MIN_WALL_LENGTH,
+  snapAlongAxis,
   type Sketch,
+  type SnapPoint,
 } from '../src/core/sketch/sketch';
 import { OPENING } from '../src/core/kds/code-data';
 import { SHEATHING } from './helpers';
@@ -667,5 +669,102 @@ describe('방 이름 잇기', () => {
     const cleared = { ...s, roomNames: { [id]: '' } };
     const r = carryRoomNames(s, cleared);
     expect(r.roomNames?.[id]).toBe('');
+  });
+});
+
+describe('겹친 벽 합치기', () => {
+  // 절점 허용오차 때문에 addEdge 로는 이 상황을 만들 수 없다. 손으로 엮는다.
+  const twoWalls = (secondReversed: boolean): Sketch => ({
+    nodes: [
+      { id: 'n1', x: 0, y: 0 },
+      { id: 'n2', x: 4000, y: 0 },
+      { id: 'n3', x: 4000, y: 0 },
+    ],
+    edges: [
+      { id: 'w1', a: 'n1', b: 'n2', openings: [] },
+      secondReversed
+        ? { id: 'w2', a: 'n3', b: 'n1', openings: [] }
+        : { id: 'w2', a: 'n1', b: 'n3', openings: [] },
+    ],
+    roomNames: {},
+  });
+
+  it('절점을 합쳐 벽이 겹치면 개구부를 잃지 않는다', () => {
+    let s = twoWalls(false);
+    s = updateEdge(s, 'w2', {
+      openings: [
+        { id: 'x1', kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 },
+      ],
+      role: 'PARTITION',
+    });
+    const merged = mergeNodes(s, 'n2', 'n3');
+    expect(merged.edges).toHaveLength(1);
+    expect(merged.edges[0]!.id).toBe('w1');
+    expect(merged.edges[0]!.openings).toHaveLength(1);
+    expect(merged.edges[0]!.openings[0]!.offset).toBe(1000);
+    expect(merged.edges[0]!.role).toBe('PARTITION');
+  });
+
+  it('방향이 반대면 개구부 위치를 뒤집어 옮긴다', () => {
+    let s = twoWalls(true);
+    s = updateEdge(s, 'w2', {
+      openings: [
+        { id: 'x1', kind: 'WINDOW', offset: 500, width: 1000, sillHeight: 900, height: 1200 },
+      ],
+    });
+    const merged = mergeNodes(s, 'n2', 'n3');
+    expect(merged.edges).toHaveLength(1);
+    // 반대편에서 500mm 이므로 4000 - (500 + 1000) = 2500
+    expect(merged.edges[0]!.openings[0]!.offset).toBe(2500);
+  });
+
+  it('벽을 두 번 복사해도 개구부 id 가 겹치지 않는다', () => {
+    let s = rectSketch(8000, 6000);
+    const id = s.edges[0]!.id;
+    s = updateEdge(s, id, {
+      openings: [
+        { id: `${id}-o1`, kind: 'DOOR', offset: 1000, width: 900, sillHeight: 0, height: 2100 },
+      ],
+    });
+    const r1 = duplicateEdge(s, id, 0, -1500);
+    const r2 = duplicateEdge(r1.sketch, id, 0, -3000);
+    const ids = r2.sketch.edges.flatMap((e) => e.openings.map((o) => o.id));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('축 스냅 규칙', () => {
+  it('가까운 중간점이 멀리 있는 꼭지점을 이긴다', () => {
+    const moving = [{ x: 0, y: 0 }];
+    const anchors: SnapPoint[] = [
+      { p: { x: 2, y: 0 }, kind: 'MID' },
+      { p: { x: 140, y: 0 }, kind: 'VERTEX' },
+    ];
+    const r = snapAlongAxis(moving, anchors, { x: 1, y: 0 }, 0, 300);
+    expect(r.hits[0]!.kind).toBe('MID');
+    expect(r.t).toBeCloseTo(2);
+  });
+
+  it('1mm 안에서 비기면 꼭지점이 이긴다', () => {
+    const moving = [{ x: 0, y: 0 }];
+    const anchors: SnapPoint[] = [
+      { p: { x: 100, y: 0 }, kind: 'MID' },
+      { p: { x: 100.5, y: 0 }, kind: 'VERTEX' },
+    ];
+    const r = snapAlongAxis(moving, anchors, { x: 1, y: 0 }, 0, 300);
+    expect(r.hits[0]!.kind).toBe('VERTEX');
+  });
+});
+
+describe('길이 입력과 이웃 벽', () => {
+  it('늘려서 옆 벽을 찌그러뜨리면 거절한다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 4000, y: 0 });
+    s = addEdge(s, { x: 4000, y: 0 }, { x: 4600, y: 0 });
+    const first = s.edges[0]!.id;
+    const bad = setEdgeLength(s, first, 4400);
+    expect('error' in bad).toBe(true);
+    const ok = setEdgeLength(s, first, 3800);
+    expect('sketch' in ok).toBe(true);
   });
 });

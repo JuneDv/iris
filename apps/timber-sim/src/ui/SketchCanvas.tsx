@@ -11,6 +11,7 @@ import {
   translateEdges,
   wallsSnapPoints,
   duplicateEdge,
+  openingId,
   nodePt,
   removeEdge,
   segments,
@@ -648,7 +649,7 @@ export function SketchCanvas(): JSX.Element {
       );
       return;
     }
-    const id = `${edge.id}-o${Date.now().toString(36).slice(-4)}`;
+    const id = openingId(edge.id);
     setSketch(
       updateEdge(sketch, edge.id, {
         openings: [
@@ -887,8 +888,17 @@ export function SketchCanvas(): JSX.Element {
     // 한 번 만에 끝난다. 그래서 pointerdown 의 기본 동작을 막아 둔다.
     (e as unknown as { preventDefault?: () => void }).preventDefault?.();
     dragRef.current = { info, armed: false, downX: e.clientX, downY: e.clientY };
-    const mv = (ev: PointerEvent): void => onMoveRef.current(ev);
-    const up = (ev: PointerEvent): void => onUpRef.current(ev);
+    // 끌기를 시작한 손가락·펜만 듣는다. 태블릿에서 두 번째 손가락이 닿으면
+    // 그 좌표로 벽이 뛰었고, 그 손가락을 떼면 끌기가 거기서 끝났다.
+    const id = e.pointerId;
+    const mine = (ev: PointerEvent): boolean =>
+      typeof id !== 'number' || typeof ev.pointerId !== 'number' || ev.pointerId === id;
+    const mv = (ev: PointerEvent): void => {
+      if (mine(ev)) onMoveRef.current(ev);
+    };
+    const up = (ev: PointerEvent): void => {
+      if (mine(ev)) onUpRef.current(ev);
+    };
     window.addEventListener('pointermove', mv);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
