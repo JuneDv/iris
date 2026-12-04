@@ -781,9 +781,9 @@ export function wallsSnapPoints(
   s: Sketch,
   edgeIds: string[],
   thicknessOf: (edgeId: string) => number,
-): Pt[] {
-  const out: Pt[] = [];
-  for (const id of edgeIds) for (const q of wallSnapPoints(s, id, thicknessOf(id))) out.push(q.p);
+): SnapPoint[] {
+  const out: SnapPoint[] = [];
+  for (const id of edgeIds) for (const q of wallSnapPoints(s, id, thicknessOf(id))) out.push(q);
   return out;
 }
 
@@ -1669,6 +1669,27 @@ export type SnapHitKind = 'VERTEX' | 'MID' | 'CROSS' | 'ALIGN_X' | 'ALIGN_Y';
 export interface SnapPoint {
   p: Pt;
   kind: 'VERTEX' | 'MID' | 'CROSS';
+  /**
+   * 그 점이 벽의 **중심선** 위인지 **몸 바깥면** 위인지.
+   *
+   * 섞어서 물리면 — 한쪽의 중심선을 다른 쪽의 면에 붙이면 — 두 벽의 몸이
+   * 반두께만큼 겹친다. 경량목구조 평면에서 그런 자리는 쓸 일이 없는데,
+   * 거리로만 고르면 면끼리 맞대는 진짜 자리보다 먼저 걸렸다.
+   * 비어 있으면(절점 끌기처럼 두께가 없는 경우) 아무 쪽과도 짝이 된다.
+   */
+  on?: 'CENTRE' | 'FACE';
+}
+
+/** 점 하나 또는 분류까지 붙은 점 */
+export type MovingPoint = Pt | SnapPoint;
+
+function asSnapPoint(q: MovingPoint): SnapPoint {
+  return 'p' in q ? q : { p: q, kind: 'VERTEX' };
+}
+
+/** 중심선 점과 면 점을 섞어 물리면 몸이 반두께 겹친다 — 그런 짝은 버린다 */
+function mixedPair(m: SnapPoint, a: SnapPoint): boolean {
+  return m.on !== undefined && a.on !== undefined && m.on !== a.on;
 }
 
 export interface SnapHit {
@@ -1688,8 +1709,9 @@ export interface SnapTranslation {
  * 벽 하나의 기준점 — 평면에서 본 직육면체(경계상자)의 꼭지점과 중간점.
  *
  *   꼭지점 4개   네 모서리
- *   중간점 4개   긴 변 둘의 가운데(= 벽 중심선의 가운데 양옆), 짧은 변 둘의
- *                가운데(= 벽 중심선의 끝점. 벽이 서로 만나는 자리라 가장 많이 쓴다)
+ *   끝점 2개     짧은 변 둘의 가운데(= 벽 중심선의 끝점. 벽이 서로 만나는
+ *                자리라 가장 많이 쓴다 — ○ 로 뜬다)
+ *   중간점 2개   긴 변 둘의 가운데(= 벽 중심선의 가운데 양옆)
  */
 export function wallSnapPoints(s: Sketch, edgeId: string, thickness: number): SnapPoint[] {
   const e = s.edges.find((x) => x.id === edgeId);
@@ -1705,16 +1727,19 @@ export function wallSnapPoints(s: Sketch, edgeId: string, thickness: number): Sn
   const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   const off = (q: Pt, k: number): Pt => ({ x: q.x + n.x * k, y: q.y + n.y * k });
   return [
-    { p: off(a, h), kind: 'VERTEX' },
-    { p: off(a, -h), kind: 'VERTEX' },
-    { p: off(b, h), kind: 'VERTEX' },
-    { p: off(b, -h), kind: 'VERTEX' },
-    { p: a, kind: 'MID' },
-    { p: b, kind: 'MID' },
-    { p: off(mid, h), kind: 'MID' },
-    { p: off(mid, -h), kind: 'MID' },
+    // 중심선의 끝점 — 벽이 서로 만나는 자리라 가장 많이 쓴다. 캐드·레빗·
+    // 아키캐드에서 ○(끝점)인 자리이므로 꼭지점과 같은 등급으로 두고,
+    // 똑같이 가까울 때 경계상자 모서리에 지지 않도록 앞에 세운다.
+    { p: a, kind: 'VERTEX', on: 'CENTRE' },
+    { p: b, kind: 'VERTEX', on: 'CENTRE' },
+    { p: off(a, h), kind: 'VERTEX', on: 'FACE' },
+    { p: off(a, -h), kind: 'VERTEX', on: 'FACE' },
+    { p: off(b, h), kind: 'VERTEX', on: 'FACE' },
+    { p: off(b, -h), kind: 'VERTEX', on: 'FACE' },
+    { p: off(mid, h), kind: 'MID', on: 'FACE' },
+    { p: off(mid, -h), kind: 'MID', on: 'FACE' },
     // 중심선의 한가운데 — 레빗의 벽 중심 기준점에 해당한다
-    { p: mid, kind: 'MID' },
+    { p: mid, kind: 'MID', on: 'CENTRE' },
   ];
 }
 
@@ -1749,7 +1774,7 @@ export function snapAnchors(
       }
     } else {
       for (const q of [a, b, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }]) {
-        if (!atSkipped(q)) out.push({ p: q, kind: 'MID' });
+        if (!atSkipped(q)) out.push({ p: q, kind: 'MID', on: 'CENTRE' });
       }
     }
   }
@@ -1762,14 +1787,74 @@ export function snapAnchors(
       const l2 = dist(live[j]!.a, live[j]!.b);
       if (r.t1 < 1 || r.t1 > l1 - 1 || r.t2 < 1 || r.t2 > l2 - 1) continue;
       if (atSkipped(r.point)) continue;
-      out.push({ p: r.point, kind: 'CROSS' });
+      out.push({ p: r.point, kind: 'CROSS', on: 'CENTRE' });
+    }
+  }
+  // 연장 교차점 — 캐드의 "가상 교차점(apparent intersection)".
+  //
+  // 실제로 가로지르는 자리는 commit 때 healCrossings 가 절점으로 쪼개 ○ 가 되므로,
+  // 위 고리만으로는 × 가 뜰 일이 거의 없었다. 정작 쓸모 있는 × 는
+  // "두 벽을 늘리면 만나는 가상 모서리" 다 — 외벽 두 짝을 늘려 귀를 잡거나,
+  // 떨어져 있는 칸막이 축을 다른 벽 축에 맞출 때 쓴다.
+  // 무한히 늘리면 화면 밖 점이 쏟아지니 EXT 만큼만 본다.
+  for (let i = 0; i < live.length; i++) {
+    for (let j = i + 1; j < live.length; j++) {
+      const A = live[i]!;
+      const B = live[j]!;
+      const q = intersectLines(A.a, A.b, B.a, B.b);
+      if (!q) continue;
+      const l1 = dist(A.a, A.b);
+      const l2 = dist(B.a, B.b);
+      // 두 선분 안쪽에서 만나는 것은 위에서 이미 넣었다
+      const in1 = q.t1 > 1 && q.t1 < l1 - 1;
+      const in2 = q.t2 > 1 && q.t2 < l2 - 1;
+      if (in1 && in2) continue;
+      if (q.t1 < -CROSS_EXT || q.t1 > l1 + CROSS_EXT) continue;
+      if (q.t2 < -CROSS_EXT || q.t2 > l2 + CROSS_EXT) continue;
+      // 끝점에서 만나면 그 자리는 이미 절점(○)이다
+      if (Math.min(Math.abs(q.t1), Math.abs(q.t1 - l1)) < 1) continue;
+      if (Math.min(Math.abs(q.t2), Math.abs(q.t2 - l2)) < 1) continue;
+      if (atSkipped(q.point)) continue;
+      if (out.some((o) => dist(o.p, q.point) < 1)) continue;
+      out.push({ p: q.point, kind: 'CROSS', on: 'CENTRE' });
     }
   }
   return out;
 }
 
+/** 벽을 늘려 교차점을 볼 범위 mm — 한 칸 너비쯤 */
+const CROSS_EXT = 4000;
+
+/**
+ * 두 **직선**(선분이 아니라 그 연장선)의 교점.
+ * `intersectSegments` 는 선분 밖이면 null 을 주므로 가상 교차점에는 못 쓴다.
+ * t1·t2 는 각 선분 시작점에서의 거리(부호 있음)라 뒤로 늘어난 쪽은 음수다.
+ */
+function intersectLines(
+  a1: Pt,
+  a2: Pt,
+  b1: Pt,
+  b2: Pt,
+): { point: Pt; t1: number; t2: number } | null {
+  const rx = a2.x - a1.x;
+  const ry = a2.y - a1.y;
+  const sx = b2.x - b1.x;
+  const sy = b2.y - b1.y;
+  const denom = rx * sy - ry * sx;
+  const lr = Math.hypot(rx, ry);
+  const ls = Math.hypot(sx, sy);
+  if (lr < 1e-9 || ls < 1e-9) return null;
+  // 거의 나란하면 교점이 저 멀리 날아간다 — 약 3도 안쪽이면 버린다
+  if (Math.abs(denom) / (lr * ls) < 0.05) return null;
+  const qx = b1.x - a1.x;
+  const qy = b1.y - a1.y;
+  const t = (qx * sy - qy * sx) / denom;
+  const u = (qx * ry - qy * rx) / denom;
+  return { point: { x: a1.x + rx * t, y: a1.y + ry * t }, t1: t * lr, t2: u * ls };
+}
+
 export function snapTranslation(
-  moving: Pt[],
+  moving: MovingPoint[],
   anchors: SnapPoint[],
   delta: Pt,
   tol: number,
@@ -1777,9 +1862,12 @@ export function snapTranslation(
   // 점에 붙는 것이 축 정렬보다 세다. 같은 거리면 꼭지점 > 교차점 > 중간점.
   const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
   let best: { d: number; r: number; fix: Pt; hit: SnapHit } | null = null;
-  for (const m of moving) {
+  for (const mp of moving) {
+    const ms = asSnapPoint(mp);
+    const m = ms.p;
     const q = { x: m.x + delta.x, y: m.y + delta.y };
     for (const t of anchors) {
+      if (mixedPair(ms, t)) continue;
       const d = Math.hypot(t.p.x - q.x, t.p.y - q.y);
       if (d > tol) continue;
       const r = rank[t.kind];
@@ -1801,9 +1889,12 @@ export function snapTranslation(
   let dy = delta.y;
   let bx: { d: number; v: number; hit: SnapHit } | null = null;
   let by: { d: number; v: number; hit: SnapHit } | null = null;
-  for (const m of moving) {
+  for (const mp of moving) {
+    const ms = asSnapPoint(mp);
+    const m = ms.p;
     const q = { x: m.x + delta.x, y: m.y + delta.y };
     for (const t of anchors) {
+      if (mixedPair(ms, t)) continue;
       const ex = Math.abs(t.p.x - q.x);
       if (ex <= tol && (!bx || ex < bx.d)) {
         bx = {
@@ -1822,13 +1913,16 @@ export function snapTranslation(
       }
     }
   }
+  // 보정량이 0 이면 "맞춰 준 것"이 없다 — 직교 잠금으로 세로만 움직이는 동안
+  // x 는 늘 그대로라 '세로 정렬' 표식이 상시 떠 있어 아무 뜻도 없었다.
+  const MOVED = 0.5;
   if (bx) {
     dx = bx.v;
-    out.push(bx.hit);
+    if (Math.abs(bx.v - delta.x) > MOVED) out.push(bx.hit);
   }
   if (by) {
     dy = by.v;
-    out.push(by.hit);
+    if (Math.abs(by.v - delta.y) > MOVED) out.push(by.hit);
   }
   return { delta: { x: dx, y: dy }, hits: out };
 }
@@ -1845,7 +1939,7 @@ export function snapTranslation(
  * 점에 포개지는 쪽이 언제나 우선이다.
  */
 export function snapAlongAxis(
-  moving: Pt[],
+  moving: MovingPoint[],
   anchors: SnapPoint[],
   axis: Pt,
   t: number,
@@ -1854,9 +1948,12 @@ export function snapAlongAxis(
   const rank: Record<SnapPoint['kind'], number> = { VERTEX: 0, CROSS: 1, MID: 2 };
   const vertical = Math.abs(axis.x) > Math.abs(axis.y); // 가로로 밀면 세로 정렬선
   let best: { exact: number; r: number; d: number; t: number; hit: SnapHit } | null = null;
-  for (const m of moving) {
+  for (const mp of moving) {
+    const ms = asSnapPoint(mp);
+    const m = ms.p;
     const q = { x: m.x + axis.x * t, y: m.y + axis.y * t };
     for (const a of anchors) {
+      if (mixedPair(ms, a)) continue;
       const need = (a.p.x - q.x) * axis.x + (a.p.y - q.y) * axis.y;
       const d = Math.abs(need);
       if (d > tol) continue;

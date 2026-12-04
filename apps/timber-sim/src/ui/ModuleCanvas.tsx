@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AXIS_LABEL,
   footprint,
@@ -27,13 +27,27 @@ type DragState =
   | { mode: 'LENGTH'; id: string; startLength: number; startCoord: number }
   | null;
 
-/** 가장 가까운 정렬 후보로 스냅 */
+/**
+ * 가장 가까운 정렬 후보로 스냅.
+ *
+ * `snap` 이 꺼지면 **가장자리 스냅까지** 꺼진다. 예전에는 격자만 꺼지고
+ * 450mm 가장자리 스냅이 늘 켜져 있어서, 모듈 사이에 시공 여유(300mm 틈)를
+ * 두려 해도 0 으로 되돌아갔다 — 모듈러에서 흔한 요구인데 길이 없었다.
+ */
+interface ViewBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 function snapCoord(
   raw: number,
   size: number,
   others: { lo: number; hi: number }[],
   useGrid: boolean,
 ): number {
+  if (!useGrid) return Math.round(raw);
   let best = raw;
   let bestDelta = Infinity;
   const consider = (v: number): void => {
@@ -49,7 +63,7 @@ function snapCoord(
     consider(o.lo); // 시작 정렬
     consider(o.hi - size); // 끝 정렬
   }
-  if (bestDelta === Infinity && useGrid) return Math.round(raw / GRID) * GRID;
+  if (bestDelta === Infinity) return Math.round(raw / GRID) * GRID;
   return best;
 }
 
@@ -57,6 +71,12 @@ export function ModuleCanvas(): JSX.Element {
   const {
     settings,
     setModules,
+    setModulesLive,
+    beginModuleEdit,
+    undoModules,
+    redoModules,
+    canModUndo,
+    canModRedo,
     selectedModuleId,
     selectModule,
     theme,
@@ -65,11 +85,11 @@ export function ModuleCanvas(): JSX.Element {
     design,
   } = useApp();
   const p = palette(theme);
-  const gRef = useRef<SVGGElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState>(null);
   // 드래그 중에 viewBox 가 모듈 위치를 따라 변하면 화면 배율이 흔들려
   // 마우스 이동량과 실제 이동량이 어긋난다. 드래그 동안에는 고정한다.
-  const [frozenVb, setFrozenVb] = useState<string | null>(null);
+  const [frozenVb, setFrozenVb] = useState<ViewBox | null>(null);
 
   const mods = settings.modules;
 
@@ -87,8 +107,9 @@ export function ModuleCanvas(): JSX.Element {
   const pad = 2600;
   const vbW = Math.max(9000, bounds.x1 - bounds.x0 + 2 * pad);
   const vbH = Math.max(9000, bounds.y1 - bounds.y0 + 2 * pad);
-  const autoVb = `${bounds.x0 - pad} ${-(bounds.y1 + pad)} ${vbW} ${vbH}`;
+  const autoVb: ViewBox = { x: bounds.x0 - pad, y: -(bounds.y1 + pad), w: vbW, h: vbH };
   const vb = frozenVb ?? autoVb;
+  const vbStr = `${vb.x} ${vb.y} ${vb.w} ${vb.h}`;
 
   const transportViolation = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -113,21 +134,33 @@ export function ModuleCanvas(): JSX.Element {
     return bad;
   }, [mods]);
 
-  const toWorld = (e: React.PointerEvent): { x: number; y: number } => {
-    const g = gRef.current;
-    const svg = g?.ownerSVGElement;
-    if (!g || !svg) return { x: 0, y: 0 };
-    const pt = svg.createSVGPoint();
-    pt.x = e.clientX;
-    pt.y = e.clientY;
-    const m = g.getScreenCTM();
-    if (!m) return { x: 0, y: 0 };
-    const q = pt.matrixTransform(m.inverse());
-    return { x: q.x, y: q.y };
+  /**
+   * 화면 좌표 → 모형 좌표.
+   *
+   * `getScreenCTM()` 은 쓰지 않는다. 브라우저·내장 뷰어에 따라 null 을 주거나
+   * 바깥 transform 이 섞여 엉뚱한 값이 나오고, 그러면 모듈이 손끝에서
+   * 떨어져 날아간다. 평면 캔버스가 이미 버린 길이라 같은 방식으로 직접 푼다.
+   * (viewBox + preserveAspectRatio=meet → 가운데 맞춤 한 배율)
+   */
+  const toWorld = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
+    const svg = svgRef.current;
+    if (!svg) return { x: vb.x, y: -vb.y };
+    const r = svg.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return { x: vb.x, y: -vb.y };
+    const sc = Math.min(r.width / vb.w, r.height / vb.h);
+    const ox = r.left + (r.width - vb.w * sc) / 2;
+    const oy = r.top + (r.height - vb.h * sc) / 2;
+    // 안쪽 g 가 scale(1,-1) 이라 y 부호를 뒤집는다
+    return { x: vb.x + (e.clientX - ox) / sc, y: -(vb.y + (e.clientY - oy) / sc) };
   };
 
+  /** 한 번의 조작 = 되돌리기 한 칸 (단추·패널에서 쓴다) */
   const update = (id: string, patch: Partial<ModuleBox>): void => {
     setModules(mods.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  };
+  /** 끌는 중 — 칸은 끌기를 시작할 때 이미 쌓았다 */
+  const updateLive = (id: string, patch: Partial<ModuleBox>): void => {
+    setModulesLive(mods.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   };
 
   const onPointerDownMove = (e: React.PointerEvent, m: ModuleBox): void => {
@@ -136,6 +169,7 @@ export function ModuleCanvas(): JSX.Element {
     setFrozenVb(autoVb);
     const w = toWorld(e);
     selectModule(m.id);
+    beginModuleEdit();
     setDrag({ mode: 'MOVE', id: m.id, dx: w.x - m.x, dy: w.y - m.y });
   };
 
@@ -145,6 +179,7 @@ export function ModuleCanvas(): JSX.Element {
     setFrozenVb(autoVb);
     const w = toWorld(e);
     selectModule(m.id);
+    beginModuleEdit();
     setDrag({
       mode: 'LENGTH',
       id: m.id,
@@ -153,11 +188,28 @@ export function ModuleCanvas(): JSX.Element {
     });
   };
 
+  // 모듈 모드에는 리본이 뜨지 않아 Ctrl+Z 를 받는 곳이 아예 없었다.
+  // 삭제·회전을 되돌릴 길이 없으면 모듈에 담긴 개구부·골조 설정이 통째로 날아간다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+      e.preventDefault();
+      if (e.shiftKey) redoModules();
+      else undoModules();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undoModules, redoModules]);
+
   const onPointerMove = (e: React.PointerEvent): void => {
     if (!drag) return;
     const m = mods.find((x) => x.id === drag.id);
     if (!m) return;
     const w = toWorld(e);
+    // Alt = 스냅·격자 무시. 평면 캔버스와 같은 약속이어야 손이 헷갈리지 않는다.
+    const useSnap = snapToGrid && !e.altKey;
 
     if (drag.mode === 'MOVE') {
       const f = footprint(m);
@@ -168,21 +220,25 @@ export function ModuleCanvas(): JSX.Element {
         w.x - drag.dx,
         sizeX,
         others.map((o) => ({ lo: o.x0, hi: o.x1 })),
-        snapToGrid,
+        useSnap,
       );
       const ny = snapCoord(
         w.y - drag.dy,
         sizeY,
         others.map((o) => ({ lo: o.y0, hi: o.y1 })),
-        snapToGrid,
+        useSnap,
       );
-      update(m.id, { x: nx, y: ny });
+      updateLive(m.id, { x: nx, y: ny });
       return;
     }
 
     const cur = m.widthAxis === 'X' ? w.y : w.x;
     const raw = drag.startLength + (cur - drag.startCoord);
-    update(m.id, { length: snapLength(raw, settings.studSpacing) });
+    updateLive(m.id, {
+      length: useSnap
+        ? snapLength(raw, m.framing.studSpacing)
+        : Math.max(MODULAR.minLength.value, Math.round(raw)),
+    });
   };
 
   const endDrag = (): void => {
@@ -226,7 +282,18 @@ export function ModuleCanvas(): JSX.Element {
   const rotate = (): void => {
     const m = mods.find((x) => x.id === selectedModuleId);
     if (!m) return;
-    update(m.id, { widthAxis: m.widthAxis === 'X' ? 'Y' : 'X' });
+    // 좌하단 모서리를 축으로 돌면 긴 쪽이 이웃 모듈을 관통한다.
+    // 레빗·캐드의 회전처럼 **중심을 지킨다** (돈 뒤 가로·세로가 뒤바뀐다).
+    const f = footprint(m);
+    const cx = (f.x0 + f.x1) / 2;
+    const cy = (f.y0 + f.y1) / 2;
+    const sizeX = f.x1 - f.x0;
+    const sizeY = f.y1 - f.y0;
+    update(m.id, {
+      widthAxis: m.widthAxis === 'X' ? 'Y' : 'X',
+      x: Math.round(cx - sizeY / 2),
+      y: Math.round(cy - sizeX / 2),
+    });
   };
 
   const remove = (): void => {
@@ -255,13 +322,21 @@ export function ModuleCanvas(): JSX.Element {
           <button type="button" onClick={() => setFrozenVb(null)}>
             화면 맞춤
           </button>
+          <button type="button" onClick={undoModules} disabled={!canModUndo} title="Ctrl+Z">
+            되돌리기
+          </button>
+          <button type="button" onClick={redoModules} disabled={!canModRedo} title="Ctrl+Shift+Z">
+            다시
+          </button>
           <label className="check">
             <input
               type="checkbox"
               checked={snapToGrid}
               onChange={(e) => setSnapToGrid(e.target.checked)}
             />
-            <span>격자 스냅 {GRID}mm</span>
+            <span>
+              스냅 (격자 {GRID}mm · 가장자리 {EDGE_SNAP}mm)
+            </span>
           </label>
         </div>
         <span className="muted">
@@ -270,14 +345,15 @@ export function ModuleCanvas(): JSX.Element {
       </div>
 
       <svg
-        viewBox={vb}
+        ref={svgRef}
+        viewBox={vbStr}
         className="plan-svg"
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerLeave={endDrag}
         onPointerDown={() => selectModule(null)}
       >
-        <g ref={gRef} transform="scale(1,-1)">
+        <g transform="scale(1,-1)">
           {mods.map((m) => {
             const f = footprint(m);
             const active = selectedModuleId === m.id;
@@ -395,7 +471,7 @@ export function ModuleCanvas(): JSX.Element {
           <span className="swatch" style={{ background: p.status.critical }} /> 겹침 · 운송한계 초과
         </span>
         <span className="legend-item muted">
-          길이 스냅 {settings.studSpacing}mm (스터드 간격 배수) · 최소 {MODULAR.minLength.value}mm
+          길이 스냅 = 그 모듈의 스터드 간격 배수 · 최소 {MODULAR.minLength.value}mm
         </span>
       </div>
     </div>
@@ -445,11 +521,14 @@ export function ModuleInspector(): JSX.Element {
         </p>
       )}
 
-      <Field label="길이 (조정)" hint={`스터드 간격 ${settings.studSpacing}mm 배수로 스냅`}>
+      {/* 실제로 골조를 짜는 값은 이 모듈의 framing.studSpacing 이다.
+          전역 설정값으로 스냅하면 606 으로 바꿔 둔 모듈의 길이가
+          스터드 간격 배수가 아니게 된다. */}
+      <Field label="길이 (조정)" hint={`스터드 간격 ${m.framing.studSpacing}mm 배수로 스냅`}>
         <Num
           value={m.length}
-          step={settings.studSpacing}
-          onChange={(v) => update({ length: snapLength(v, settings.studSpacing) })}
+          step={m.framing.studSpacing}
+          onChange={(v) => update({ length: snapLength(v, m.framing.studSpacing) })}
           suffix="mm"
         />
       </Field>

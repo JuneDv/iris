@@ -46,7 +46,11 @@ export default function App(): JSX.Element {
       ];
 
   const effectiveView: View = !hasCanvas && view === 'LAYOUT' ? 'SPLIT' : view;
-  const secondPane = hasCanvas && effectiveView !== 'PLAN' ? 'LAYOUT' : 'PLAN';
+  // 분할의 둘째 칸은 사람이 고른다. 예전에는 '스케치가 있으면 무조건 스케치' 라서
+  // 3D 와 골조평면을 나란히 볼 길이 아예 없었다 — 도면을 확인하며 3D 를 돌리는 게
+  // 실무에서 가장 흔한 조합인데도.
+  const [splitPane, setSplitPane] = useState<'LAYOUT' | 'PLAN'>('LAYOUT');
+  const secondPane: 'LAYOUT' | 'PLAN' = hasCanvas ? splitPane : 'PLAN';
 
   const TABS: { key: TabKey; label: string }[] = [
     { key: 'settings', label: '설정' },
@@ -65,8 +69,10 @@ export default function App(): JSX.Element {
   const activeTool = useApp((st) => st.tool);
   // 3D 에서 할 수 있는 일은 고르기(SELECT)와 벽 밀기(MOVE) 둘이다.
   // 그 둘일 때까지 "평면으로 가라"고 띄우면 벽을 밀고 있는 동안 거짓말이 된다.
+  const sketchVisible =
+    effectiveView === 'LAYOUT' || (effectiveView === 'SPLIT' && secondPane === 'LAYOUT');
   const needsPlan =
-    isSketch && activeTool !== 'SELECT' && activeTool !== 'MOVE' && effectiveView === '3D';
+    isSketch && activeTool !== 'SELECT' && activeTool !== 'MOVE' && !sketchVisible;
 
 
   return (
@@ -104,6 +110,28 @@ export default function App(): JSX.Element {
               </button>
             ))}
           </div>
+          {effectiveView === 'SPLIT' && hasCanvas && (
+            <div className="split-pick">
+              <span className="muted">둘째 칸</span>
+              <div className="seg">
+                <button
+                  type="button"
+                  className={splitPane === 'LAYOUT' ? 'on' : ''}
+                  onClick={() => setSplitPane('LAYOUT')}
+                >
+                  {isSketch ? '스케치' : '배치'}
+                </button>
+                <button
+                  type="button"
+                  className={splitPane === 'PLAN' ? 'on' : ''}
+                  onClick={() => setSplitPane('PLAN')}
+                  title="3D 와 골조평면을 나란히 본다"
+                >
+                  골조평면
+                </button>
+              </div>
+            </div>
+          )}
           <button type="button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
             {theme === 'light' ? '어두운 테마' : '밝은 테마'}
           </button>
@@ -140,7 +168,13 @@ export default function App(): JSX.Element {
                   3D 에서는 벽을 <strong>밀 수만</strong> 있습니다. 벽·문·창을 그리려면
                   평면이 필요합니다.
                 </span>
-                <button type="button" onClick={() => setView('SPLIT')}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitPane('LAYOUT');
+                    setView('SPLIT');
+                  }}
+                >
                   평면 열기
                 </button>
               </div>

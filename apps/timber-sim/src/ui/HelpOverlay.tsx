@@ -43,7 +43,7 @@ const EDIT: Row[] = [
 const DRAG: Row[] = [
   { k: 'Ctrl', v: '복사' },
   { k: 'Shift', v: '구속 바꾸기 (떼어내기 · 직교 해제)' },
-  { k: 'Alt', v: '스냅·격자 무시' },
+  { k: 'Alt', v: '스냅·격자 무시 (모든 끌기 · 모듈 배치까지)' },
   { k: '숫자 + Enter', v: '그 치수로 확정' },
   { k: '복사 직후 3x / 3/', v: '3벌 배열 / 3등분' },
 ];
@@ -66,8 +66,9 @@ const VIEW: Row[] = [
 const SNAP: Row[] = [
   { k: '○', v: '꼭지점 (끝점)' },
   { k: '△', v: '중간점' },
-  { k: '×', v: '교차점' },
-  { k: '◇ + 점선', v: '정렬 (연장선 · 직교)' },
+  { k: '×', v: '교차점 (늘려서 만나는 가상 모서리까지)' },
+  { k: '◇', v: '변 위 (벽 선 위 아무 곳)' },
+  { k: '□ + 점선', v: '축 정렬 (연장선 · 직교)' },
 ];
 
 function Block({ title, rows, note }: { title: string; rows: Row[]; note?: string }): JSX.Element {

@@ -18,6 +18,7 @@ import {
   footprint,
   makeModule,
   moduleFloorSpec,
+  defaultFloorSpec,
   moduleRoofSpec,
   moduleToWalls,
   resetModuleSeq,
@@ -360,7 +361,7 @@ function buildModuleSpec(
       elevation: platform + i * storeyHeight,
       wallHeight: s.wallHeight,
       walls,
-      floor: moduleFloorSpec(mods[0] ?? ({} as ModuleBox)),
+      floor: mods[0] ? moduleFloorSpec(mods[0]) : defaultFloorSpec(),
       floorByUnit: true,
       floorSpecByUnit,
     });

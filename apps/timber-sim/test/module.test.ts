@@ -283,3 +283,17 @@ describe('모듈별 골조 규격', () => {
     expect(ridge).toHaveLength(2);
   });
 });
+
+describe('모듈을 다 지워도 터지지 않는다', () => {
+  it('모듈 0개로도 설계가 돈다 (마지막 모듈 삭제)', () => {
+    const s: Settings = { ...DEFAULT_SETTINGS, designMode: 'MODULE', modules: [] };
+    expect(() => buildSpec(s)).not.toThrow();
+    const spec = buildSpec(s);
+    const st = spec.storeys[0];
+    expect(st).toBeDefined();
+    expect(st?.walls).toHaveLength(0);
+    // 바닥판 사양은 기본 골조값으로 받아 둔다
+    expect(st?.floor?.joistSpacing ?? 0).toBeGreaterThan(0);
+    expect(() => runDesign(spec)).not.toThrow();
+  });
+});

@@ -217,6 +217,22 @@ function SnapGlyph({
     const pts = [`${x},${y + r}`, `${x + r},${y}`, `${x},${y - r}`, `${x - r},${y}`].join(' ');
     return <polygon className="snap-mark snap-edge" points={pts} fill="none" stroke={color} strokeWidth={w} />;
   }
+  // 축 정렬은 ◇(변 위)와 뜻이 달라 모양도 달라야 한다 — 네모로 둔다.
+  if (kind === 'ALIGN') {
+    const a = r * 0.82;
+    return (
+      <rect
+        className="snap-mark snap-align-mark"
+        x={x - a}
+        y={y - a}
+        width={a * 2}
+        height={a * 2}
+        fill="none"
+        stroke={color}
+        strokeWidth={w}
+      />
+    );
+  }
   return null;
 }
 
@@ -1609,10 +1625,16 @@ export function SketchCanvas(): JSX.Element {
 
     // 줄자 둘째 점은 첫 점을 기준으로 추론한다 (직교·연장선).
     // 미리보기와 클릭이 같은 기준을 써야 눈에 보인 숫자가 그대로 얼어붙는다.
+    // Alt 는 어디서나 "스냅·격자 무시" 로 같게 둔다 — 끌기 종류마다 다르면
+    // 손이 기억할 수 없다. 격자·절점·변 스냅만 끄고 직교(Shift)는 그대로.
+    const freeSnap = e.altKey;
+    const liveOpts = freeSnap
+      ? { ...snapOpts, grid: 0, nodeTol: 0, edgeTol: 0 }
+      : snapOpts;
     const sr = snap(
       sketch,
       raw,
-      tool === 'TAPE' && tape && !tape.done ? { ...snapOpts, from: tape.a } : snapOpts,
+      tool === 'TAPE' && tape && !tape.done ? { ...liveOpts, from: tape.a } : liveOpts,
     );
     setHover(sr);
     if (tool === 'TAPE' && tape && !tape.done) {
@@ -1626,7 +1648,8 @@ export function SketchCanvas(): JSX.Element {
     if (info.kind === 'NODE') {
       let to = sr.point;
       const cur = nodePt(sketch, info.id);
-      if (cur) {
+      if (freeSnap) setSnapHits([]);
+      else if (cur) {
         const anchors = snapAnchors(sketch, new Set([info.id]), thicknessOf);
         const r = snapTranslation(
           [cur],
@@ -1659,11 +1682,12 @@ export function SketchCanvas(): JSX.Element {
       const L = dist(seg.a, seg.b) || 1;
       const u = { x: (seg.b.x - seg.a.x) / L, y: (seg.b.y - seg.a.y) / L };
       const t = (raw.x - other.x) * u.x + (raw.y - other.y) * u.y;
-      let g = sketchGrid > 0 ? Math.round(t / sketchGrid) * sketchGrid : t;
+      const gridNow = freeSnap ? 0 : sketchGrid;
+      let g = gridNow > 0 ? Math.round(t / gridNow) * gridNow : t;
       const lmin = minWallLength(edge);
       const sgn = g < 0 ? -1 : 1;
       if (Math.abs(g) < lmin) {
-        g = sgn * (sketchGrid > 0 ? Math.ceil(lmin / sketchGrid) * sketchGrid : lmin);
+        g = sgn * (gridNow > 0 ? Math.ceil(lmin / gridNow) * gridNow : lmin);
         setBlocked(edge.id);
       } else {
         setBlocked(null);
@@ -1685,7 +1709,7 @@ export function SketchCanvas(): JSX.Element {
       const pr = projectOnSegment(raw, seg.a, seg.b, 1);
       const L = dist(seg.a, seg.b);
       const clear = OPENING_CLEAR;
-      const g = sketchGrid > 0 ? sketchGrid : 10;
+      const g = freeSnap ? 1 : sketchGrid > 0 ? sketchGrid : 10;
       const at = Math.round(pr.t / g) * g;
       let offset = o.offset;
       let width = o.width;
@@ -1716,7 +1740,8 @@ export function SketchCanvas(): JSX.Element {
       const o = edge.openings.find((x) => x.id === info.id);
       if (!o) return;
       const L = dist(seg.a, seg.b);
-      const next = Math.round((pr.t - info.grab) / 10) * 10;
+      const step = freeSnap ? 1 : 10;
+      const next = Math.round((pr.t - info.grab) / step) * step;
       const offset = Math.min(Math.max(next, 100), L - o.width - 100);
       d.live = { label: '위치', value: offset, sign: 1 };
       setVcb(Math.round(offset));
@@ -1827,13 +1852,23 @@ export function SketchCanvas(): JSX.Element {
         const rawT = (raw.x - info.start.x) * nv.x + (raw.y - info.start.y) * nv.y;
         let t = rawT;
         if (g > 0) t = Math.round(t / g) * g;
-        // 밀 때도 다른 벽의 기준점에 물린다 — 격자보다 객체 스냅이 우선이다
-        if (!info.noSnap) {
-          const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id)).map((q) => q.p);
+        // 밀 때도 다른 벽의 기준점에 물린다 — 격자보다 객체 스냅이 우선이다.
+        //
+        // 다만 **밀기 시작도 안 한** 상태에서는 물리면 안 된다. 커서를 벽
+        // 길이 방향으로만 움직이면 rawT 가 0 인데, 그때도 스냅을 돌리면
+        // 허용오차(화면 기준이라 축소할수록 커진다) 안의 기준점으로 벽이
+        // 수백 mm 튀어 나갔다. 3D 쪽에는 이미 같은 문턱이 있다.
+        const MIN_PUSH = Math.max(sketchGrid, 20);
+        if (!info.noSnap && Math.abs(rawT) > MIN_PUSH) {
+          const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id));
           const anchors = snapAnchors(info.base, new Set([e0.a, e0.b]), thicknessOf);
           const r = snapAlongAxis(mv, anchors, nv, t, joinTol);
-          t = r.t;
-          setSnapHits(r.hits);
+          // 스냅이 끌던 방향을 뒤집어 버리면 쓰지 않는다 — 오른쪽으로 끄는데
+          // 왼쪽 기준점에 붙으면 손과 화면이 어긋난다.
+          if (r.t * rawT >= 0) {
+            t = r.t;
+            setSnapHits(r.hits);
+          } else setSnapHits([]);
         } else setSnapHits([]);
         const next = pushWall(info.base, info.id, t, 0);
         setSketchLive(next);
@@ -1862,7 +1897,7 @@ export function SketchCanvas(): JSX.Element {
         const b0 = e0 ? nodePt(info.base, e0.b) : null;
         if (e0 && a0 && b0) {
           // 끌고 있는 벽의 경계상자 기준점(꼭지점 4 · 중간점 4)이 함께 움직인다
-          const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id)).map((q) => q.p);
+          const mv = wallSnapPoints(info.base, info.id, thicknessOf(info.id));
           // 복사본 자신에게 물리지 않도록 그 절점도 뺀다
           const skip = new Set([e0.a, e0.b]);
           const cp = info.copyId ? info.base.edges.find((x) => x.id === info.copyId) : null;
@@ -3066,7 +3101,7 @@ export function SketchCanvas(): JSX.Element {
                         strokeDasharray={`${fs(10)} ${fs(6)}`}
                         opacity={0.8}
                       />
-                      <SnapGlyph kind="EDGE" x={h.at.x} y={h.at.y} fs={fs} color={c} />
+                      <SnapGlyph kind="ALIGN" x={h.at.x} y={h.at.y} fs={fs} color={c} />
                     </g>
                   );
                 }

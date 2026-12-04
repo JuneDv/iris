@@ -515,6 +515,9 @@ export function Viewer3D(): JSX.Element {
   // 마지막으로 커서가 머문 화면이 3D 였나. 처음에는 3D 가 주인이라고 본다
   // (3D 만 띄운 상태에서 마우스를 흔들어야 숫자키가 먹는 일이 없도록).
   const hotRef = useRef(true);
+  // 주인이 누구인지 눈에 보여야 한다. 숫자키가 안 먹는데 까닭이 안 보이면
+  // 사람은 "고장" 으로 읽는다 — 시점 단추 쪽에 한 줄로 알려준다.
+  const [hot, setHot] = useState(true);
   useEffect(() => {
     const onPtr = (ev: PointerEvent): void => {
       const pane = paneRef.current;
@@ -522,11 +525,15 @@ export function Viewer3D(): JSX.Element {
       const t = ev.target as HTMLElement | null;
       if (t && pane.contains(t)) {
         hotRef.current = true;
+        setHot(true);
         return;
       }
       // 다른 화면(평면)으로 넘어갔으면 숫자키는 그쪽 몫이다.
       // 리본·헤더 위를 지나는 것만으로는 주인이 바뀌지 않는다.
-      if (t?.closest?.('.pane')) hotRef.current = false;
+      if (t?.closest?.('.pane')) {
+        hotRef.current = false;
+        setHot(false);
+      }
     };
     window.addEventListener('pointermove', onPtr, true);
     window.addEventListener('pointerdown', onPtr, true);
@@ -660,12 +667,16 @@ export function Viewer3D(): JSX.Element {
           />
         )}
 
+        {/* 마우스를 올린 벽 — 레빗·아키캐드·스케치업의 프리하이라이트처럼
+            **밝아져야** 한다. 회색(textSecondary)을 반투명으로 덧씌우니
+            파란 벽이 칙칙해져 오히려 "비활성" 처럼 읽혔다.
+            고른 것(진한 강조색)과는 옅기로 구분한다. */}
         {hoverMembers.length > 0 && (
           <Bucket
             key={`hov-${hoverWall}-${hoverMembers.length}`}
             members={hoverMembers}
-            color={p.textSecondary}
-            opacity={0.5}
+            color={p.selection}
+            opacity={0.45}
             grow={3}
             onPick={pick}
           />
@@ -692,9 +703,7 @@ export function Viewer3D(): JSX.Element {
               const eDrag = wallDrag.base.edges.find((x) => x.id === wallDrag.wallId);
               if (eDrag) {
                 const thOf = (id: string): number => wallThicknessOf(wallDrag.base, id);
-                const mv = wallSnapPoints(wallDrag.base, wallDrag.wallId, thOf(wallDrag.wallId)).map(
-                  (q) => q.p,
-                );
+                const mv = wallSnapPoints(wallDrag.base, wallDrag.wallId, thOf(wallDrag.wallId));
                 const anchors = snapAnchors(wallDrag.base, new Set([eDrag.a, eDrag.b]), thOf);
                 const r = snapAlongAxis(
                   mv,
@@ -716,8 +725,11 @@ export function Viewer3D(): JSX.Element {
                 q0 && q1
                   ? (q1.x - q0.x) * wallDrag.nx + (q1.y - q0.y) * wallDrag.ny
                   : 0;
-              const snapped = grid > 0 ? Math.round(want / grid) * grid : want;
-              setPushBlocked(Math.abs(snapped - applied) > 1);
+              // want 은 객체 스냅까지 끝난 값이다 — 그걸 다시 격자로 반올림해
+              // 비교하면, 벽 두께(140) 때문에 기준점이 격자에서 ±70 어긋나
+              // 스냅이 걸릴 때마다 "막혔다" 는 거짓 경고가 떴다. 평면 쪽과
+              // 같이 실제로 요청한 값(want)과 먹은 값(applied)을 견준다.
+              setPushBlocked(Math.abs(want - applied) > 1);
             }}
             onPointerUp={() => {
               setWallDrag(null);
@@ -774,6 +786,11 @@ export function Viewer3D(): JSX.Element {
         <button type="button" onClick={() => setView(request?.key ?? 'ISO')} title="숫자키 0">
           화면 맞춤
         </button>
+        {!hot && (
+          <span className="view-hint" title="커서가 있는 화면이 숫자키의 주인입니다 (캐드 공통)">
+            숫자키 = 평면 몫 · 3D 를 클릭하면 돌아옴
+          </span>
+        )}
         <button
           type="button"
           className={roofOn ? '' : 'on'}

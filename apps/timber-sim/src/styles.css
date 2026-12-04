@@ -711,3 +711,18 @@ em.kbd {
   color: var(--text-secondary);
   line-height: 1.5;
 }
+
+/*
+ * 분할 둘째 칸의 종류 고르기 — 3D 와 골조평면을 나란히 보려면 필요하다.
+ * 캔버스 위에 띄우면 그 자리의 벽 클릭을 삼키므로 머리띠에 둔다.
+ */
+.split-pick { display: flex; align-items: center; gap: 6px; }
+.split-pick .muted { font-size: 11px; }
+
+/* 3D 숫자키 주인 표시 — 안 먹는 까닭이 보여야 "고장" 으로 읽히지 않는다 */
+.view-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  align-self: center;
+}

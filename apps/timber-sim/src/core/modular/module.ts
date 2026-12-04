@@ -137,6 +137,22 @@ export function moduleFloorSpec(m: ModuleBox, sheathingThickness = 18): FloorSpe
   };
 }
 
+/**
+ * 모듈이 하나도 없을 때 쓰는 바닥판 사양.
+ *
+ * 모듈을 다 지우면 `mods[0]` 이 없어 설계가 터졌고, 예외가 상태 변경 안에서
+ * 나는 바람에 삭제 단추가 말없이 먹통이 됐다. 기본 골조값으로 받아 둔다.
+ */
+export function defaultFloorSpec(sheathingThickness = 18): FloorSpec {
+  return {
+    joistSection: DEFAULT_FRAMING.joistSection,
+    joistSpacing: DEFAULT_FRAMING.joistSpacing,
+    // 모듈이 없으면 폭 방향도 없다 — 기본 배치(widthAxis 'X')로 본다
+    direction: DEFAULT_FRAMING.joistAlong === 'LENGTH' ? 'Y' : 'X',
+    sheathingThickness,
+  };
+}
+
 /** 모듈의 지붕판 사양 */
 export function moduleRoofSpec(m: ModuleBox, sheathingThickness = 11): RoofSpec {
   const r = m.framing.roof;

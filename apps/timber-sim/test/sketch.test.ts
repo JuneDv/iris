@@ -542,6 +542,39 @@ describe('객체 스냅', () => {
     expect(r.delta.y).toBeCloseTo(2500, 6); // y 는 손대지 않는다
   });
 
+  it('떨어진 두 벽을 늘려 만나는 가상 교차점(×)도 잡힌다', () => {
+    // 실제로 가로지르는 자리는 commit 때 절점으로 쪼개지므로 × 가 뜰 일이 없었다.
+    // 쓸모 있는 × 는 "두 벽을 늘리면 만나는 가상 모서리" 다.
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    s = addEdge(s, { x: 5000, y: 1000 }, { x: 5000, y: 4000 });
+    const anchors = snapAnchors(s, new Set());
+    const cross = anchors.filter((a) => a.kind === 'CROSS');
+    expect(cross).toHaveLength(1);
+    expect(cross[0]!.p.x).toBeCloseTo(5000, 6);
+    expect(cross[0]!.p.y).toBeCloseTo(0, 6);
+  });
+
+  it('너무 멀리 늘려야 만나는 자리는 보지 않는다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    // x = 20000 까지 늘려야 만난다 — 화면 밖 점을 쏟아내지 않는다
+    s = addEdge(s, { x: 20000, y: 1000 }, { x: 20000, y: 4000 });
+    const anchors = snapAnchors(s, new Set());
+    expect(anchors.filter((a) => a.kind === 'CROSS')).toHaveLength(0);
+  });
+
+  it('나란한 두 벽은 가상 교차점을 만들지 않는다', () => {
+    resetSketchSeq(0);
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 3000, y: 0 });
+    s = addEdge(s, { x: 0, y: 2000 }, { x: 3000, y: 2000 });
+    const anchors = snapAnchors(s, new Set());
+    expect(anchors.filter((a) => a.kind === 'CROSS')).toHaveLength(0);
+  });
+
   it('움직이는 벽 자신의 절점에는 붙지 않는다', () => {
     const s = rectSketch(8000, 6000);
     const e = s.edges[0]!;
@@ -563,12 +596,18 @@ describe('객체 스냅', () => {
 
 describe('경계상자 기준점 스냅', () => {
   const TH = 140;
-  it('벽 하나에서 꼭지점 4 · 중간점 5 가 나온다', () => {
+  it('벽 하나에서 끝점 6 · 중간점 3 이 나온다', () => {
     const s = rectSketch(8000, 6000);
     const pts = wallSnapPoints(s, s.edges[0]!.id, TH);
-    expect(pts.filter((q) => q.kind === 'VERTEX')).toHaveLength(4);
-    // 끝 2 · 긴 변 2 · 중심 1
-    expect(pts.filter((q) => q.kind === 'MID')).toHaveLength(5);
+    // 경계상자 꼭지점 4 + 중심선 끝점 2 — 중심선 끝점은 캐드에서 ○(끝점)이다
+    expect(pts.filter((q) => q.kind === 'VERTEX')).toHaveLength(6);
+    const a0 = nodePt(s, s.edges[0]!.a)!;
+    const onCentre = pts.filter(
+      (q) => q.kind === 'VERTEX' && Math.abs(q.p.y - a0.y) < 1e-6,
+    );
+    expect(onCentre).toHaveLength(2);
+    // 긴 변 2 · 중심 1
+    expect(pts.filter((q) => q.kind === 'MID')).toHaveLength(3);
     // 꼭지점은 중심선에서 두께 절반만큼 벗어나 있다
     const a = nodePt(s, s.edges[0]!.a)!;
     const vs = pts.filter((q) => q.kind === 'VERTEX');
@@ -1392,5 +1431,30 @@ describe('맞추기 · 간격 벌리기', () => {
     const { s, ids } = withPartitions([1000, 3000]);
     const r = distributeEdges(s, ids, 'X');
     expect('error' in r && r.error).toMatch(/셋 이상/);
+  });
+});
+
+describe('중심선 점과 면 점을 섞어 물리지 않는다', () => {
+  const TH = 140;
+  it('옆에 밀어 붙이면 몸이 겹치지 않고 면끼리 닿는다', () => {
+    // 가로벽 둘: y=0 과 y=3000. 아래 벽을 위 벽 쪽으로 2900 밀어 본다.
+    let s = rectSketch(4000, 3000);
+    s = removeEdge(s, segments(s).find((x) => Math.abs(x.a.x) < 1 && Math.abs(x.b.x) < 1)!.id);
+    const segs = segments(s);
+    const low = segs.find((x) => Math.abs(x.a.y) < 1 && Math.abs(x.b.y) < 1)!;
+    const mv = wallSnapPoints(s, low.id, TH);
+    const e = s.edges.find((x) => x.id === low.id)!;
+    const anchors = snapAnchors(s, new Set([e.a, e.b]), () => TH);
+    const r = snapAlongAxis(mv, anchors, { x: 0, y: 1 }, 2900, 200);
+    // 2930 이면 몸이 70 겹친다 (중심선 ↔ 면). 2860 이면 면끼리 맞닿는다.
+    expect(Math.round(r.t)).toBe(2860);
+  });
+
+  it('두께가 없는 점(절점 끌기)은 어느 쪽에도 물린다', () => {
+    const s = rectSketch(4000, 3000);
+    const anchors = snapAnchors(s, new Set(), () => TH);
+    // 분류가 없는 날 점이므로 면 위 기준점에도 붙는다
+    const r = snapTranslation([{ x: 0, y: 0 }], anchors, { x: 0, y: 70 }, 120);
+    expect(r.hits.length).toBeGreaterThan(0);
   });
 });

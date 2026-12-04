@@ -93,6 +93,14 @@ export interface AppState {
   setSnapToGrid: (v: boolean) => void;
   selectModule: (id: string | null) => void;
   setModules: (mods: ModuleBox[]) => void;
+  /** 끌는 중 — 되돌리기 칸을 쌓지 않는다 (스케치의 setSketchLive 와 같다) */
+  setModulesLive: (mods: ModuleBox[]) => void;
+  /** 끌기 한 번을 되돌리기 한 칸으로 묶는다 */
+  beginModuleEdit: () => void;
+  undoModules: () => void;
+  redoModules: () => void;
+  canModUndo: boolean;
+  canModRedo: boolean;
   select: (sel: Selection) => void;
   setDrill: (v: boolean) => void;
   setSketch: (sk: Sketch) => void;
@@ -144,6 +152,10 @@ const initialDesign = compute(DEFAULT_SETTINGS);
 /** 스케치 되돌리기 이력 (상태 바깥에 둬서 재계산을 유발하지 않는다) */
 const undoStack: Sketch[] = [];
 const redoStack: Sketch[] = [];
+// 모듈 조립 모드의 되돌리기. 모듈에는 개구부·골조 규격이 통째로 들어 있어서
+// 한 번 지우면 그 설정이 모두 날아간다 — 스케치와 같은 이력을 둔다.
+const modUndo: ModuleBox[][] = [];
+const modRedo: ModuleBox[][] = [];
 
 /**
  * 되돌린 뒤에도 고른 것이 그대로 있으면 선택을 유지한다.
@@ -227,11 +239,67 @@ export const useApp = create<AppState>((set, get) => ({
   setShowJunctionLabels: (showJunctionLabels) => set({ showJunctionLabels }),
   setShowJunctions: (showJunctions) => set({ showJunctions }),
   setSnapToGrid: (snapToGrid) => set({ snapToGrid }),
-  selectModule: (selectedModuleId) => set({ selectedModuleId }),
+  selectModule: (selectedModuleId) => {
+    // 모듈을 고르면 그 속성 패널을 띄운다 — 벽을 고를 때와 같은 규칙.
+    // 안 그러면 '설정' 탭에 머물러, 고른 모듈의 폭·길이·개구부가 안 보였다.
+    const keep = new Set(['tree', 'review', 'bom', 'export', 'members']);
+    const tab = get().tab;
+    set(
+      selectedModuleId && !keep.has(tab)
+        ? { selectedModuleId, tab: 'modular' as const }
+        : { selectedModuleId },
+    );
+  },
+  canModUndo: false,
+  canModRedo: false,
   setModules: (modules) => {
     // 모듈 편집은 선택 상태를 유지한 채 즉시 재계산한다
+    const prev = get().settings.modules;
+    if (prev === modules) return;
+    modUndo.push(prev);
+    if (modUndo.length > 80) modUndo.shift();
+    modRedo.length = 0;
+    const settings = { ...get().settings, modules };
+    set({ settings, design: compute(settings), canModUndo: true, canModRedo: false });
+  },
+  setModulesLive: (modules) => {
     const settings = { ...get().settings, modules };
     set({ settings, design: compute(settings) });
+  },
+  beginModuleEdit: () => {
+    modUndo.push(get().settings.modules);
+    if (modUndo.length > 80) modUndo.shift();
+    modRedo.length = 0;
+    set({ canModUndo: true, canModRedo: false });
+  },
+  undoModules: () => {
+    const prev = modUndo.pop();
+    if (!prev) return;
+    modRedo.push(get().settings.modules);
+    const settings = { ...get().settings, modules: prev };
+    const alive = new Set(prev.map((m) => m.id));
+    set({
+      settings,
+      design: compute(settings),
+      canModUndo: modUndo.length > 0,
+      canModRedo: modRedo.length > 0,
+      // 없어진 모듈을 고른 채로 두면 패널이 빈 속성을 보여 준다
+      selectedModuleId: alive.has(get().selectedModuleId ?? '') ? get().selectedModuleId : null,
+    });
+  },
+  redoModules: () => {
+    const next = modRedo.pop();
+    if (!next) return;
+    modUndo.push(get().settings.modules);
+    const settings = { ...get().settings, modules: next };
+    const alive = new Set(next.map((m) => m.id));
+    set({
+      settings,
+      design: compute(settings),
+      canModUndo: modUndo.length > 0,
+      canModRedo: modRedo.length > 0,
+      selectedModuleId: alive.has(get().selectedModuleId ?? '') ? get().selectedModuleId : null,
+    });
   },
   select: (selection) => {
     // 무언가를 고르면 속성 패널을 띄운다. 다만 사용자가 구성·검토·물량을
