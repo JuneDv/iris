@@ -1070,10 +1070,14 @@ export function validateSketch(s: Sketch): SketchIssue[] {
   const overlaps = collinearOverlaps(s);
   if (overlaps.length > 0) {
     issues.push({
-      severity: 'error',
+      // 오류가 아니라 경고다. 모듈러에서 모듈끼리 벽을 맞대는 것은 정상이고
+      // (각 모듈이 제 벽을 갖는다), 물량이 두 벌인 것도 맞다. 다만 두 벽이
+      // 같은 중심선에 겹쳐 있으면 공장에서는 못 만드는 자리가 된다.
+      severity: 'warning',
       message:
-        `같은 줄 위에서 겹친 벽이 ${overlaps.length}쌍 있다. ` +
-        `한 자리에 골조가 두 벌 서고 물량도 두 번 잡힌다.`,
+        `벽 ${overlaps.length}쌍이 같은 자리에서 몸이 겹친다. ` +
+        `모듈을 맞붙였다면 두 벽을 두께만큼 띄우고, ` +
+        `한 벽을 둘로 그린 것이라면 한 장을 지우세요.`,
       edgeIds: [...new Set(overlaps.flat())],
     });
   }

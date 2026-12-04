@@ -790,8 +790,8 @@ describe('같은 줄 위에서 겹친 벽', () => {
       roomNames: {},
     };
     expect(collinearOverlaps(s)).toHaveLength(1);
-    const hit = validateSketch(s).find((i) => i.message.includes('같은 줄'));
-    expect(hit?.severity).toBe('error');
+    const hit = validateSketch(s).find((i) => i.message.includes('몸이 겹친다'));
+    expect(hit?.severity).toBe('warning');
   });
 
   it('끝만 맞댄 벽은 겹친 것이 아니다', () => {
