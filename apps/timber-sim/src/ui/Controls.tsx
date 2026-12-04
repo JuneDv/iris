@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 export function Field({
   label,
@@ -87,6 +87,13 @@ export function Num({
     const v = Number(raw);
     if (raw.trim() !== '' && Number.isFinite(v) && v !== value) onChange(v);
   };
+  // 칸이 사라질 때는 blur 가 오지 않는다 (선택이 바뀌어 패널이 닫히는 경우).
+  // 치던 값을 말없이 버리지 않도록 마지막으로 한 번 넘긴다.
+  const flush = useRef<() => void>(() => {});
+  flush.current = (): void => {
+    if (live.current !== null) commit(live.current);
+  };
+  useEffect(() => () => flush.current(), []);
   return (
     <span className="num">
       <input
@@ -145,6 +152,13 @@ export function Text({
     drop();
     if (raw !== value) onChange(raw);
   };
+  // 칸이 사라질 때는 blur 가 오지 않는다 (선택이 바뀌어 패널이 닫히는 경우).
+  // 치던 값을 말없이 버리지 않도록 마지막으로 한 번 넘긴다.
+  const flush = useRef<() => void>(() => {});
+  flush.current = (): void => {
+    if (live.current !== null) commit(live.current);
+  };
+  useEffect(() => () => flush.current(), []);
   return (
     <input
       type="text"

@@ -434,6 +434,36 @@ export function collinearChain(s: Sketch, edgeId: string): string[] {
   return [...picked];
 }
 
+/**
+ * 나누기 전의 변 id 를 나뉜 뒤의 조각들로 다시 가리킨다.
+ *
+ * 벽을 가로지르면 그 벽은 둘로 나뉘고 id 가 바뀐다. 고른 것이나 방금
+ * 붙여넣은 것이 그대로 옛 id 를 들고 있으면, 화살표도 Delete 도 조용히
+ * 아무 일도 하지 않는다. 옛 자리 위에 올라앉은 조각을 모두 찾아 돌려준다.
+ */
+export function remapEdgeIds(before: Sketch, after: Sketch, ids: string[]): string[] {
+  const out: string[] = [];
+  const segA = segments(after);
+  const segB = segments(before);
+  for (const id of ids) {
+    if (after.edges.some((e) => e.id === id)) {
+      out.push(id);
+      continue;
+    }
+    const gone = segB.find((x) => x.id === id);
+    if (!gone) continue;
+    const L = dist(gone.a, gone.b);
+    if (L < 1) continue;
+    for (const x of segA) {
+      const m = { x: (x.a.x + x.b.x) / 2, y: (x.a.y + x.b.y) / 2 };
+      if (projectOnSegment(m, gone.a, gone.b, 1).distance > 1) continue;
+      if (dist(x.a, x.b) > L + 1) continue; // 더 긴 벽은 그 벽의 조각이 아니다
+      out.push(x.id);
+    }
+  }
+  return [...new Set(out)];
+}
+
 /** 떠낸 벽 한 장 — 좌표로 들고 있으므로 스케치가 바뀌어도 살아 있다 */
 export interface ClipEdge {
   a: Pt;
@@ -596,16 +626,19 @@ function clampByOpenings(s: Sketch, moving: Set<string>, n: Pt, d: number): numb
     // 아무리 짧아져도 걸리지 않았다 (k=0.3 이면 1000 밀 때 300 줄어든다).
     if (Math.abs(k) < 1e-6) continue;
 
-    // k·d 에 걸리는 하한/상한을 모은다
+    // k·d 에 걸리는 하한/상한을 모은다.
+    // tooShortWalls 가 0.5mm 는 눈감아 주므로 여기도 같은 만큼 느슨하게 둔다.
+    // 아니면 한계에 딱 걸린 이웃 벽 하나 때문에 밀기가 통째로 거절된다.
+    const SLACK = 0.5;
     let kdMin = -Infinity;
     let kdMax = Infinity;
     if (mb) {
       let lmin = MIN_WALL_LENGTH;
       for (const o of e.openings) lmin = Math.max(lmin, o.offset + o.width + clear);
-      kdMin = lmin - L;
+      kdMin = lmin - L - SLACK;
     } else {
-      kdMax = L - MIN_WALL_LENGTH;
-      for (const o of e.openings) kdMax = Math.min(kdMax, o.offset - clear);
+      kdMax = L - MIN_WALL_LENGTH + SLACK;
+      for (const o of e.openings) kdMax = Math.min(kdMax, o.offset - clear + SLACK);
     }
 
     // k·d >= kdMin, k·d <= kdMax  →  d 의 구간으로 옮긴다
@@ -707,7 +740,13 @@ export function updateEdge(s: Sketch, edgeId: string, patch: Partial<SketchEdge>
 }
 
 /** 두 절점을 하나로 합친다 (끌어다 붙였을 때) */
-export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
+export function mergeNodes(
+  s: Sketch,
+  keep: string,
+  drop: string,
+  /** 들어가지 않아 지운 개구부 수를 받아 간다 (사용자에게 알리려고) */
+  report?: { dropped: number },
+): Sketch {
   if (keep === drop) return s;
   const nodes = s.nodes.filter((n) => n.id !== drop);
   const edges = s.edges
@@ -742,9 +781,15 @@ export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
     const taken = [...prev.openings];
     for (const o of e.openings) {
       const offset = flip ? L - (o.offset + o.width) : o.offset;
-      if (offset < 0 || offset + o.width > L) continue; // 짧아진 벽을 벗어난다
+      if (offset < 0 || offset + o.width > L) {
+        if (report) report.dropped += 1; // 짧아진 벽을 벗어난다
+        continue;
+      }
       const clash = taken.some((t) => offset < t.offset + t.width && t.offset < offset + o.width);
-      if (clash) continue;
+      if (clash) {
+        if (report) report.dropped += 1;
+        continue;
+      }
       taken.push({ ...o, id: openingId(prev.id), offset });
     }
     byKey.set(k, {
@@ -756,7 +801,17 @@ export function mergeNodes(s: Sketch, keep: string, drop: string): Sketch {
       openings: taken.sort((x, y) => x.offset - y.offset),
     });
   }
-  return { ...s, nodes, edges: order.map((k) => byKey.get(k)!) };
+  // 합치면서 벽 하나가 짧아졌으면, 그 벽이 원래 갖고 있던 개구부도
+  // 벽을 벗어날 수 있다. 벽 밖에 떠 있는 문·창을 남기지 않는다.
+  const out = order.map((k) => byKey.get(k)!).map((e) => {
+    if (e.a !== keep && e.b !== keep) return e;
+    const L = lengthOf(e);
+    const fit = e.openings.filter((o) => o.offset >= -0.5 && o.offset + o.width <= L + 0.5);
+    if (fit.length === e.openings.length) return e;
+    if (report) report.dropped += e.openings.length - fit.length;
+    return { ...e, openings: fit };
+  });
+  return { ...s, nodes, edges: out };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -867,7 +922,17 @@ export interface Face {
  * 반쪽변으로 면을 돌 때, 들어온 반쪽변의 역방향 바로 앞(시계방향 이웃)을
  * 다음으로 삼으면 내부 면은 반시계(면적 +), 외곽 면은 시계(면적 −)가 된다.
  */
+const faceCache = new WeakMap<Sketch, Face[]>();
+
 export function faces(s: Sketch): Face[] {
+  const had = faceCache.get(s);
+  if (had) return had;
+  const out = facesOf(s);
+  faceCache.set(s, out);
+  return out;
+}
+
+function facesOf(s: Sketch): Face[] {
   const key = (p: Pt): string => `${Math.round(p.x * 2)}_${Math.round(p.y * 2)}`;
   const ptOf = new Map<string, Pt>();
   const vid = (p: Pt): string => {
@@ -975,11 +1040,24 @@ export function faces(s: Sketch): Face[] {
   return out;
 }
 
+/**
+ * 외곽 면에 닿는 변 — 스케치 한 벌에 한 번만 센다.
+ *
+ * 면 찾기는 벽 수의 제곱에 가깝게 든다. 벽 두께를 물을 때마다 이것을 다시
+ * 돌리면, 벽 120매짜리 평면에서 점검 한 번이 **27초** 걸렸다 (두께를
+ * 묻는 자리가 다시 모든 벽을 도는 자리 안에 있었다). 스케치는 고칠 때마다
+ * 새 객체로 만들어지므로 객체를 열쇠로 적어 두면 늘 맞는 답이 나온다.
+ */
+const extCache = new WeakMap<Sketch, Set<string>>();
+
 export function exteriorEdgeIds(s: Sketch): Set<string> {
+  const had = extCache.get(s);
+  if (had) return had;
   const out = new Set<string>();
   for (const f of faces(s)) {
     if (f.area2 <= 1) for (const id of f.edgeIds) out.add(id);
   }
+  extCache.set(s, out);
   return out;
 }
 

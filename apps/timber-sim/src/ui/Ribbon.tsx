@@ -176,6 +176,9 @@ export function Ribbon(): JSX.Element {
         useApp.getState().select(null);
         return;
       }
+      // 끌고 있거나 값을 치는 중이면 도구를 바꾸지 않는다.
+      // 치던 숫자가 말없이 버려지는 것이 가장 나쁘다 (Esc 로 먼저 끊는다).
+      if (useApp.getState().hold) return;
       if (ev.code === 'Space') {
         ev.preventDefault();
         setTool('SELECT');

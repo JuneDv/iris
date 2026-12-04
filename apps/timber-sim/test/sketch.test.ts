@@ -11,6 +11,7 @@ import {
   mergeNodes,
   moveNode,
   rectSketch,
+  remapEdgeIds,
   removeEdge,
   resetSketchSeq,
   segments,
@@ -18,6 +19,7 @@ import {
   snap,
   updateEdge,
   validateSketch,
+  wallThicknessOf,
   minWallLength,
   tooShortWalls,
   pushWall,
@@ -723,6 +725,26 @@ describe('겹친 벽 합치기', () => {
     expect(merged.edges[0]!.openings[0]!.offset).toBe(2500);
   });
 
+  it('들어가지 않는 개구부를 지우면 몇 개인지 알려준다', () => {
+    let s = twoWalls(false);
+    // 4000 벽에 3800 짜리 큰 개구부 둘 — 하나는 자리가 없어 지워진다
+    s = updateEdge(s, 'w1', {
+      openings: [
+        { id: 'a1', kind: 'CASED', offset: 100, width: 3800, sillHeight: 0, height: 2100 },
+      ],
+    });
+    s = updateEdge(s, 'w2', {
+      openings: [
+        { id: 'b1', kind: 'CASED', offset: 100, width: 3800, sillHeight: 0, height: 2100 },
+      ],
+    });
+    const rep = { dropped: 0 };
+    const merged = mergeNodes(s, 'n2', 'n3', rep);
+    expect(merged.edges).toHaveLength(1);
+    expect(merged.edges[0]!.openings).toHaveLength(1);
+    expect(rep.dropped).toBe(1);
+  });
+
   it('벽을 두 번 복사해도 개구부 id 가 겹치지 않는다', () => {
     let s = rectSketch(8000, 6000);
     const id = s.edges[0]!.id;
@@ -969,5 +991,49 @@ describe('같은 줄 연쇄 선택', () => {
     s = addEdge(s, { x: 4000, y: 0 }, { x: 4000, y: 4000 });
     const chain = collinearChain(s, s.edges[0]!.id);
     expect(chain).toHaveLength(2);
+  });
+});
+
+describe('큰 평면에서도 느려지지 않는다', () => {
+  it('벽 120매 점검이 2초 안에 끝난다', () => {
+    // 벽 두께를 물을 때마다 면 찾기를 다시 돌리면 여기서 27초가 걸렸다.
+    // (두께를 묻는 자리가 모든 벽 쌍을 도는 자리 안에 있었다)
+    let s = emptySketch();
+    for (let i = 0; i < 30; i++) {
+      const y = i * 3000;
+      s = addEdge(s, { x: 0, y }, { x: 12000, y });
+      s = addEdge(s, { x: 0, y }, { x: 0, y: y + 3000 });
+      s = addEdge(s, { x: 6000, y }, { x: 6000, y: y + 3000 });
+      s = addEdge(s, { x: 12000, y }, { x: 12000, y: y + 3000 });
+    }
+    expect(s.edges.length).toBeGreaterThan(110);
+    const t0 = performance.now();
+    validateSketch(s);
+    collinearOverlaps(s);
+    for (const e of s.edges) wallThicknessOf(s, e.id);
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe('나뉜 뒤에도 고른 것을 놓치지 않는다', () => {
+  it('나뉜 벽의 옛 id 를 조각 둘로 바꿔 준다', () => {
+    let s = emptySketch();
+    s = addEdge(s, { x: 0, y: 0 }, { x: 8000, y: 0 });
+    const long = s.edges[0]!.id;
+    s = addEdge(s, { x: 4000, y: -3000 }, { x: 4000, y: 3000 });
+    const crossing = s.edges[1]!.id;
+    const r = healCrossings(s);
+    expect(r.split).toBeGreaterThan(0);
+    const moved = remapEdgeIds(s, r.sketch, [long]);
+    expect(moved).toHaveLength(2);
+    for (const id of moved) expect(r.sketch.edges.some((e) => e.id === id)).toBe(true);
+    // 가로지른 쪽도 마찬가지다
+    expect(remapEdgeIds(s, r.sketch, [crossing])).toHaveLength(2);
+  });
+
+  it('그대로 남은 id 는 그대로 돌려준다', () => {
+    const s = rectSketch(8000, 6000);
+    const ids = s.edges.map((e) => e.id);
+    expect(remapEdgeIds(s, s, ids)).toEqual(ids);
   });
 });

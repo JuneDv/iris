@@ -113,7 +113,14 @@ export interface AppState {
   setTool: (t: BimTool) => void;
   /** 지금 뭔가 그리거나 방향을 정하는 중인가 — Esc 가 무엇을 취소할지 가른다 */
   busy: boolean;
+  /**
+   * 끌고 있거나 값을 치고 있다 — 도구 글자키가 그 손을 가로채면
+   * 치던 숫자가 말없이 버려진다. busy 는 그리는 중(연필)까지 포함하므로
+   * 그보다 좁게 본다.
+   */
+  hold: boolean;
   setBusy: (b: boolean) => void;
+  setHold: (b: boolean) => void;
   setSketchGrid: (g: number) => void;
   setOpeningDefaults: (p: Partial<Pick<AppState,
     'doorWidth' | 'doorHeight' | 'windowWidth' | 'windowHeight' | 'windowSill'
@@ -166,6 +173,7 @@ export const useApp = create<AppState>((set, get) => ({
   selectedModuleId: null,
   selection: null,
   busy: false,
+  hold: false,
   drillToMember: false,
   showJunctionLabels: false,
   showJunctions: false,
@@ -309,6 +317,7 @@ export const useApp = create<AppState>((set, get) => ({
   // 고르고 → M 눌러 옮기는 흐름이 BIM 툴의 기본이다.
   setTool: (tool) => set({ tool, busy: false }),
   setBusy: (busy) => set({ busy }),
+  setHold: (hold) => set({ hold }),
   setSketchGrid: (sketchGrid) => set({ sketchGrid }),
   setTab: (tab) => set({ tab }),
 }));

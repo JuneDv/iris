@@ -507,11 +507,43 @@ export function Viewer3D(): JSX.Element {
 
   // 시점 숫자키 — 1 등각 · 2 평면 · 3 정면 · 4 측면 · 0 화면 맞춤.
   // 레빗·아키캐드·스케치업 모두 시점을 손가락 하나로 바꾼다.
+  //
+  // 단, 평면과 3D 를 나란히 띄운 상태에서 평면 쪽에 숫자를 치고 있으면
+  // (끌면서 치수 입력, 나누기 거리) 그 숫자를 3D 가 가로채선 안 된다.
+  // 캐드 공통 규칙대로 "커서가 올라가 있는 화면"에만 먹는다.
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  // 마지막으로 커서가 머문 화면이 3D 였나. 처음에는 3D 가 주인이라고 본다
+  // (3D 만 띄운 상태에서 마우스를 흔들어야 숫자키가 먹는 일이 없도록).
+  const hotRef = useRef(true);
+  useEffect(() => {
+    const onPtr = (ev: PointerEvent): void => {
+      const pane = paneRef.current;
+      if (!pane) return;
+      const t = ev.target as HTMLElement | null;
+      if (t && pane.contains(t)) {
+        hotRef.current = true;
+        return;
+      }
+      // 다른 화면(평면)으로 넘어갔으면 숫자키는 그쪽 몫이다.
+      // 리본·헤더 위를 지나는 것만으로는 주인이 바뀌지 않는다.
+      if (t?.closest?.('.pane')) hotRef.current = false;
+    };
+    window.addEventListener('pointermove', onPtr, true);
+    window.addEventListener('pointerdown', onPtr, true);
+    return () => {
+      window.removeEventListener('pointermove', onPtr, true);
+      window.removeEventListener('pointerdown', onPtr, true);
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (useApp.getState().busy) return; // 평면에서 숫자를 치는 중이다
+      const pane = paneRef.current;
+      const focused = !!pane && !!document.activeElement && pane.contains(document.activeElement);
+      if (!hotRef.current && !focused) return;
       const map: Record<string, ViewKey> = { '1': 'ISO', '2': 'TOP', '3': 'FRONT', '4': 'SIDE' };
       const key = map[e.key];
       if (key) {
@@ -538,7 +570,10 @@ export function Viewer3D(): JSX.Element {
   }, [visible, hoverWall, selectedWallId]);
 
   return (
-    <div className="viewer">
+    <div
+      className="viewer"
+      ref={paneRef}
+    >
       <Canvas
         camera={{ position: [14, -16, 11], up: [0, 0, 1], fov: 42, far: 800 }}
         onPointerMissed={() => {
