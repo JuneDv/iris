@@ -22,6 +22,7 @@ import { dot, perp, sub, wallDirection, wallLength, wallThickness } from '../mod
 import { planBounds } from '../model/plan';
 import type { DesignResult } from '../pipeline';
 import { buildDetailSheets, detailCallouts, type DetailIndexEntry } from './details';
+import { cutAngles, hasNotch } from '../framing/profile';
 
 // ─────────────────────────────────────────────────────────────
 // 용지
@@ -730,15 +731,43 @@ export interface CutListRow {
   unitId: string;
   kind: string;
   section: string;
+  /**
+   * 정척에서 떼어낼 길이 — 재단 **전**, 가장 긴 점까지.
+   * 비스듬히 자르면 양 끝의 길이가 다르므로 긴 쪽을 적는다.
+   */
   length: number;
+  /** 양 끝 재단 각도 (CNC·미터쏘 설정) — 직각이면 '직각' */
+  cut: string;
+  /** 따냄(버드마우스 등)이 있으면 그 이름, 없으면 빈 문자열 */
+  notch: string;
   count: number;
+}
+
+/**
+ * 끝 재단을 사람이 읽을 한 줄로.
+ *
+ * 각도는 **축 직각면에서 돌린 각**이다 — 톱을 그만큼 돌려 놓고 자르면 된다.
+ * 연귀(넓은 면에서 돌림)와 경사(좁은 면에서 돌림)를 구분해 적는다.
+ */
+function cutText(m: Member): string {
+  const cs = cutAngles(m);
+  if (cs.length === 0) return '직각';
+  const turn = cs[0]!.turn === 'MITER' ? '연귀' : '경사';
+  const at = (k: 'START' | 'END'): string => {
+    const c = cs.find((x) => x.at === k);
+    return c ? `${c.deg}°` : '직각';
+  };
+  return `${turn} ${at('START')} / ${at('END')}`;
 }
 
 export function cutList(members: Member[]): CutListRow[] {
   const map = new Map<string, CutListRow>();
   for (const m of members) {
     const len = Math.round(m.length);
-    const key = `${m.unitId ?? '-'}|${m.kind}|${m.section}|${len}`;
+    const cut = cutText(m);
+    const notch = hasNotch(m) ? '버드마우스' : '';
+    // 재단이 다르면 다른 품목이다 — 길이가 같아도 합치면 안 된다
+    const key = `${m.unitId ?? '-'}|${m.kind}|${m.section}|${len}|${cut}|${notch}`;
     const cur = map.get(key);
     if (cur) {
       cur.count += 1;
@@ -748,6 +777,8 @@ export function cutList(members: Member[]): CutListRow[] {
         kind: MEMBER_LABEL[m.kind],
         section: SECTIONS[m.section]?.nominal ?? m.section,
         length: len,
+        cut,
+        notch,
         count: 1,
       });
     }
@@ -756,7 +787,8 @@ export function cutList(members: Member[]): CutListRow[] {
     (a, b) =>
       a.unitId.localeCompare(b.unitId) ||
       a.kind.localeCompare(b.kind) ||
-      b.length - a.length,
+      b.length - a.length ||
+      a.cut.localeCompare(b.cut),
   );
 }
 
@@ -824,19 +856,23 @@ export function drawingsHtml(d: DesignResult, sheets: Sheet[]): string {
 <h1>부재 리스트 (절단 목록)</h1>
 <p class="warn">기준 원문 미검증 · 구조기술사 검토 전 시공 불가</p>
 <table>
-<thead><tr><th>모듈</th><th>부재</th><th>단면</th><th>길이(mm)</th><th>수량</th></tr></thead>
+<thead><tr><th>모듈</th><th>부재</th><th>단면</th><th>길이(mm)</th><th>끝 재단</th><th>따냄</th><th>수량</th></tr></thead>
 <tbody>
 ${rows
   .map(
     (r) =>
       `<tr><td>${esc(r.unitId)}</td><td>${esc(r.kind)}</td><td>${esc(
         r.section,
-      )}</td><td class="n">${r.length}</td><td class="n">${r.count}</td></tr>`,
+      )}</td><td class="n">${r.length}</td><td>${esc(r.cut)}</td><td>${esc(
+        r.notch,
+      )}</td><td class="n">${r.count}</td></tr>`,
   )
   .join('\n')}
 </tbody>
 </table>
 <p class="tot">총 ${rows.reduce((s, r) => s + r.count, 0)}본 · ${rows.length}종</p>
+<p class="note">길이는 재단 전 가장 긴 점까지다 — 정척 조합은 이 길이로 한다.
+각도는 축 직각면에서 돌린 각이며, 연귀는 넓은 면에서·경사는 좁은 면에서 돌린 것이다.</p>
 </section>`;
 
   return `<!DOCTYPE html>
@@ -850,6 +886,7 @@ ${rows
   .listsheet { padding:14mm; box-sizing:border-box; }
   .listsheet h1 { font-size:6mm; margin:0 0 2mm; }
   .listsheet .warn { color:#b03030; font-size:2.6mm; margin:0 0 4mm; }
+  .listsheet .note { font-size:2.6mm; color:#555; margin-top:2mm; }
   table { width:100%; border-collapse:collapse; font-size:2.8mm; }
   th,td { border:0.2mm solid #999; padding:0.8mm 1.5mm; text-align:left; }
   th { background:#eee; }

@@ -68,6 +68,13 @@ export interface AppState {
   showJunctionLabels: boolean;
   /** 3D 에 접합부 점을 띄울지 — 기본은 끈다 (평소에는 방해가 된다) */
   showJunctions: boolean;
+  /**
+   * 3D 에 부재 경계선을 그릴지.
+   *
+   * 자재끼리 맞닿으면 색만으로는 어디서 끊기는지 알 수 없다. 기본으로 켠다 —
+   * 다른 BIM 툴에서도 선이 보이는 것이 기본이다.
+   */
+  showEdges: boolean;
   snapToGrid: boolean;
   /** 켜 둔 객체 스냅 (오토캐드의 OSNAP 설정) */
   snapKinds: SnapKinds;
@@ -100,6 +107,7 @@ export interface AppState {
   toggleStorey: (i: number) => void;
   setShowJunctionLabels: (v: boolean) => void;
   setShowJunctions: (v: boolean) => void;
+  setShowEdges: (v: boolean) => void;
   setSnapToGrid: (v: boolean) => void;
   selectModule: (id: string | null) => void;
   setModules: (mods: ModuleBox[], label?: string) => void;
@@ -241,6 +249,7 @@ export const useApp = create<AppState>((set, get) => ({
   drillToMember: false,
   showJunctionLabels: false,
   showJunctions: false,
+  showEdges: true,
   snapToGrid: true,
   snapKinds: { ...ALL_SNAPS },
   setSnapKind: (k, on) => set({ snapKinds: { ...get().snapKinds, [k]: on } }),
@@ -286,6 +295,7 @@ export const useApp = create<AppState>((set, get) => ({
     })),
   setShowJunctionLabels: (showJunctionLabels) => set({ showJunctionLabels }),
   setShowJunctions: (showJunctions) => set({ showJunctions }),
+  setShowEdges: (showEdges) => set({ showEdges }),
   setSnapToGrid: (snapToGrid) => set({ snapToGrid }),
   selectModule: (selectedModuleId) => {
     // 모듈을 고르면 그 속성 패널을 띄운다 — 벽을 고를 때와 같은 규칙.

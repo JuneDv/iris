@@ -19,6 +19,7 @@ import { SECTIONS } from '../core/lumber';
 import { JUNCTION_LABEL, MEMBER_LABEL, type Junction, type Member } from '../core/model/types';
 import { useApp } from './store';
 import type { Fixture } from '../core/framing/fixtures';
+import { cutAngles, hasNotch } from '../core/framing/profile';
 import {
   PART_LABEL,
   PART_SLOT,
@@ -28,6 +29,16 @@ import {
   type Palette,
   type PartGroup,
 } from './theme';
+
+import {
+  edgeGeometry,
+  geometryFor,
+  grownMatrix,
+  memberMatrix,
+  originMatrix,
+  profileKey,
+  S,
+} from './memberGeometry';
 
 /**
  * 3D 에서 스냅이 걸리는 거리 (mm).
@@ -46,9 +57,6 @@ const SNAP_LABEL_3D: Record<string, string> = {
   ALIGN_Y: '가로 정렬',
 };
 
-/** mm → scene 단위 (1 scene unit = 1 m) */
-const S = 0.001;
-
 const CORNER_DETAIL_LABEL: Record<string, string> = {
   THREE_STUD: '3-스터드 코너',
   CALIFORNIA: '캘리포니아 코너',
@@ -59,25 +67,6 @@ const CORNER_DETAIL_LABEL: Record<string, string> = {
   DOUBLE_STUD: '이중 스터드',
   LADDER_BLOCKING: '래더 블로킹',
 };
-
-function memberMatrix(m: Member): THREE.Matrix4 {
-  const axis = new THREE.Vector3(m.axis.x, m.axis.y, m.axis.z).normalize();
-  const fn = new THREE.Vector3(m.faceNormal.x, m.faceNormal.y, m.faceNormal.z).normalize();
-  const third = new THREE.Vector3().crossVectors(axis, fn).normalize();
-  const basis = new THREE.Matrix4().makeBasis(fn, third, axis);
-  const q = new THREE.Quaternion().setFromRotationMatrix(basis);
-  const sec = SECTIONS[m.section]!;
-  const pos = new THREE.Vector3(
-    (m.origin.x + axis.x * (m.length / 2)) * S,
-    (m.origin.y + axis.y * (m.length / 2)) * S,
-    (m.origin.z + axis.z * (m.length / 2)) * S,
-  );
-  return new THREE.Matrix4().compose(
-    pos,
-    q,
-    new THREE.Vector3(sec.b * S, sec.d * S, m.length * S),
-  );
-}
 
 interface BucketProps {
   members: Member[];
@@ -90,41 +79,94 @@ interface BucketProps {
   grow?: number;
 }
 
-const gPos = new THREE.Vector3();
-const gQuat = new THREE.Quaternion();
-const gScl = new THREE.Vector3();
-
 /**
- * 강조용으로 부재를 아주 살짝 부풀린다.
+ * 한 덩어리 — 같은 색·같은 옅기로 그리는 부재 묶음.
  *
- * 비율로 키우면 긴 부재가 길이방향으로도 그만큼 늘어난다.
- * 8m 깔도리를 2.5% 키우면 양 끝이 100mm 씩 삐져나와, 벽에 커서만 올려도
- * 깔도리가 벽 밖으로 튀어나온 것처럼 보였다.
- * 그래서 비율이 아니라 **일정한 두께(mm)** 만 사방으로 더한다.
+ * 재단이 없는 부재는 단위 정육면체 하나로 전부 그린다. 비스듬히 자르거나
+ * 따낸 부재는 윤곽이 같은 것끼리 다시 묶어 전용 형상으로 그린다 (한쪽
+ * 경사면 서까래는 모두 같은 윤곽이라 형상 하나로 끝난다).
  */
-function grownMatrix(m: Member, padMm: number): THREE.Matrix4 {
-  const mm = memberMatrix(m);
-  if (padMm <= 0) return mm;
-  mm.decompose(gPos, gQuat, gScl);
-  const pad = padMm * S * 2; // 양쪽으로 더해지므로 2배
-  gScl.set(
-    gScl.x + Math.sign(gScl.x || 1) * pad,
-    gScl.y + Math.sign(gScl.y || 1) * pad,
-    gScl.z + Math.sign(gScl.z || 1) * pad,
+function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 0 }: BucketProps): JSX.Element | null {
+  const groups = useMemo(() => {
+    const plain: Member[] = [];
+    const cut = new Map<string, Member[]>();
+    for (const m of members) {
+      if (!m.profile) {
+        plain.push(m);
+        continue;
+      }
+      const k = profileKey(m);
+      const list = cut.get(k);
+      if (list) list.push(m);
+      else cut.set(k, [m]);
+    }
+    return { plain, cut: [...cut.entries()] };
+  }, [members]);
+
+  if (members.length === 0) return null;
+
+  return (
+    <group>
+      {groups.plain.length > 0 && (
+        <MeshGroup
+          members={groups.plain}
+          matrixOf={(m) => grownMatrix(m, grow)}
+          color={color}
+          opacity={opacity}
+          onPick={onPick}
+          {...(onDown ? { onDown } : {})}
+          {...(onHover ? { onHover } : {})}
+        />
+      )}
+      {groups.cut.map(([key, list]) => (
+        <MeshGroup
+          key={key}
+          members={list}
+          geometry={geometryFor(list[0]!)}
+          /* 재단 형상은 실치수라 늘릴 수 없다 — 강조는 아주 살짝 비율로 키운다 */
+          matrixOf={(m) => originMatrix(m, grow > 0 ? 1 + grow / 400 : 1)}
+          color={color}
+          opacity={opacity}
+          onPick={onPick}
+          {...(onDown ? { onDown } : {})}
+          {...(onHover ? { onHover } : {})}
+        />
+      ))}
+    </group>
   );
-  return mm.compose(gPos, gQuat, gScl);
 }
 
-function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 0 }: BucketProps): JSX.Element | null {
+interface MeshGroupProps {
+  members: Member[];
+  matrixOf: (m: Member) => THREE.Matrix4;
+  /** 없으면 단위 정육면체를 쓴다 */
+  geometry?: THREE.BufferGeometry;
+  color: string;
+  opacity: number;
+  onPick: (id: string) => void;
+  onDown?: (id: string, point: THREE.Vector3) => void;
+  onHover?: (id: string | null) => void;
+}
+
+function MeshGroup({
+  members,
+  matrixOf,
+  geometry,
+  color,
+  opacity,
+  onPick,
+  onDown,
+  onHover,
+}: MeshGroupProps): JSX.Element | null {
   const ref = useRef<THREE.InstancedMesh>(null);
 
   useEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    members.forEach((m, i) => mesh.setMatrixAt(i, grownMatrix(m, grow)));
+    members.forEach((m, i) => mesh.setMatrixAt(i, matrixOf(m)));
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [members, grow]);
+  }, [members, matrixOf]);
 
   if (members.length === 0) return null;
 
@@ -137,7 +179,7 @@ function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 0 }: 
   return (
     <instancedMesh
       ref={ref}
-      args={[undefined, undefined, members.length]}
+      args={[geometry, undefined, members.length]}
       onClick={handle}
       onPointerDown={(e) => {
         // 오른쪽·가운데 버튼은 화면이동·궤도회전이다. 왼쪽만 끌기를 시작한다.
@@ -156,7 +198,7 @@ function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 0 }: 
       castShadow
       receiveShadow
     >
-      <boxGeometry args={[1, 1, 1]} />
+      {!geometry && <boxGeometry args={[1, 1, 1]} />}
       <meshStandardMaterial
         color={color}
         transparent={opacity < 1}
@@ -164,26 +206,70 @@ function Bucket({ members, color, opacity, onPick, onDown, onHover, grow = 0 }: 
         roughness={0.75}
         metalness={0}
         flatShading
+        /* 경계선이 면과 깊이를 다투지 않게 면을 아주 조금 뒤로 민다.
+           1 로는 비스듬히 볼 때 선이 면에 먹혀 군데군데 끊겼다. */
+        polygonOffset
+        polygonOffsetFactor={2}
+        polygonOffsetUnits={2}
       />
     </instancedMesh>
   );
 }
 
+/**
+ * 부재 경계선 — 자재끼리 맞닿아도 어디서 끊기는지 보이게 한다.
+ *
+ * 색만으로는 깔도리 두 겹, 모서리에 몰린 스터드, 장선과 테두리장선이 한
+ * 덩어리로 보였다. 선 하나로 합쳐 그리므로 부재가 수천 본이어도 가볍다.
+ */
+function MemberEdges({ members, color }: { members: Member[]; color: string }): JSX.Element | null {
+  const geom = useMemo(() => edgeGeometry(members), [members]);
+  useEffect(() => () => geom.dispose(), [geom]);
+  if (members.length === 0) return null;
+  return (
+    <lineSegments geometry={geom} renderOrder={2}>
+      <lineBasicMaterial color={color} transparent opacity={0.85} />
+    </lineSegments>
+  );
+}
+
 function Selected({ member, color }: { member: Member; color: string }): JSX.Element {
-  const mat = useMemo(() => memberMatrix(member), [member]);
+  // 재단된 부재는 전용 형상을 제자리에(origin 기준) 놓고, 직육면체는 늘려 쓴다
+  const mat = useMemo(
+    () => (member.profile ? originMatrix(member, 1.04) : memberMatrix(member)),
+    [member],
+  );
   const pos = useMemo(() => new THREE.Vector3().setFromMatrixPosition(mat), [mat]);
   const quat = useMemo(() => new THREE.Quaternion().setFromRotationMatrix(mat), [mat]);
   const scl = useMemo(() => new THREE.Vector3().setFromMatrixScale(mat), [mat]);
+  const geom = member.profile ? geometryFor(member) : undefined;
+  /** 이름표는 부재 가운데에 — origin 은 끝이라 글자가 멀리 떨어진다 */
+  const mid = useMemo(() => {
+    const ax = new THREE.Vector3(member.axis.x, member.axis.y, member.axis.z).normalize();
+    return new THREE.Vector3(
+      (member.origin.x + ax.x * (member.length / 2)) * S,
+      (member.origin.y + ax.y * (member.length / 2)) * S,
+      (member.origin.z + ax.z * (member.length / 2)) * S,
+    );
+  }, [member]);
+  const cuts = cutAngles(member);
   return (
     <group>
-      <mesh position={pos} quaternion={quat} scale={scl.clone().multiplyScalar(1.04)}>
-        <boxGeometry args={[1, 1, 1]} />
+      <mesh
+        position={pos}
+        quaternion={quat}
+        scale={member.profile ? scl : scl.clone().multiplyScalar(1.04)}
+        {...(geom ? { geometry: geom } : {})}
+      >
+        {!geom && <boxGeometry args={[1, 1, 1]} />}
         <meshStandardMaterial color={color} roughness={0.4} />
       </mesh>
-      <Html position={pos} center distanceFactor={14}>
+      <Html position={mid} center distanceFactor={14}>
         <div className="tag tag-selection">
           {MEMBER_LABEL[member.kind]} · {SECTIONS[member.section]!.nominal} ·{' '}
           {Math.round(member.length)}mm
+          {cuts.length > 0 && ` · 재단 ${cuts.map((c) => `${c.deg}°`).join('/')}`}
+          {hasNotch(member) && ' · 따냄'}
         </div>
       </Html>
     </group>
@@ -332,6 +418,8 @@ export function Viewer3D(): JSX.Element {
     toggleGroup,
     showJunctions,
     setShowJunctions,
+    showEdges,
+    setShowEdges,
     tool,
     settings,
     setSketchLive,
@@ -708,6 +796,8 @@ export function Viewer3D(): JSX.Element {
           />
         ))}
 
+        {showEdges && <MemberEdges members={visible} color={p.edge} />}
+
         {selected && <Selected member={selected} color={p.pick} />}
 
         {wallMembers.length > 0 && (
@@ -861,6 +951,14 @@ export function Viewer3D(): JSX.Element {
           onClick={() => toggleGroup('ROOF')}
         >
           {roofOn ? '지붕 숨기기' : '지붕 보이기'}
+        </button>
+        <button
+          type="button"
+          className={showEdges ? 'on' : ''}
+          onClick={() => setShowEdges(!showEdges)}
+          title="부재 경계선을 그립니다. 자재끼리 맞닿은 자리를 구분할 수 있습니다."
+        >
+          경계선
         </button>
         <button
           type="button"

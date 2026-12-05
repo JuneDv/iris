@@ -25,6 +25,7 @@ import type {
   JunctionMember,
   JunctionPreferences,
   Member,
+  Pt,
   WallSpec,
 } from '../model/types';
 import {
@@ -73,6 +74,15 @@ export interface WallEndAdjust {
   bottom: number;
   /** 상부 깔도리 겹별 연장량 mm. index 0 = 아래 겹 */
   top: number[];
+  /**
+   * 깔도리 끝면을 **연귀로 자를 방향** — 재단면이 평행해야 하는 평면 방향
+   * (보통 상대 벽의 축방향). 비워 두면 축에 직각으로 자른다.
+   *
+   * 자리(축방향 거리)는 위의 연장량이 쥔다. 두 값을 합치면 "중심선에서 이만큼
+   * 나간 자리를, 상대 벽면과 나란하게 자른다" 가 된다. 직각 모서리에서는
+   * 상대 벽 축이 제 축에 직각이라 결과가 직각 재단과 같다.
+   */
+  cutDir?: Pt;
 }
 export interface WallAdjust {
   start: WallEndAdjust;
@@ -106,6 +116,40 @@ function emptyAdjust(topPlies: number): WallAdjust {
     end: { bottom: 0, top: Array.from({ length: topPlies }, () => 0) },
   };
 }
+/**
+ * 두 벽이 비스듬히 만날 때 벽 축을 따라 재는 거리들.
+ *
+ * CNC 로 연귀 재단을 하므로 깔도리는 상대 **벽면**까지 가면 된다. 그 자리는
+ * 중심선 기준 `상대두께/2 ÷ sinθ` 다. 반면 스터드·못받이는 끝면을 축에 직각으로
+ * 두므로(세로부재라 연귀로 담을 수 없다) 비스듬히 차지하는 몫까지 봐야 한다.
+ *
+ *   face()   연귀 재단한 깔도리 끝 — 상대 벽면이 중심선을 지나는 자리
+ *   clear()  직각 끝면이 상대 벽 띠를 **완전히 벗어나는** 거리 (맞댐쪽)
+ *   inside() 직각 끝면이 연귀 끝면 **안쪽에 완전히 드는** 거리 (관통쪽)
+ *
+ * 직각(θ=90°)에서는 |cos| = 0 이라 셋이 모두 `상대두께/2` 로 같아진다.
+ */
+function meetGeometry(
+  uSelf: Pt,
+  uOther: Pt,
+): {
+  face: (thOther: number) => number;
+  clear: (thOther: number, thSelf: number) => number;
+  inside: (thOther: number, thSelf: number) => number;
+  sinDeg: number;
+} {
+  const sn = Math.abs(uSelf.x * uOther.y - uSelf.y * uOther.x);
+  const cs = Math.abs(uSelf.x * uOther.x + uSelf.y * uOther.y);
+  // 거의 일직선이면 1/sin 이 발산한다 — 그 경우는 SPLICE 로 잡히지만 보호해 둔다
+  const sinA = Math.max(sn, 0.1);
+  return {
+    face: (thOther) => thOther / 2 / sinA,
+    clear: (thOther, thSelf) => (thOther / 2 + (thSelf / 2) * cs) / sinA,
+    inside: (thOther, thSelf) => Math.max((thOther / 2 - (thSelf / 2) * cs) / sinA, 0),
+    sinDeg: sn,
+  };
+}
+
 /** 길이가 긴 벽을 관통(primary)으로 삼는다. 같으면 id 순. */
 function pickPrimary(a: WallSpec, b: WallSpec): [WallSpec, WallSpec] {
   const la = wallLength(a);
@@ -251,29 +295,33 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
          *
          * 직각에서는 |cos| = 0, sin = 1 이라 예전 값과 정확히 같다.
          */
-        const ang = ((j.angleDeg ?? 90) * Math.PI) / 180;
-        // 거의 일직선이면 1/sin 이 발산한다 — 그 경우는 SPLICE 로 잡히지만 보호해 둔다
-        const sinA = Math.max(Math.abs(Math.sin(ang)), 0.1);
-        const absCos = Math.abs(Math.cos(ang));
-        const reach = (thSelf: number, thOther: number): number =>
-          (thOther / 2 + (thSelf / 2) * absCos) / sinA;
-        const reachP = reach(thP, thS); // P 가 S 를 지나려면
-        const reachS = reach(thS, thP); // S 가 P 에 맞대려면
+        const dirPw = wallDirection(P);
+        const dirSw = wallDirection(S);
+        const g = meetGeometry(dirPw, dirSw);
+        /** 연귀 재단한 깔도리 끝 — P 는 S 의 벽면까지, S 는 P 의 벽면까지 */
+        const faceP = g.face(thS);
+        const faceS = g.face(thP);
+        /** 세로부재(직각 끝면) 자리 */
+        const studP = g.inside(thS, thP); // 관통쪽: 연귀 끝면 안으로
+        const studS = g.clear(thP, thS); // 맞댐쪽: 상대 띠 바깥으로
         // 깔도리: 하부 + 상부 아래겹은 P 가 관통, S 가 맞댐.
         //         상부 위겹은 반대로 겹쳐 물려 수평 연속성을 만든다.
+        // 끝면은 상대 벽면과 나란히 연귀로 자른다 (직각이면 직각 재단과 같다).
         const aP = adjustOf(P.id, endP.at);
         const aS = adjustOf(S.id, endS.at);
-        aP.bottom = reachP;
-        aS.bottom = -reachS;
+        aP.bottom = faceP;
+        aS.bottom = -faceS;
+        aP.cutDir = dirSw;
+        aS.cutDir = dirPw;
         for (let ply = 0; ply < topPlies; ply++) {
           const pRunsThrough = ply % 2 === 0;
-          aP.top[ply] = pRunsThrough ? reachP : -reachP;
-          aS.top[ply] = pRunsThrough ? -reachS : reachS;
+          aP.top[ply] = pRunsThrough ? faceP : -faceP;
+          aS.top[ply] = pRunsThrough ? -faceS : faceS;
         }
         const detail: CornerDetail = prefs.corner;
         j.detail = detail;
-        placeEndStuds(P, endP.at, reachP, j.id, endStudPlies(P));
-        placeEndStuds(S, endS.at, -reachS, j.id, endStudPlies(S));
+        placeEndStuds(P, endP.at, studP, j.id, endStudPlies(P));
+        placeEndStuds(S, endS.at, -studS, j.id, endStudPlies(S));
         // 못받이 부재 — P 벽 안쪽, S 벽 내부 마감면을 받친다
         if (detail === 'BUILT_UP_POST') {
           // 사내 모듈러 표준 — 단부 스터드와 못받이를 3겹 조립 기둥 하나로 겸한다.
@@ -337,7 +385,7 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
           // 바깥면을 맞춰 바로 안쪽에 세운다.
           // (전에는 부호가 반대라 S 의 바깥면, 곧 P 의 단부 스터드와 같은
           //  자리에 겹쳐 세워져 부재끼리 물리적으로 충돌했다.)
-          const station = s0P + sgnP * (reachP + nb / 2);
+          const station = s0P + sgnP * (g.clear(thS, thP) + nb / 2);
           // 횡방향 오프셋: 캘리포니아 코너는 P 벽 외부면에 붙인다
           let offset = 0;
           if (detail === 'CALIFORNIA') {
@@ -393,15 +441,18 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
         const endS = ends[0]!;
         const thT = wallThickness(T);
         const midS = mids.find((m) => m.wallId === T.id)!;
-        // 가지벽 깔도리는 관통벽에 맞댄다
-        const aS = adjustOf(S.id, endS.at);
-        aS.bottom = -thT / 2;
-        for (let ply = 0; ply < topPlies; ply++) aS.top[ply] = -thT / 2;
-        const detail: TeeDetail = prefs.tee;
-        j.detail = detail;
-        placeEndStuds(S, endS.at, -thT / 2, j.id, endStudPlies(S));
         const dirT = wallDirection(T);
         const thS = wallThickness(S);
+        // 가지벽 깔도리는 관통벽면에 맞대고, 끝면을 관통벽과 나란히 연귀로 자른다.
+        // 비스듬히 붙는 T 교차에서는 직각 재단으로는 벽면에 닿지 않는다.
+        const gT = meetGeometry(wallDirection(S), dirT);
+        const aS = adjustOf(S.id, endS.at);
+        aS.bottom = -gT.face(thT);
+        aS.cutDir = dirT;
+        for (let ply = 0; ply < topPlies; ply++) aS.top[ply] = -gT.face(thT);
+        const detail: TeeDetail = prefs.tee;
+        j.detail = detail;
+        placeEndStuds(S, endS.at, -gT.clear(thT, thS), j.id, endStudPlies(S));
         const plateB = plateThickness(T.studSection);
         const zBottom = ctx.zBase + plateB * WALL.bottomPlatePlies.value;
         const studLen =

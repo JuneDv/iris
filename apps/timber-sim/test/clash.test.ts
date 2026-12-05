@@ -257,6 +257,22 @@ describe('어떤 평면을 그려도 부재가 겹치지 않는다', () => {
     expect(show(cs)).toBe('');
   });
 
+  it('오각형 — 사재 모서리 둘 (박공 모서리)', () => {
+    // 이 평면이 `layoutStations` 를 고치게 했다. 사재 벽은 길이가 간격의
+    // 배수로 딱 맞지 않아, 마지막 장선을 끝에 **더** 놓으면 바로 앞 장선과
+    // 두께 안에서 겹쳤다. 되돌아가지 않게 붙잡아 둔다.
+    const cs = clashesOf(
+      plan((s) => {
+        s = E(s, 0, 0, 5000, 0);
+        s = E(s, 5000, 0, 5000, 3000);
+        s = E(s, 5000, 3000, 2500, 4500);
+        s = E(s, 2500, 4500, 0, 3000);
+        return E(s, 0, 3000, 0, 0);
+      }),
+    );
+    expect(show(cs)).toBe('');
+  });
+
   it('아주 작은 방 (2400×2400) 에서도', () => {
     expect(show(clashesOf(rect(2400, 2400)))).toBe('');
   });
@@ -283,14 +299,14 @@ describe('어떤 평면을 그려도 부재가 겹치지 않는다', () => {
   });
 
   it('물매가 너무 완만하면 겹친다고 넘어가지 않고 까닭을 댄다', () => {
-    // 2×8 천장장선 + 2×8 용마루판이면 스팬 절반 1800 에서 물매 0.2 로는
-    // 올림 높이 360mm — 둘(184+184=368)이 들어갈 자리가 없다.
+    // 2×12 서까래를 물매 0.1 로 눕히면, 용마루판 밑면이 천장장선 윗면보다
+    // 낮아진다 — 지을 수 없는 지붕이다. 기하를 억지로 맞추지 않고 까닭을 댄다.
     const spec = buildSpec({
       ...DEFAULT_SETTINGS,
       ...FULL,
-      pitch: 0.2,
-      rafterSection: '2x8',
-      sketch: rect(5400, 3600),
+      pitch: 0.1,
+      rafterSection: '2x12',
+      sketch: rect(3000, 2400),
     });
     const f = runDesign(spec).framing;
     const w = f.warnings.find((x) => x.includes('용마루판 밑면'));
@@ -298,6 +314,19 @@ describe('어떤 평면을 그려도 부재가 겹치지 않는다', () => {
     expect(w).toContain('트러스');
     // 경고만 하고 넘어가지 않는다 — 검토에서도 NG 로 잡힌다
     expect(f.clashes.length).toBeGreaterThan(0);
+  });
+
+  it('걸 수 없는 칼라타이는 비슷하게 그려 두지 않고 뺀다', () => {
+    const spec = buildSpec({
+      ...DEFAULT_SETTINGS,
+      ...FULL,
+      pitch: 0.1,
+      rafterSection: '2x10',
+      sketch: rect(2800, 2400),
+    });
+    const f = runDesign(spec).framing;
+    expect(f.members.some((m) => m.kind === 'COLLAR_TIE')).toBe(false);
+    expect(f.warnings.find((x) => x.includes('칼라타이를 걸 자리가 없다'))).toBeTruthy();
   });
 
   it('스터드 단면·간격을 바꿔 가며', () => {

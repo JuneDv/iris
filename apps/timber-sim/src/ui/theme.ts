@@ -34,6 +34,11 @@ export interface Palette {
   selection: string;
   /** 고른 것을 3D·평면에서 확실히 구분하는 색. 벽체·바닥·지붕 3색과 겹치지 않는다. */
   pick: string;
+  /**
+   * 3D 부재 경계선 — 자재끼리 맞닿아 있으면 색만으로는 어디서 끊기는지
+   * 알 수 없다. 부재색 위에서 또렷하되 도면처럼 과하지 않은 세기로 둔다.
+   */
+  edge: string;
 }
 
 export const LIGHT: Palette = {
@@ -50,6 +55,7 @@ export const LIGHT: Palette = {
   barTrack: '#efefef',
   selection: '#6a4ce2',
   pick: '#d6219e',
+  edge: '#241f18',
 };
 
 export const DARK: Palette = {
@@ -66,6 +72,7 @@ export const DARK: Palette = {
   barTrack: '#2e2e2e',
   selection: '#9887ef',
   pick: '#ff61c3',
+  edge: '#090806',
 };
 
 export const palette = (mode: ThemeMode): Palette => (mode === 'dark' ? DARK : LIGHT);

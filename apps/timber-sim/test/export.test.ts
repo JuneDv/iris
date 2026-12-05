@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { runDesign } from '../src/core/pipeline';
 import { buildSpec, DEFAULT_SETTINGS } from '../src/data/settings';
-import { exportIfc, ifcGuid, ifcSummary } from '../src/core/export/ifc';
+import { exportIfc, ifcCutExtrusion, ifcGuid, ifcSummary } from '../src/core/export/ifc';
+import { ccw, hasNotch, tidyPoly } from '../src/core/framing/profile';
+import { SECTIONS } from '../src/core/lumber';
 import { buildDrawingSet, cutList, drawingsHtml, SCALES } from '../src/core/export/drawings';
 
 const moduleDesign = () =>
@@ -240,5 +242,80 @@ describe('도면번호', () => {
 
   it('표제란의 도면번호와 목록의 도면번호가 같다', () => {
     for (const s of sheets) expect(s.svg).toContain(`도면번호 ${s.sheetNo}`);
+  });
+});
+
+describe('IFC — 비스듬히 자른 부재', () => {
+  const d = runDesign(
+    buildSpec({
+      ...DEFAULT_SETTINGS,
+      roofKind: 'GABLE',
+      pitch: 0.5,
+      rafterSection: '2x8',
+    }),
+  );
+  const cut = d.framing.members.filter((m) => m.profile);
+
+  it('맞배지붕이면 재단된 부재가 생긴다', () => {
+    expect(cut.length).toBeGreaterThan(0);
+    expect(cut.some((m) => m.kind === 'RAFTER' && hasNotch(m))).toBe(true);
+  });
+
+  it('재단된 부재는 윤곽 압출로, 나머지는 직사각 단면으로 나간다', () => {
+    const ifc = exportIfc(d.spec, d.framing);
+    const arb = (ifc.match(/=IFCARBITRARYCLOSEDPROFILEDEF\(/g) ?? []).length;
+    const rect = (ifc.match(/=IFCRECTANGLEPROFILEDEF\(/g) ?? []).length;
+    expect(arb).toBe(cut.length);
+    expect(rect).toBe(d.framing.members.length - cut.length);
+    // 닫힌 윤곽이어야 한다 — IfcPolyline 의 첫 점과 끝 점이 같다
+    expect(ifc).toContain('IFCPOLYLINE(');
+  });
+
+  /**
+   * IFC 배치를 그대로 되짚어 부재 지역좌표를 복원한다.
+   *
+   * `IfcAxis2Placement3D(origin, Axis, RefDirection)` 에서 X' = RefDirection,
+   * Z' = Axis, Y' = Z' × X' 이고, 윤곽 점 (x, y) 는
+   * origin + x·X' + y·Y' 에 놓인다. 여기에 압출 방향으로 0 ~ depth 를 더한
+   * 것이 부재 지역좌표다. 그것이 우리 윤곽과 같은 자리를 가리켜야 한다.
+   */
+  it('IFC 로 내보낸 윤곽이 부재 형상과 같은 자리를 가리킨다', () => {
+    for (const m of cut.slice(0, 8)) {
+      const ex = ifcCutExtrusion(m)!;
+      const sec = SECTIONS[m.section]!;
+      const cr = (a: number[], b: number[]): number[] => [
+        a[1]! * b[2]! - a[2]! * b[1]!,
+        a[2]! * b[0]! - a[0]! * b[2]!,
+        a[0]! * b[1]! - a[1]! * b[0]!,
+      ];
+      const yAxis = cr(ex.axis, ex.ref);
+      // 되짚은 지역좌표 (X = 두께 b, Y = 춤 d, Z = 축방향)
+      const got = ex.pts.map((q) =>
+        [0, 1, 2].map(
+          (i) => ex.origin[i]! + q.x * ex.ref[i]! + q.y * yAxis[i]!,
+        ),
+      );
+      // 우리 윤곽에서 기대하는 자리 — 압출 시작면(−두께/2)
+      const alongB = m.profile!.extrude === 'B';
+      const want = tidyPoly(ccw(m.profile!.outline)).map((q) =>
+        alongB ? [-sec.b / 2, q.y, q.x] : [q.y, -sec.d / 2, q.x],
+      );
+      // 차례는 뒤집혔을 수 있으므로 점 집합으로 견준다
+      const key = (p: number[]): string => p.map((v) => Math.round(v * 100)).join(',');
+      expect(new Set(got.map(key))).toEqual(new Set(want.map(key)));
+      // 압출 길이는 단면 한 변이다
+      expect(ex.depth).toBeCloseTo(alongB ? sec.b : sec.d, 6);
+    }
+  });
+
+  it('재단 목록에 각도와 따냄이 적힌다', () => {
+    const rows = cutList(d.framing.members);
+    const rafter = rows.find((r) => r.kind === '서까래');
+    expect(rafter).toBeTruthy();
+    // 물매 0.5 → 플럼컷은 축 직각면에서 atan(0.5) = 26.6°
+    expect(rafter!.cut).toContain('26.6°');
+    expect(rafter!.notch).toBe('버드마우스');
+    const stud = rows.find((r) => r.kind === '스터드');
+    expect(stud!.cut).toBe('직각');
   });
 });

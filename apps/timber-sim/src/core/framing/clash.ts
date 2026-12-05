@@ -13,6 +13,7 @@
  */
 import { SECTIONS } from '../lumber';
 import type { Member, Vec3 } from '../model/types';
+import { type ConvexPart, memberParts } from './profile';
 
 /** 이만큼까지는 맞댄 것으로 본다 (mm) */
 const TOL = 1;
@@ -131,6 +132,65 @@ function penetration(A: Obb, B: Obb): number {
 }
 
 /**
+ * 볼록 조각끼리의 분리축 정리 — 재단된 부재를 **정확히** 본다.
+ *
+ * 비스듬히 자르거나 따낸 부재는 직육면체가 아니라서 위의 OBB 식을 쓸 수
+ * 없다. 조각(삼각 각기둥)의 꼭짓점을 후보축에 모두 투사해 본다. 후보축은
+ * 두 조각의 면 법선과 모서리 외적이다.
+ */
+function convexDepth(A: ConvexPart, B: ConvexPart): number {
+  let min = Infinity;
+  /** 이 축이 둘을 갈라놓으면 true */
+  const separated = (ax: Vec3): boolean => {
+    const L = Math.hypot(ax.x, ax.y, ax.z);
+    if (L < 1e-9) return false;
+    const nx = ax.x / L;
+    const ny = ax.y / L;
+    const nz = ax.z / L;
+    let a0 = Infinity;
+    let a1 = -Infinity;
+    let b0 = Infinity;
+    let b1 = -Infinity;
+    for (const v of A.verts) {
+      const t = v.x * nx + v.y * ny + v.z * nz;
+      if (t < a0) a0 = t;
+      if (t > a1) a1 = t;
+    }
+    for (const v of B.verts) {
+      const t = v.x * nx + v.y * ny + v.z * nz;
+      if (t < b0) b0 = t;
+      if (t > b1) b1 = t;
+    }
+    const gap = Math.max(b0 - a1, a0 - b1);
+    if (gap > -TOL) return true;
+    if (-gap < min) min = -gap;
+    return false;
+  };
+  for (const f of A.faces) if (separated(f)) return 0;
+  for (const f of B.faces) if (separated(f)) return 0;
+  for (const e of A.edges) {
+    for (const g of B.edges) {
+      const c = cross(e, g);
+      if (Math.hypot(c.x, c.y, c.z) < 1e-6) continue;
+      if (separated(c)) return 0;
+    }
+  }
+  return Number.isFinite(min) ? min : 0;
+}
+
+/** 조각끼리 가장 깊이 파고든 값 — 하나도 안 겹치면 0 */
+function partsDepth(A: ConvexPart[], B: ConvexPart[]): number {
+  let best = 0;
+  for (const a of A) {
+    for (const b of B) {
+      const d = convexDepth(a, b);
+      if (d > best) best = d;
+    }
+  }
+  return best;
+}
+
+/**
  * 서로 부피를 나눠 가진 부재 짝을 모두 찾는다.
  *
  * 부재가 수천 개여도 쓸 수 있도록, 먼저 x 축으로 훑어(sweep) 겹칠 수 없는
@@ -140,8 +200,17 @@ function penetration(A: Obb, B: Obb): number {
  */
 export function findClashes(members: Member[], limit = 50): Clash[] {
   const boxes = members.map(memberBox);
-  const items = members.map((m, i) => ({ m, o: boxes[i]!, bb: aabb(boxes[i]!) }));
+  const items = members.map((m, i) => ({
+    m,
+    o: boxes[i]!,
+    bb: aabb(boxes[i]!),
+    cut: m.profile != null,
+    /** 재단된 부재만 쪼갠다 — 필요할 때 한 번만 */
+    parts: null as ConvexPart[] | null,
+  }));
   items.sort((p, q) => p.bb.lo.x - q.bb.lo.x);
+  const partsOf = (it: (typeof items)[number]): ConvexPart[] =>
+    (it.parts ??= memberParts(it.m));
 
   const out: Clash[] = [];
   for (let i = 0; i < items.length; i++) {
@@ -158,7 +227,11 @@ export function findClashes(members: Member[], limit = 50): Clash[] {
       ) {
         continue;
       }
-      const depth = penetration(a.o, b.o);
+      // 재단 전 직육면체끼리 안 닿으면 재단 뒤에도 안 닿는다 — 먼저 걸러낸다
+      let depth = penetration(a.o, b.o);
+      if (depth > 0 && (a.cut || b.cut)) {
+        depth = partsDepth(partsOf(a), partsOf(b));
+      }
       if (depth > 0) {
         out.push({ a: a.m, b: b.m, depth });
         if (out.length >= limit) return out;

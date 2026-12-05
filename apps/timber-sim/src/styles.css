@@ -218,6 +218,8 @@ button.on { background: var(--series-1); border-color: var(--series-1); color: #
 .tile-head { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--text-secondary); }
 .tile strong { font-size: 18px; line-height: 1.1; }
 .tile em { font-style: normal; font-size: 10.5px; color: var(--text-secondary); }
+/* 숫자 밑에 한 줄 더 — 총 체적의 재단 손실처럼 값의 단서가 되는 말 */
+.tile-sub { display: block; font-size: 10px; color: var(--text-secondary); margin-top: 2px; }
 
 .chip {
   display: inline-flex;

@@ -158,10 +158,23 @@ export function BomPanel(): JSX.Element {
   return (
     <div className="panel-body">
       <div className="tiles">
-        <div className="tile">
+        <div
+          className="tile"
+          title="사 와야 할 체적 (재단 전 단면 × 길이). 괄호는 비스듬한 재단·따냄으로 떨어진 몫이다."
+        >
           <div className="tile-head">총 체적</div>
           <strong>{bom.totalVolumeM3.toFixed(2)}</strong>
           <em>m³</em>
+          {bom.totalVolumeM3 - bom.totalNetVolumeM3 > 0.0005 && (
+            <span className="tile-sub">
+              재단 손실{' '}
+              {(
+                ((bom.totalVolumeM3 - bom.totalNetVolumeM3) / bom.totalVolumeM3) *
+                100
+              ).toFixed(1)}
+              %
+            </span>
+          )}
         </div>
         <div className="tile">
           <div className="tile-head">총 중량</div>

@@ -21,7 +21,7 @@ import { buildLadderBlocks, planJunctions } from './junction';
 import { aabb, findClashes, memberBox, type Clash } from './clash';
 import { generateWallFraming } from './wall';
 import { generateFloorFraming } from './floor';
-import { generateRoofFraming } from './roof';
+import { generateRoofFraming, type EaveBearing } from './roof';
 import { storeyFixtures, type Fixture } from './fixtures';
 
 export interface StoreyFraming {
@@ -196,7 +196,7 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
      * 벽 두께의 절반이 보통이지만, 사재 모서리에서는 깔도리가 그보다 더
      * 뻗는다. 이미 만들어 둔 부재에서 바로 재는 쪽이 어긋날 일이 없다.
      */
-    const eaveBearingOf = (ws: WallSpec[]): number => {
+    const eaveBearingOf = (ws: WallSpec[]): EaveBearing => {
       const bnd = planBounds(ws);
       const want = new Set(ws.map((w) => w.id));
       let out = 0;
@@ -212,8 +212,18 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
           bb.hi.y - bnd.maxY,
         );
       }
+      const maxTh = ws.reduce((m, w) => Math.max(m, wallThickness(w)), 0);
       // 깔도리를 못 찾았으면 벽 두께의 절반으로 둔다
-      return out > 0 ? out : ws.reduce((m, w) => Math.max(m, wallThickness(w)), 0) / 2;
+      const outward = out > 0 ? out : maxTh / 2;
+      /**
+       * 자리받침이 놓일 깔도리 윗면 폭.
+       *
+       * 바깥면까지의 거리를 두 배 하면 보통 벽 두께 그대로다. 사재 모서리에서는
+       * 깔도리가 더 뻗어 이 값이 실제보다 커지는데, 자리받침이 길어지면 서까래가
+       * 그만큼 더 내려앉을 뿐 깔도리를 파고들지는 않는다 (따낸 자리는 비어 있다).
+       * 지지길이만 실제보다 넉넉히 잡히므로 경고 쪽에서만 아쉽다.
+       */
+      return { outward, plateWidth: out > 0 ? 2 * out : maxTh };
     };
 
     if (spec.roofByUnit) {

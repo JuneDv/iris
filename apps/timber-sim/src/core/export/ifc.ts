@@ -9,7 +9,9 @@
  *   부재는 IfcMember / IfcBeam / IfcColumn 으로 구분해 내보낸다.
  *
  * 형상
- *   각 부재는 IfcRectangleProfileDef 를 부재 축방향으로 밀어낸 IfcExtrudedAreaSolid.
+ *   재단 없는 부재는 IfcRectangleProfileDef 를 축방향으로 밀어낸 IfcExtrudedAreaSolid.
+ *   비스듬히 자르거나 따낸 부재는 IfcArbitraryClosedProfileDef(윤곽)를 단면의 한
+ *   방향으로 밀어낸다 — 버드마우스 같은 오목 형상까지 그대로 들어간다.
  *   부재 로컬좌표계는 Z = 부재 축, X = 두께(b) 방향으로 잡는다.
  *   따라서 프로파일 XDim = b, YDim = d 이고 밀어낸 깊이 = 부재 길이다.
  *
@@ -22,6 +24,7 @@ import type { BuildingSpec, Member, MemberKind } from '../model/types';
 import { MEMBER_LABEL } from '../model/types';
 import type { BuildingFraming } from '../framing/generate';
 import { audit } from '../kds/code-data';
+import { ccw, tidyPoly } from '../framing/profile';
 
 const B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
 
@@ -90,6 +93,53 @@ function entityOf(kind: MemberKind, axisZ: number): string {
     default:
       return vertical ? 'IFCMEMBER' : 'IFCBEAM';
   }
+}
+
+/**
+ * 재단 윤곽을 IFC 압출면 배치로 옮긴다.
+ *
+ * 부재 지역좌표는 X = 두께(b), Y = 춤(d), Z = 축방향이다. 우리 윤곽은
+ * **단면의 한 축 방향으로** 곧게 관통하므로, 압출축(배치의 Z')을 그 축에
+ * 두고 기준축(X')을 부재 축에 두면 그대로 들어간다.
+ *
+ * IFC 의 `IfcAxis2Placement3D(origin, Axis, RefDirection)` 에서
+ * X' = RefDirection, Z' = Axis, Y' = Z' × X' 다. 그래서
+ *
+ *   extrude 'B' → Z' = (1,0,0), X' = (0,0,1) ⇒ Y' = (0,−1,0)
+ *                 Y' 이 춤의 **반대**라 윤곽의 y 를 뒤집는다. 뒤집으면 감김이
+ *                 시계방향이 되므로 점 차례도 되돌려 반시계로 맞춘다
+ *                 (IFC 는 바깥 윤곽이 반시계여야 한다).
+ *   extrude 'D' → Z' = (0,1,0), X' = (0,0,1) ⇒ Y' = (1,0,0) = 두께 방향 그대로
+ *
+ * 압출은 배치 원점에서 +Z' 로 두께만큼 가므로, 원점을 −두께/2 에 둬 단면
+ * 가운데를 맞춘다.
+ */
+export function ifcCutExtrusion(m: Member): {
+  /** 압출면(2D) 윤곽 — 반시계, 닫는 점은 뺀 상태 */
+  pts: { x: number; y: number }[];
+  /** 배치 원점 (부재 지역좌표) */
+  origin: [number, number, number];
+  /** 배치 Axis = 압출축 */
+  axis: [number, number, number];
+  /** 배치 RefDirection */
+  ref: [number, number, number];
+  /** 압출 길이 */
+  depth: number;
+} | null {
+  if (!m.profile) return null;
+  const sec = SECTIONS[m.section];
+  if (!sec) return null;
+  const alongB = m.profile.extrude === 'B';
+  const depth = alongB ? sec.b : sec.d;
+  const poly = tidyPoly(ccw(m.profile.outline));
+  const pts = alongB ? [...poly].reverse().map((q) => ({ x: q.x, y: -q.y })) : poly;
+  return {
+    pts,
+    origin: alongB ? [-depth / 2, 0, 0] : [0, -depth / 2, 0],
+    axis: alongB ? [1, 0, 0] : [0, 1, 0],
+    ref: [0, 0, 1],
+    depth,
+  };
 }
 
 /** IFC PredefinedType */
@@ -252,20 +302,52 @@ export function exportIfc(
     const place3d = s.add(`IFCAXIS2PLACEMENT3D(#${loc},#${az},#${ax})`);
     const objPl = s.add(`IFCLOCALPLACEMENT(#${parentPl},#${place3d})`);
 
-    const p2 = s.add('IFCCARTESIANPOINT((0.,0.))');
-    const d2 = s.add('IFCDIRECTION((1.,0.))');
-    const place2d = s.add(`IFCAXIS2PLACEMENT2D(#${p2},#${d2})`);
-    const profile = s.add(
-      `IFCRECTANGLEPROFILEDEF(.AREA.,${str(sec.nominal)},#${place2d},${m3(sec.b)},${m3(
-        sec.d,
-      )})`,
-    );
-    const extrudeOrigin = s.add('IFCCARTESIANPOINT((0.,0.,0.))');
-    const extrudeAxis = s.add(`IFCAXIS2PLACEMENT3D(#${extrudeOrigin},$,$)`);
-    const extrudeDir = s.add('IFCDIRECTION((0.,0.,1.))');
-    const solid = s.add(
-      `IFCEXTRUDEDAREASOLID(#${profile},#${extrudeAxis},#${extrudeDir},${m3(mem.length)})`,
-    );
+    /**
+     * 재단이 없으면 단면 직사각형을 축방향으로 밀어낸다 (IFC 에서 가장 가벼운
+     * 표현이고, 받는 쪽이 단면 치수를 그대로 읽는다).
+     *
+     * 비스듬히 자르거나 따낸 부재는 윤곽을 **단면의 한 방향으로** 밀어낸다.
+     * 축방향 압출로는 버드마우스 같은 오목 형상을 담을 수 없는데, 우리 윤곽은
+     * 이미 그 방향으로 곧게 관통하므로 압출축만 바꾸면 그대로 들어간다.
+     */
+    let solid: number;
+    if (!mem.profile) {
+      const p2 = s.add('IFCCARTESIANPOINT((0.,0.))');
+      const d2 = s.add('IFCDIRECTION((1.,0.))');
+      const place2d = s.add(`IFCAXIS2PLACEMENT2D(#${p2},#${d2})`);
+      const profile = s.add(
+        `IFCRECTANGLEPROFILEDEF(.AREA.,${str(sec.nominal)},#${place2d},${m3(sec.b)},${m3(
+          sec.d,
+        )})`,
+      );
+      const extrudeOrigin = s.add('IFCCARTESIANPOINT((0.,0.,0.))');
+      const extrudeAxis = s.add(`IFCAXIS2PLACEMENT3D(#${extrudeOrigin},$,$)`);
+      const extrudeDir = s.add('IFCDIRECTION((0.,0.,1.))');
+      solid = s.add(
+        `IFCEXTRUDEDAREASOLID(#${profile},#${extrudeAxis},#${extrudeDir},${m3(mem.length)})`,
+      );
+    } else {
+      const ex = ifcCutExtrusion(mem)!;
+      const ids = [...ex.pts, ex.pts[0]!].map((q) =>
+        s.add(`IFCCARTESIANPOINT((${m3(q.x)},${m3(q.y)}))`),
+      );
+      const line = s.add(`IFCPOLYLINE((${ids.map((i) => `#${i}`).join(',')}))`);
+      const profile = s.add(
+        `IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,${str(`${sec.nominal} 재단`)},#${line})`,
+      );
+      const extrudeOrigin = s.add(
+        `IFCCARTESIANPOINT((${ex.origin.map((v) => m3(v)).join(',')}))`,
+      );
+      const axisDir = s.add(`IFCDIRECTION((${ex.axis.map((v) => num(v)).join(',')}))`);
+      const refDir = s.add(`IFCDIRECTION((${ex.ref.map((v) => num(v)).join(',')}))`);
+      const extrudeAxis = s.add(
+        `IFCAXIS2PLACEMENT3D(#${extrudeOrigin},#${axisDir},#${refDir})`,
+      );
+      const extrudeDir = s.add('IFCDIRECTION((0.,0.,1.))');
+      solid = s.add(
+        `IFCEXTRUDEDAREASOLID(#${profile},#${extrudeAxis},#${extrudeDir},${m3(ex.depth)})`,
+      );
+    }
     const shapeRep = s.add(
       `IFCSHAPEREPRESENTATION(#${bodyCtx},${str('Body')},${str('SweptSolid')},(#${solid}))`,
     );

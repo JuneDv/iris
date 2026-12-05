@@ -10,6 +10,7 @@ import { SECTIONS, SPECIES_DESIGN_VALUES, STOCK_LENGTHS_MM, type SectionId } fro
 import type { BuildingSpec, Member, MemberKind } from './model/types';
 import { MEMBER_LABEL } from './model/types';
 import { wallLength } from './model/geometry';
+import { memberVolume } from './framing/profile';
 import { planBounds } from './model/plan';
 
 /** 구조용 목질판재 1장 규격 mm */
@@ -89,7 +90,14 @@ export interface LumberLine {
   stockLength: number | null;
   stockCount: number;
   wastePercent: number;
+  /** 사 와야 할 체적 — 재단 전 단면 × 길이 */
   volumeM3: number;
+  /**
+   * 실제로 벽에 붙는 체적 — 비스듬히 자르거나 따낸 몫을 뺀 값.
+   *
+   * 정척 조합·구매는 재단 전 길이로 해야 맞지만, 자중과 톱밥(손실)은 이쪽이다.
+   */
+  netVolumeM3: number;
   weightKg: number;
   /** 정척보다 긴 부재(이어붙이기 필요) */
   oversized: { id: string; kind: MemberKind; length: number }[];
@@ -126,6 +134,8 @@ export interface Bom {
   sheathing: SheathingLine[];
   nails: NailLine[];
   totalVolumeM3: number;
+  /** 재단 뒤 실제 체적 — 비스듬한 재단·따냄으로 떨어진 몫을 뺀 값 */
+  totalNetVolumeM3: number;
   totalWeightKg: number;
   totalStockPieces: number;
   warnings: string[];
@@ -158,6 +168,7 @@ export function computeBom(spec: BuildingSpec, members: Member[]): Bom {
 
   const lumber: LumberLine[] = [];
   let totalVolume = 0;
+  let totalNetVolume = 0;
   let totalWeight = 0;
   let totalStockPieces = 0;
 
@@ -185,9 +196,12 @@ export function computeBom(spec: BuildingSpec, members: Member[]): Bom {
     const pack = optimizeStock(fitting);
     const totalLength = list.reduce((s, m) => s + m.length, 0);
     const volume = (sec.b * sec.d * totalLength) / 1e9; // m^3
-    const weight = volume * density;
+    const netVolume = list.reduce((s, m) => s + memberVolume(m), 0) / 1e9;
+    // 자중은 실제로 붙는 몫으로 센다
+    const weight = netVolume * density;
 
     totalVolume += volume;
+    totalNetVolume += netVolume;
     totalWeight += weight;
     totalStockPieces += pack?.stockCount ?? 0;
 
@@ -200,6 +214,7 @@ export function computeBom(spec: BuildingSpec, members: Member[]): Bom {
       stockCount: pack?.stockCount ?? 0,
       wastePercent: pack?.wastePercent ?? 0,
       volumeM3: volume,
+      netVolumeM3: netVolume,
       weightKg: weight,
       oversized,
     });
@@ -372,6 +387,7 @@ export function computeBom(spec: BuildingSpec, members: Member[]): Bom {
     sheathing,
     nails,
     totalVolumeM3: totalVolume,
+    totalNetVolumeM3: totalNetVolume,
     totalWeightKg: totalWeight,
     totalStockPieces,
     warnings,

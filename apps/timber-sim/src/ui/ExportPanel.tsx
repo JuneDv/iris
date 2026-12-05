@@ -71,9 +71,11 @@ export function ExportPanel(): JSX.Element {
   };
 
   const doCsv = (): void => {
-    const head = '모듈,부재,단면,길이(mm),수량';
+    const head = '모듈,부재,단면,길이(mm),끝 재단,따냄,수량';
     const body = rows
-      .map((r) => [r.unitId, r.kind, r.section, r.length, r.count].join(','))
+      .map((r) =>
+        [r.unitId, r.kind, r.section, r.length, r.cut, r.notch, r.count].join(','),
+      )
       .join('\n');
     download(`${base}_부재리스트.csv`, `﻿${head}\n${body}\n`, 'text/csv');
   };
@@ -181,6 +183,8 @@ export function ExportPanel(): JSX.Element {
               <th>부재</th>
               <th>단면</th>
               <th>길이</th>
+              <th title="축 직각면에서 돌린 각 — 톱을 이만큼 돌려 자른다">끝 재단</th>
+              <th>따냄</th>
               <th>수량</th>
             </tr>
           </thead>
@@ -191,6 +195,8 @@ export function ExportPanel(): JSX.Element {
                 <td>{r.kind}</td>
                 <td>{r.section}</td>
                 <td>{r.length}</td>
+                <td>{r.cut}</td>
+                <td>{r.notch}</td>
                 <td>{r.count}</td>
               </tr>
             ))}

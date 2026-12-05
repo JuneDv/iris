@@ -304,11 +304,40 @@ export const MEMBER_LABEL: Record<MemberKind, string> = {
   COLLAR_TIE: '칼라타이',
 };
 
+// ─────────────────────────────────────────────────────────────
+// 재단 윤곽
+// ─────────────────────────────────────────────────────────────
+
+/** 윤곽이 곧게 관통하는 방향 — 'B' 두께 방향, 'D' 춤 방향 */
+export type ExtrudeAxis = 'B' | 'D';
+
+export interface Pt2 {
+  x: number;
+  y: number;
+}
+
+/**
+ * 비스듬한 재단과 따냄을 담는 2D 윤곽.
+ *
+ * 톱이 부재를 가로질러 한 번 지나간 형상이라 단면의 한 방향으로는 곧게
+ * 관통한다. 그래서 부재 형상은 "2D 윤곽을 그 방향으로 밀어낸 각기둥" 으로
+ * 정확히 담긴다 — 오목한 버드마우스도 윤곽에서는 L 자 꺾임일 뿐이다.
+ *
+ * 좌표: x 는 축방향(0 ~ length), y 는 남은 단면축(중심 0).
+ * 다루는 함수는 framing/profile.ts 에 모여 있다.
+ */
+export interface MemberProfile {
+  extrude: ExtrudeAxis;
+  /** 닫힌 윤곽 — 반시계 */
+  outline: Pt2[];
+}
+
 /**
  * 3D 공간에 놓인 부재 하나.
  *
  * 형상은 축방향 길이 length, faceNormal 방향 두께 b, 나머지 방향 춤 d 의 직육면체.
  * origin 은 부재 단면 중심의 축방향 시작점.
+ * 비스듬히 자르거나 따낸 부재는 `profile` 에 윤곽을 둔다.
  */
 export interface Member {
   id: string;
@@ -324,6 +353,13 @@ export interface Member {
   wallId?: string;
   junctionId?: string;
   unitId?: string;
+  /**
+   * 재단 윤곽 — 비스듬한 끝면·따냄이 있을 때만 둔다. 없으면 직육면체다.
+   *
+   * `length` 는 재단 **전** 길이(가장 긴 점까지)를 그대로 쥔다. 정척 조합은
+   * 그 길이로 해야 맞고, 실제 체적은 윤곽으로 센다. (framing/profile.ts)
+   */
+  profile?: MemberProfile;
   /** 설계 의도 메모 (접합부 상세 설명 등) */
   note?: string;
 }

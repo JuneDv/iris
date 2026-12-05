@@ -10,7 +10,7 @@ import { SECTIONS } from '../lumber';
 import type { FloorSpec, Member, Pt, Vec3, WallSpec } from '../model/types';
 import { wallDirection, wallLength } from '../model/geometry';
 import { planBounds } from '../model/plan';
-import { type FramingContext, horizontalMember } from './common';
+import { type FramingContext, horizontalMember, layoutStations } from './common';
 
 export interface FloorFramingResult {
   members: Member[];
@@ -89,10 +89,7 @@ export function generateFloorFraming(
   const spacing = spec.joistSpacing;
 
   // 장선 — 배치 축을 따라 간격 배치, 지지점 사이 구간마다 1본
-  const layStations: number[] = [];
-  for (let s = layLo; s <= layHi + 1e-6; s += spacing) layStations.push(s);
-  const lastLay = layStations[layStations.length - 1] ?? layLo;
-  if (layHi - lastLay > 1) layStations.push(layHi);
+  const layStations = layoutStations(layLo, layHi, spacing, sec.b);
 
   for (const lay of layStations) {
     for (let i = 0; i < supports.length - 1; i++) {

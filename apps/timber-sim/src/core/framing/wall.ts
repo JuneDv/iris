@@ -11,7 +11,7 @@
 
 import { OPENING, WALL } from '../kds/code-data';
 import { SECTIONS, type SectionId } from '../lumber';
-import type { Member, Opening, WallSpec } from '../model/types';
+import type { Member, Opening, Vec3, WallSpec } from '../model/types';
 import { perp, wallDirection, wallLength } from '../model/geometry';
 import {
   type FramingContext,
@@ -24,8 +24,9 @@ import {
   verticalMember,
   wallPoint,
 } from './common';
-import type { WallAdjust } from './junction';
+import type { WallAdjust, WallEndAdjust } from './junction';
 import { lift } from '../model/geometry';
+import { cutMember } from './profile';
 
 export interface WallFramingResult {
   members: Member[];
@@ -97,11 +98,47 @@ export function generateWallFraming(
   const unit = w.unitId ? { unitId: w.unitId } : {};
 
   // ── 깔도리 ────────────────────────────────────────────────
+  /**
+   * 끝면을 상대 벽면과 나란히 **연귀로** 자른다.
+   *
+   * 접합부가 비스듬하면(사재 모서리·사재 T 교차) 축에 직각으로 자른 끝은
+   * 상대 벽면에 닿지 않는다. 전에는 겹치지 않게 모자라게 자르고 그만큼 틈을
+   * 뒀는데, CNC 로 각을 주면 그럴 이유가 없다 — 벽면에 전면으로 맞댄다.
+   *
+   * 재단면은 수직(평면상 직선)이고 깔도리는 두께가 수직이라, 윤곽 하나로
+   * 정확히 담긴다.
+   */
+  const plateCuts = (
+    startStation: number,
+    endStation: number,
+  ): { q: Vec3; n: Vec3 }[] => {
+    const out: { q: Vec3; n: Vec3 }[] = [];
+    const add = (a: WallEndAdjust, station: number, outward: -1 | 1): void => {
+      if (!a.cutDir) return;
+      const nd = perp(a.cutDir);
+      const sgn = Math.sign(nd.x * dir.x + nd.y * dir.y) * outward;
+      if (sgn === 0) return;
+      const at = wallPoint(w.start, dir, station, 0);
+      out.push({
+        q: { x: at.x, y: at.y, z: zWallBottom },
+        n: { x: nd.x * sgn, y: nd.y * sgn, z: 0 },
+      });
+    };
+    add(adjust.start, startStation, -1);
+    add(adjust.end, endStation, 1);
+    return out;
+  };
+  const pushPlate = (m: Member, from: number, to: number): void => {
+    const cut = cutMember(m, plateCuts(from, to));
+    // 연귀가 부재를 통째로 먹어 치우면(거의 일직선으로 만나는 접합부) 빼고 만다
+    if (cut) members.push(cut);
+  };
+
   for (let i = 0; i < bottomPlies; i++) {
     const s0 = -adjust.start.bottom;
     const length = L + adjust.start.bottom + adjust.end.bottom;
     if (length <= 0) continue;
-    members.push(
+    pushPlate(
       horizontalMember(ctx, {
         kind: 'BOTTOM_PLATE',
         section: w.studSection,
@@ -114,6 +151,8 @@ export function generateWallFraming(
         ...unit,
         note: bottomPlies > 1 ? `하부 깔도리 ${i + 1}/${bottomPlies}겹` : '하부 깔도리',
       }),
+      s0,
+      s0 + length,
     );
   }
 
@@ -121,7 +160,7 @@ export function generateWallFraming(
     const s0 = -(adjust.start.top[ply] ?? 0);
     const length = L + (adjust.start.top[ply] ?? 0) + (adjust.end.top[ply] ?? 0);
     if (length <= 0) continue;
-    members.push(
+    pushPlate(
       horizontalMember(ctx, {
         kind: 'TOP_PLATE',
         section: w.studSection,
@@ -137,6 +176,8 @@ export function generateWallFraming(
             ? `상부 깔도리 위겹 — 접합부에서 교차벽과 겹쳐 물려 수평 연속성 확보`
             : `상부 깔도리 아래겹`,
       }),
+      s0,
+      s0 + length,
     );
   }
 

@@ -694,6 +694,19 @@ export const ROOF = {
   maxPitch: def(1.2, C_LIGHT, '지붕 물매', UNVERIFIED),
   /** 서까래 최소 지지 길이 mm */
   minBearingLength: def(38, C_LIGHT, '지붕 골조', UNVERIFIED),
+  /**
+   * 버드마우스 따냄 깊이의 상한 — 서까래 춤에 대한 비율.
+   *
+   * 자리받침을 깊이 따내면 남는 단면이 줄어 서까래 끝에서 전단에 진다.
+   * 관행은 춤의 1/3 이고, 따냄 깊이는 자리받침 길이 × 물매로 정해지므로
+   * 이 상한이 곧 자리받침 길이의 상한이 된다.
+   */
+  maxBirdsmouthRatio: def(
+    1 / 3,
+    C_LIGHT,
+    '지붕 골조',
+    '버드마우스 따냄 깊이 상한(춤의 1/3) 관행값. ' + UNVERIFIED,
+  ),
 } as const;
 
 export const DIAPHRAGM = {

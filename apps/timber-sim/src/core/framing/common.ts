@@ -14,7 +14,7 @@
  *   래더블록 axis=벽방향,     faceNormal=+z        → 눕혀 쓰기
  */
 
-import type { MemberKind, Member, Pt, Vec3 } from '../model/types';
+import type { MemberKind, Member, MemberProfile, Pt, Vec3 } from '../model/types';
 import type { MaterialSpec } from '../model/types';
 import { SECTIONS, type SectionId } from '../lumber';
 import { lift, normalize, perp, scale, add } from '../model/geometry';
@@ -58,6 +58,8 @@ export interface VerticalOpts {
   wallId?: string;
   junctionId?: string;
   unitId?: string;
+  /** 비스듬한 재단·따냄이 있으면 윤곽 (framing/profile.ts) */
+  profile?: MemberProfile;
   note?: string;
 }
 
@@ -74,6 +76,7 @@ export function verticalMember(ctx: FramingContext, o: VerticalOpts): Member {
     ...(o.wallId ? { wallId: o.wallId } : {}),
     ...(o.junctionId ? { junctionId: o.junctionId } : {}),
     ...(o.unitId ? { unitId: o.unitId } : {}),
+    ...(o.profile ? { profile: o.profile } : {}),
     ...(o.note ? { note: o.note } : {}),
   };
 }
@@ -92,6 +95,8 @@ export interface HorizontalOpts {
   wallId?: string;
   junctionId?: string;
   unitId?: string;
+  /** 비스듬한 재단·따냄이 있으면 윤곽 (framing/profile.ts) */
+  profile?: MemberProfile;
   note?: string;
 }
 
@@ -108,6 +113,7 @@ export function horizontalMember(ctx: FramingContext, o: HorizontalOpts): Member
     ...(o.wallId ? { wallId: o.wallId } : {}),
     ...(o.junctionId ? { junctionId: o.junctionId } : {}),
     ...(o.unitId ? { unitId: o.unitId } : {}),
+    ...(o.profile ? { profile: o.profile } : {}),
     ...(o.note ? { note: o.note } : {}),
   };
 }
@@ -142,5 +148,31 @@ export function mergeIntervals(list: Interval[]): Interval[] {
       out.push([...cur] as Interval);
     }
   }
+  return out;
+}
+
+/**
+ * 간격 배치 station 목록 — 끝에 부재를 한 본 더 세운다.
+ *
+ * 마지막 정규 자리가 끝에서 **부재 두께보다 가까우면** 한 본 더 세우지 않고
+ * 그 본을 끝으로 옮긴다. 그러지 않으면 두 부재가 같은 자리에서 겹친다 —
+ * 간격이 평면 치수로 딱 나누어떨어지지 않을 때 실제로 났다 (장선끼리 4mm).
+ *
+ * @param memberB 부재 두께 mm — 이보다 좁은 틈에는 한 본을 더 못 세운다
+ */
+export function layoutStations(
+  lo: number,
+  hi: number,
+  spacing: number,
+  memberB: number,
+): number[] {
+  const out: number[] = [];
+  if (!(spacing > 0)) return [lo];
+  for (let s = lo; s <= hi + 1e-6; s += spacing) out.push(s);
+  if (out.length === 0) out.push(lo);
+  const last = out[out.length - 1]!;
+  const gap = hi - last;
+  if (gap > memberB + 1e-6) out.push(hi);
+  else if (gap > 1e-6) out[out.length - 1] = hi;
   return out;
 }
