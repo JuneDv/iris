@@ -27,6 +27,7 @@ import { computeLoads, type LoadResult } from './loads';
 import { effectiveShearLength, shearWallCapacity } from './shearwall';
 import { checkNailGeometry, nailSpec } from './nail';
 import type { BuildingFraming } from '../framing/generate';
+import { describeClash } from '../framing/clash';
 
 export type CheckStatus = 'OK' | 'NG' | 'WARN' | 'INFO';
 
@@ -550,6 +551,39 @@ export function reviewBuilding(
       citations: [],
     });
   });
+
+  // ── 부재 간섭 ────────────────────────────────────────────
+  // 접합부 상세가 맞아도 결과 모형이 물리적으로 성립하지 않으면 도면·물량이
+  // 모두 거짓이 된다. 겹친 짝이 하나라도 있으면 NG 다.
+  if (framing.clashes.length > 0) {
+    const head = framing.clashes.slice(0, 5).map(describeClash).join(' · ');
+    push({
+      id: 'framing.clash',
+      category: '접합부',
+      title: '부재 간섭 (같은 자리에 두 부재)',
+      status: 'NG',
+      message:
+        `부재 ${framing.clashes.length} 쌍이 서로의 부피를 파고들었다. ` +
+        `지을 수 없는 모형이므로 물량·도면도 믿을 수 없다. ${head}` +
+        (framing.clashes.length > 5 ? ' …' : ''),
+      demand: framing.clashes.length,
+      capacity: 0,
+      unit: '쌍',
+      citations: [],
+    });
+  } else {
+    push({
+      id: 'framing.clash',
+      category: '접합부',
+      title: '부재 간섭 (같은 자리에 두 부재)',
+      status: 'OK',
+      message: '겹쳐 들어간 부재가 없다 — 모든 부재가 맞대거나 떨어져 있다.',
+      demand: 0,
+      capacity: 0,
+      unit: '쌍',
+      citations: [],
+    });
+  }
 
   framing.planIssues.forEach((p, i) => {
     push({

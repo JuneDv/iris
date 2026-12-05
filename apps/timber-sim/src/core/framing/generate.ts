@@ -15,9 +15,10 @@ import type {
   WallSpec,
 } from '../model/types';
 import { detectJunctions, planBounds, validatePlan } from '../model/plan';
-import { wallDirection, dot, sub } from '../model/geometry';
+import { wallDirection, dot, sub, wallThickness } from '../model/geometry';
 import { IdGen, type FramingContext } from './common';
 import { buildLadderBlocks, planJunctions } from './junction';
+import { aabb, findClashes, memberBox, type Clash } from './clash';
 import { generateWallFraming } from './wall';
 import { generateFloorFraming } from './floor';
 import { generateRoofFraming } from './roof';
@@ -40,6 +41,13 @@ export interface BuildingFraming extends FramingResult {
   ridgeLevel: number;
   /** 평면 검증 결과 (오류가 있으면 골조가 불완전할 수 있다) */
   planIssues: { severity: 'error' | 'warning'; message: string; wallIds: string[] }[];
+  /**
+   * 서로 부피를 나눠 가진 부재 짝 — 비어 있어야 정상이다.
+   *
+   * 접합부 상세가 아무리 그럴듯해도 결과 모형이 물리적으로 성립하지 않으면
+   * 도면도 물량도 거짓이 된다. 마지막에 기하로만 되묻는다.
+   */
+  clashes: Clash[];
 }
 
 /** 수직 부재인지 */
@@ -181,6 +189,32 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
       ids,
     };
     const zEave = top.elevation + top.wallHeight;
+    /**
+     * 깔도리가 중심선 경계 밖으로 나간 최대 거리 — 서까래 밑면이 처마 레벨에
+     * 닿아야 할 자리다.
+     *
+     * 벽 두께의 절반이 보통이지만, 사재 모서리에서는 깔도리가 그보다 더
+     * 뻗는다. 이미 만들어 둔 부재에서 바로 재는 쪽이 어긋날 일이 없다.
+     */
+    const eaveBearingOf = (ws: WallSpec[]): number => {
+      const bnd = planBounds(ws);
+      const want = new Set(ws.map((w) => w.id));
+      let out = 0;
+      for (const m of allMembers) {
+        if (m.kind !== 'TOP_PLATE' && m.kind !== 'BOTTOM_PLATE') continue;
+        if (!m.wallId || !want.has(m.wallId)) continue;
+        const bb = aabb(memberBox(m));
+        out = Math.max(
+          out,
+          bnd.minX - bb.lo.x,
+          bb.hi.x - bnd.maxX,
+          bnd.minY - bb.lo.y,
+          bb.hi.y - bnd.maxY,
+        );
+      }
+      // 깔도리를 못 찾았으면 벽 두께의 절반으로 둔다
+      return out > 0 ? out : ws.reduce((m, w) => Math.max(m, wallThickness(w)), 0) / 2;
+    };
 
     if (spec.roofByUnit) {
       // 모듈러: 모듈마다 지붕을 따로 올린다 (바닥판 위에 지붕판을 얹는 형식)
@@ -193,13 +227,27 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
       }
       for (const [unitId, walls] of byUnit) {
         const rs = spec.roofByUnit[unitId] ?? spec.roof;
-        const rf = generateRoofFraming(planBounds(walls), rs, ctx, zEave, unitId);
+        const rf = generateRoofFraming(
+          planBounds(walls),
+          rs,
+          ctx,
+          zEave,
+          unitId,
+          eaveBearingOf(walls),
+        );
         allMembers.push(...rf.members);
         warnings.push(...rf.warnings.map((m) => `[${unitId}] ${m}`));
         ridgeLevel = Math.max(ridgeLevel, rf.ridgeLevel);
       }
     } else {
-      const rf = generateRoofFraming(planBounds(top.walls), spec.roof, ctx, zEave);
+      const rf = generateRoofFraming(
+        planBounds(top.walls),
+        spec.roof,
+        ctx,
+        zEave,
+        undefined,
+        eaveBearingOf(top.walls),
+      );
       allMembers.push(...rf.members);
       warnings.push(...rf.warnings);
       ridgeLevel = rf.ridgeLevel;
@@ -214,5 +262,6 @@ export function generateBuilding(spec: BuildingSpec): BuildingFraming {
     storeys,
     ridgeLevel,
     planIssues,
+    clashes: findClashes(allMembers),
   };
 }

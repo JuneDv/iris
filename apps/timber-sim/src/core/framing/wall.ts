@@ -277,6 +277,20 @@ export function generateWallFraming(
 
   const blockedMerged = mergeIntervals(blocked);
 
+  /**
+   * 이 벽이 실제로 차지하는 구간 — 하부 깔도리가 깔린 만큼이다.
+   *
+   * 벽은 중심선으로 그리지만 모서리·T 교차에서는 한쪽이 관통하고 다른 쪽이
+   * 맞댄다. 맞대는 쪽은 깔도리가 상대 벽 두께의 절반만큼 물러나므로
+   * (`adjust.*.bottom` 이 음수), 중심선 기준 0~L 을 그대로 쓰면 **깔도리도
+   * 없는 자리에 스터드가 서고 그 스터드가 상대 벽 속을 파고든다.**
+   * 스터드는 반드시 제 깔도리 위에 서야 한다.
+   */
+  const plateFrom = -adjust.start.bottom;
+  const plateTo = L + adjust.end.bottom;
+  const onPlate = (center: number): boolean =>
+    center - b / 2 >= plateFrom - 1e-6 && center + b / 2 <= plateTo + 1e-6;
+
   // ── 스터드 (정규 배치) ────────────────────────────────────
   const spacing = w.studSpacing;
   const gridStations: number[] = [];
@@ -288,6 +302,7 @@ export function generateWallFraming(
   for (const s of gridStations) {
     const iv: Interval = [s - b / 2, s + b / 2];
     if (overlapsAny(iv, blockedMerged)) continue;
+    if (!onPlate(s)) continue;
     members.push(
       verticalMember(ctx, {
         kind: 'STUD',

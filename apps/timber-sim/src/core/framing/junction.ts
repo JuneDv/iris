@@ -241,21 +241,39 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
         const endS = ends.find((e) => e.wallId === S.id)!;
         const thP = wallThickness(P);
         const thS = wallThickness(S);
+        /**
+         * 모서리에서 한 벽이 **얼마나 더 가야** 상대 벽의 띠를 벗어나는가.
+         *
+         * 직각이면 상대 두께의 절반이다. 사재(비직각) 모서리에서는 그것으로
+         * 모자라 깔도리끼리 몇 mm 씩 파고들었다. 끝면을 축에 직각으로 자르는
+         * 지금 모델에서는, 중심선 몫 `thOther/2 / sin` 에 더해 제 폭이
+         * 비스듬히 차지하는 몫 `thSelf/2 · |cos| / sin` 까지 빼 줘야 한다.
+         *
+         * 직각에서는 |cos| = 0, sin = 1 이라 예전 값과 정확히 같다.
+         */
+        const ang = ((j.angleDeg ?? 90) * Math.PI) / 180;
+        // 거의 일직선이면 1/sin 이 발산한다 — 그 경우는 SPLICE 로 잡히지만 보호해 둔다
+        const sinA = Math.max(Math.abs(Math.sin(ang)), 0.1);
+        const absCos = Math.abs(Math.cos(ang));
+        const reach = (thSelf: number, thOther: number): number =>
+          (thOther / 2 + (thSelf / 2) * absCos) / sinA;
+        const reachP = reach(thP, thS); // P 가 S 를 지나려면
+        const reachS = reach(thS, thP); // S 가 P 에 맞대려면
         // 깔도리: 하부 + 상부 아래겹은 P 가 관통, S 가 맞댐.
         //         상부 위겹은 반대로 겹쳐 물려 수평 연속성을 만든다.
         const aP = adjustOf(P.id, endP.at);
         const aS = adjustOf(S.id, endS.at);
-        aP.bottom = thS / 2;
-        aS.bottom = -thP / 2;
+        aP.bottom = reachP;
+        aS.bottom = -reachS;
         for (let ply = 0; ply < topPlies; ply++) {
           const pRunsThrough = ply % 2 === 0;
-          aP.top[ply] = pRunsThrough ? thS / 2 : -thS / 2;
-          aS.top[ply] = pRunsThrough ? -thP / 2 : thP / 2;
+          aP.top[ply] = pRunsThrough ? reachP : -reachP;
+          aS.top[ply] = pRunsThrough ? -reachS : reachS;
         }
         const detail: CornerDetail = prefs.corner;
         j.detail = detail;
-        placeEndStuds(P, endP.at, thS / 2, j.id, endStudPlies(P));
-        placeEndStuds(S, endS.at, -thP / 2, j.id, endStudPlies(S));
+        placeEndStuds(P, endP.at, reachP, j.id, endStudPlies(P));
+        placeEndStuds(S, endS.at, -reachS, j.id, endStudPlies(S));
         // 못받이 부재 — P 벽 안쪽, S 벽 내부 마감면을 받친다
         if (detail === 'BUILT_UP_POST') {
           // 사내 모듈러 표준 — 단부 스터드와 못받이를 3겹 조립 기둥 하나로 겸한다.
@@ -311,8 +329,15 @@ export function planJunctions(input: PlanJunctionsInput): JunctionPlan {
           const nailerSection = detail === 'THREE_STUD' ? P.studSection : NAILER_SECTION;
           const nb = SECTIONS[nailerSection]!.b;
           const nd = SECTIONS[nailerSection]!.d;
-          // S 벽 내부면 평면에 바깥면을 맞춘다
-          const station = s0P - sgnP * (thS / 2) + sgnP * (nb / 2);
+          // 모서리 **안쪽** 자리에 세운다.
+          //
+          // 받쳐야 할 것은 관통벽 P 의 실내 마감 끝선이다. P 의 실내면은
+          // 가지벽 S 의 실내면(= 끝에서 thS/2 안쪽)에서 끊기는데, 그 자리부터
+          // P 의 첫 정규 스터드까지는 못받이가 없다. 그래서 S 의 **실내면**에
+          // 바깥면을 맞춰 바로 안쪽에 세운다.
+          // (전에는 부호가 반대라 S 의 바깥면, 곧 P 의 단부 스터드와 같은
+          //  자리에 겹쳐 세워져 부재끼리 물리적으로 충돌했다.)
+          const station = s0P + sgnP * (reachP + nb / 2);
           // 횡방향 오프셋: 캘리포니아 코너는 P 벽 외부면에 붙인다
           let offset = 0;
           if (detail === 'CALIFORNIA') {

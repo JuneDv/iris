@@ -7,10 +7,10 @@
 
 import { FLOOR } from '../kds/code-data';
 import { SECTIONS } from '../lumber';
-import type { FloorSpec, Member, WallSpec } from '../model/types';
+import type { FloorSpec, Member, Pt, Vec3, WallSpec } from '../model/types';
 import { wallDirection, wallLength } from '../model/geometry';
 import { planBounds } from '../model/plan';
-import { type FramingContext, horizontalMember, UP3 } from './common';
+import { type FramingContext, horizontalMember } from './common';
 
 export interface FloorFramingResult {
   members: Member[];
@@ -69,7 +69,21 @@ export function generateFloorFraming(
   const layHi = along === 'X' ? b.maxY : b.maxX;
 
   const supports = supportCoords(walls, along, spanLo, spanHi);
-  const faceNormal = UP3;
+  /**
+   * 장선은 **세워서** 건다 — 춤(d)이 수직이다.
+   *
+   * `faceNormal` 은 두께(b) 방향이므로, 장선·테두리장선·블로킹 모두 수평
+   * 직각방향을 줘야 한다. 전에는 깔도리처럼 `UP3` 를 줘서 b 가 수직이 되는
+   * 바람에 2×10 장선이 **눕혀진 채** 서 있었다 (춤 235 가 옆으로 누워,
+   * z 배치는 235 를 수직으로 잡아 둔 것과도 어긋났다). 눕힌 장선은 폭이
+   * 235mm 라 옆 블로킹·테두리장선을 그대로 집어삼켰다.
+   */
+  const alongAxis: Pt = along === 'X' ? { x: 1, y: 0 } : { x: 0, y: 1 };
+  const crossAxis: Pt = along === 'X' ? { x: 0, y: 1 } : { x: 1, y: 0 };
+  const joistFace: Vec3 = along === 'X' ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const crossFace: Vec3 = along === 'X' ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+  // 테두리장선이 차지하는 두께 — 장선은 그 안쪽 면에 맞댄다 (관통하면 안 된다)
+  const rimB = sec.b;
 
   let maxSpan = 0;
   const spacing = spec.joistSpacing;
@@ -87,16 +101,22 @@ export function generateFloorFraming(
       const span = c - a;
       if (span < 1) continue;
       maxSpan = Math.max(maxSpan, span);
-      const from = along === 'X' ? { x: a, y: lay } : { x: lay, y: a };
+      // 바깥 끝에서는 테두리장선 안쪽 면에 맞댄다 (가운데 지지점에서는 맞댐 그대로)
+      const cut0 = i === 0 ? rimB / 2 : 0;
+      const cut1 = i === supports.length - 2 ? rimB / 2 : 0;
+      const from0 = a + cut0;
+      const len = span - cut0 - cut1;
+      if (len < 1) continue;
+      const from = along === 'X' ? { x: from0, y: lay } : { x: lay, y: from0 };
       members.push(
         horizontalMember(ctx, {
           kind: 'JOIST',
           section: spec.joistSection,
           from,
-          dir: along === 'X' ? { x: 1, y: 0 } : { x: 0, y: 1 },
-          length: span,
+          dir: alongAxis,
+          length: len,
           z: zCenter,
-          faceNormal,
+          faceNormal: joistFace,
           ...unit,
           note: `바닥 장선 (스팬 ${Math.round(span)}mm)`,
         }),
@@ -112,10 +132,10 @@ export function generateFloorFraming(
         kind: 'RIM_JOIST',
         section: spec.joistSection,
         from,
-        dir: along === 'X' ? { x: 0, y: 1 } : { x: 1, y: 0 },
+        dir: crossAxis,
         length: layHi - layLo,
         z: zCenter,
-        faceNormal,
+        faceNormal: crossFace,
         ...unit,
         note: '테두리장선 — 장선 단부 전도 방지 및 하부 깔도리 지지',
       }),
@@ -140,10 +160,10 @@ export function generateFloorFraming(
             kind: 'FLOOR_BLOCKING',
             section: spec.joistSection,
             from,
-            dir: along === 'X' ? { x: 0, y: 1 } : { x: 1, y: 0 },
+            dir: crossAxis,
             length: clear,
             z: zCenter,
-            faceNormal,
+            faceNormal: crossFace,
             ...unit,
             note: '바닥 블로킹 — 장선 횡좌굴 방지',
           }),
