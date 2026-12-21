@@ -184,3 +184,48 @@ test('창 없는 거실류와 침실을 지나는 동선을 잡는다', () => {
   assert.equal(pass.length, 1);
   assert.match(pass[0].message, /family/);
 });
+
+test('내력벽을 넓게 끊는 개방 연결은 보가 필요하다는 권고를 받는다', () => {
+  const plan = loadPlan();
+  // 주방과 계단 사이 개방 연결(1830mm)은 표준 개구부 폭 안이라 권고가 없다.
+  assert.equal(reviewPlan(plan, loadBrief()).issues.some((i) => i.code === 'W-HEADER'), false);
+  // 계단실을 3050으로 넓히면 내력벽이 3050mm 끊긴다.
+  space(plan, 'stair1').w += 1220;
+  space(plan, 'entry').x += 1220;
+  space(plan, 'entry').w -= 1220;
+  const header = reviewPlan(plan, loadBrief()).issues.filter((i) => i.code === 'W-HEADER');
+  assert.equal(header.length, 1);
+  assert.equal(header[0].level, 'advise');
+  assert.match(header[0].message, /3050mm/);
+});
+
+test('대지 지표: 마당 여유, 출입문과 주차의 도로 거리', () => {
+  const review = reviewPlan(loadPlan(), loadBrief());
+  assert.deepEqual(review.metrics.yard_mm, { N: 1700, E: 3190, S: 10980, W: 3050 });
+  // 현관문은 동쪽 면에 있고 도로는 남쪽이다. 문이 달린 외벽 구간의 가운데에서 잰다.
+  assert.equal(review.metrics.entry_to_road_mm, 16775);
+  assert.equal(review.metrics.parking_to_road_mm, 1000);
+  assert.equal(review.issues.some((i) => i.code === 'C-ACCESS'), false);
+
+  const far = loadPlan();
+  far.parking[0].y = 3000;
+  const access = reviewPlan(far, loadBrief()).issues.find((i) => i.code === 'C-ACCESS');
+  assert.equal(access.level, 'advise');
+  assert.match(access.message, /3000mm/);
+});
+
+test('물 쓰는 공간 집중도는 맞닿은 가장 큰 묶음의 비율이다', () => {
+  // 기준 평면 1층의 주방과 욕실은 610mm 맞닿아 한 묶음이다.
+  assert.equal(reviewPlan(loadPlan(), loadBrief()).metrics.wet_cluster_pct, 100);
+
+  // 1층 욕실을 서쪽 끝으로 옮기면 주방과 떨어진다. 2층 욕실은 그 층의 유일한 묶음이다.
+  const plan = loadPlan();
+  space(plan, 'bath1').x = 3050;
+  space(plan, 'bed1').x = 4880;
+  plan.levels[0].openings = plan.levels[0].openings.filter((o) => !(o.space === 'bed1' && o.side === 'W'));
+  const review = reviewPlan(plan, loadBrief());
+  assert.equal(review.valid, true);
+  const kitchen = 4880 * 4270;
+  const bath = 1830 * 3050;
+  assert.equal(review.metrics.wet_cluster_pct, Math.round(((kitchen + bath) / (kitchen + 2 * bath)) * 1000) / 10);
+});

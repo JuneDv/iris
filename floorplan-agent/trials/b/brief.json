@@ -1,0 +1,47 @@
+{
+  "project": "시험 대지 B (동측 도로, ㄱ자 건축 가능 영역)",
+  "site": {
+    "width_mm": 14000,
+    "depth_mm": 24000,
+    "note": "좌표 원점은 대지 남서쪽 모서리, +x는 동쪽, +y는 정북이다.",
+    "edges": {
+      "N": { "kind": "adjacent" },
+      "E": { "kind": "road", "road_width_mm": 8000 },
+      "S": { "kind": "adjacent" },
+      "W": { "kind": "adjacent" }
+    }
+  },
+  "constraints": {
+    "source": "외부 법규 검토 결과를 옮겨 적는 자리다. 아래는 시험용 값이다.",
+    "buildable_area": [
+      { "x": 1000, "y": 1500, "w": 12000, "h": 15000 },
+      { "x": 1000, "y": 16500, "w": 7000, "h": 5500 }
+    ],
+    "max_footprint_m2": 160,
+    "max_gfa_m2": 300,
+    "max_storeys": 2,
+    "max_eave_height_mm": 9000,
+    "parking_stalls": 2
+  },
+  "program": {
+    "max_storeys": 1,
+    "target_gfa_m2": { "min": 95, "max": 115 },
+    "rooms": [
+      { "use": "거실", "count": 1, "min_area_m2": 18 },
+      { "use": "주방", "count": 1, "min_area_m2": 10 },
+      { "use": "침실", "count": 2, "min_area_m2": 10 },
+      { "use": "서재", "count": 1, "min_area_m2": 6 },
+      { "use": "욕실", "count": 2, "min_area_m2": 3.5 },
+      { "use": "드레스룸", "count": 1, "min_area_m2": 3 },
+      { "use": "다용도실", "count": 1, "min_area_m2": 3 },
+      { "use": "현관", "count": 1, "min_area_m2": 3 }
+    ]
+  },
+  "preferences": [
+    "단층으로 계획한다.",
+    "주차 2대는 동쪽 도로에서 바로 들어온다.",
+    "안방에는 전용 욕실과 드레스룸을 붙인다.",
+    "남쪽에 이웃집이 가까우니 거실은 동남쪽 마당을 바라보게 한다.",
+    "다용도실은 주방 옆에 둔다."
+  ]
+}

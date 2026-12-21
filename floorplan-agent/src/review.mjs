@@ -1,6 +1,6 @@
 // 평면 검토: 외부에서 받은 제약, 요구사항 충족, 경량목구조 성립 여부, 평면 품질 지표.
 // 법규 계산은 하지 않는다. brief.constraints에 담겨 온 외부 검토 결과만 대조한다.
-import { SIDES, areaOutside, bbox, buildGrid, cornerCount, intersectionArea, m2, perimeter, unionArea } from './geometry.mjs';
+import { SIDES, areaOutside, bbox, cornerCount, coverLength, intersectionArea, m2, perimeter } from './geometry.mjs';
 import { CIRCULATION, HABITABLE, PRIVATE, WET, buildableRects, connectivity, entrySpaces, loadStandards, reachable, siteRect } from './model.mjs';
 import { maxSpan, spanGaps, unsupportedBearing } from './structure.mjs';
 import { validatePlan } from './validate.mjs';
@@ -17,7 +17,7 @@ export function reviewPlan(plan, brief, standards = loadStandards()) {
   const must = (code, message, where) => issues.push({ code, level: 'must', message, where });
   const advise = (code, message, where) => issues.push({ code, level: 'advise', message, where });
 
-  checkConstraints({ plan, brief, model, standards, must });
+  checkConstraints({ plan, brief, model, standards, must, advise });
   checkProgram({ brief, model, must });
   const structure = checkStructure({ plan, model, standards, must, advise });
   checkRooms({ plan, model, standards, must, advise });
@@ -26,7 +26,7 @@ export function reviewPlan(plan, brief, standards = loadStandards()) {
   return { valid: true, pass: issues.every((i) => i.level !== 'must'), issues, metrics };
 }
 
-function checkConstraints({ plan, brief, model, standards, must }) {
+function checkConstraints({ plan, brief, model, standards, must, advise }) {
   const c = brief.constraints || {};
   const buildable = buildableRects(brief);
   for (const level of model.levels) {
@@ -47,6 +47,8 @@ function checkConstraints({ plan, brief, model, standards, must }) {
   if (stalls.length < need) must('C-PARKING', `주차구획이 ${stalls.length}개로 필요한 ${need}개에 못 미친다.`);
   const size = standards.parking_stall_mm;
   const ground = model.levels[0].rects;
+  const reach = parkingToRoad(plan, brief);
+  if (reach !== null && reach > 1000) advise('C-ACCESS', `주차구획이 도로에서 ${reach}mm 떨어져 있어 진입로가 필요하다.`);
   stalls.forEach((stall, i) => {
     const fits = (stall.w >= size.w && stall.h >= size.h) || (stall.w >= size.h && stall.h >= size.w);
     if (!fits) must('C-PARKING', `주차구획 ${i + 1}이 ${size.w}×${size.h}mm보다 작다.`, `parking[${i}]`);
@@ -108,6 +110,18 @@ function checkStructure({ plan, model, standards, must, advise }) {
       }
       const overhang = areaOutside(level.rects, lower.rects);
       if (overhang > 0) advise('W-OVERHANG', `${level.id}층이 아래층 밖으로 ${m2(overhang)}㎡ 돌출한다.`, level.id);
+    }
+
+    // 내부 내력벽을 가로지르는 개방 연결은 그 폭만큼 보가 필요하다.
+    for (const c of level.source.connections || []) {
+      if (c.kind !== 'open') continue;
+      for (const edge of level.shared.filter((e) => (e.a === c.a && e.b === c.b) || (e.a === c.b && e.b === c.a))) {
+        const walls = level.bearing.filter((b) => !b.exterior && b.orient === edge.orient && b.at === edge.at).map((b) => [b.from, b.to]);
+        const span = coverLength(walls, edge.from, edge.to);
+        if (span > standards.opening_width_mm.standard) {
+          advise('W-HEADER', `"${c.a}"와 "${c.b}" 사이 개방 연결이 내력벽을 ${span}mm 끊는다. 그 폭을 받칠 보와 기둥이 필요하다.`, c.a);
+        }
+      }
     }
 
     const widthBySide = Object.fromEntries(SIDES.map((side) => [side, 0]));
@@ -212,10 +226,19 @@ function computeMetrics({ plan, brief, model, standards, structure }) {
 
   const ground = model.levels[0];
   const wetByLevel = model.levels.map((l) => l.rects.filter((s) => WET.has(s.use)));
-  const clusters = wetByLevel.filter((w) => w.length).map((w) => {
-    const box = bbox(w);
-    return unionArea(buildGrid(w)) / (box.w * box.h);
-  });
+  // 물 쓰는 공간 중 서로 맞닿아 가장 크게 이어진 묶음의 면적 비율.
+  let wetTotal = 0;
+  let wetLargest = 0;
+  for (const level of model.levels) {
+    const wet = level.rects.filter((s) => WET.has(s.use));
+    const parent = new Map(wet.map((s) => [s.id, s.id]));
+    const find = (id) => (parent.get(id) === id ? id : find(parent.get(id)));
+    for (const e of level.shared) if (parent.has(e.a) && parent.has(e.b) && e.length >= standards.grid_mm) parent.set(find(e.a), find(e.b));
+    const groups = new Map();
+    for (const s of wet) groups.set(find(s.id), (groups.get(find(s.id)) || 0) + s.w * s.h);
+    wetTotal += wet.reduce((sum, s) => sum + s.w * s.h, 0);
+    wetLargest += Math.max(0, ...groups.values());
+  }
   let wetStack = null;
   if (model.storeys > 1) {
     const base = wetByLevel[0].length ? bbox(wetByLevel[0]) : null;
@@ -236,12 +259,48 @@ function computeMetrics({ plan, brief, model, standards, structure }) {
     grid_fit_pct: pct(onGrid / lines.size),
     exterior_corners: cornerCount(ground.grid),
     compactness: round2((4 * Math.sqrt(ground.area)) / perimeter(ground.grid)),
-    wet_cluster_pct: clusters.length ? pct(clusters.reduce((a, b) => a + b, 0) / clusters.length) : null,
+    wet_cluster_pct: wetTotal ? pct(wetLargest / wetTotal) : null,
     wet_stack_pct: wetStack === null ? null : pct(wetStack),
     circulation_pct: pct(all.filter((s) => CIRCULATION.has(s.use)).reduce((sum, s) => sum + s.w * s.h, 0) / model.gfa),
     max_floor_span_mm: structure.floor,
     max_roof_span_mm: structure.roof,
     stacked_bearing_pct: structure.bearing_mm ? pct(1 - structure.unsupported_mm / structure.bearing_mm) : null,
+    yard_mm: { N: site.h - (model.bbox.y + model.bbox.h), E: site.w - (model.bbox.x + model.bbox.w), S: model.bbox.y, W: model.bbox.x },
+    entry_to_road_mm: entryToRoad(plan, brief, model),
+    parking_to_road_mm: parkingToRoad(plan, brief),
     rooms: all.map((s) => ({ id: s.id, use: s.use, level: s.levelId, area_m2: m2(s.w * s.h), w: s.w, h: s.h })),
   };
+}
+
+const roadSides = (brief) => Object.entries(brief.site.edges || {}).filter(([, edge]) => edge.kind === 'road').map(([side]) => side);
+
+/** 대지 안의 사각형에서 가장 가까운 도로 변까지의 거리. 도로가 없으면 null. */
+function distanceToRoad(rect, brief) {
+  const site = siteRect(brief);
+  const gap = { S: rect.y, N: site.h - (rect.y + rect.h), W: rect.x, E: site.w - (rect.x + rect.w) };
+  const sides = roadSides(brief);
+  return sides.length ? Math.min(...sides.map((side) => gap[side])) : null;
+}
+
+/** 주차구획 중 도로에서 가장 먼 구획의 거리. */
+function parkingToRoad(plan, brief) {
+  const distances = (plan.parking || []).map((stall) => distanceToRoad(stall, brief)).filter((d) => d !== null);
+  return distances.length ? Math.max(...distances) : null;
+}
+
+/** 1층 외부 문이 달린 외벽에서 도로까지의 가장 짧은 거리. */
+function entryToRoad(plan, brief, model) {
+  const level = model.levels[0];
+  const distances = [];
+  for (const o of level.source.openings || []) {
+    if (o.kind !== 'door') continue;
+    const index = level.rects.findIndex((s) => s.id === o.space);
+    const seg = level.exteriorByOwner.filter((e) => e.owner === index && e.side === o.side).sort((p, q) => (q.to - q.from) - (p.to - p.from))[0];
+    if (!seg) continue;
+    const mid = (seg.from + seg.to) / 2;
+    const point = seg.side === 'N' || seg.side === 'S' ? { x: mid, y: seg.at, w: 0, h: 0 } : { x: seg.at, y: mid, w: 0, h: 0 };
+    const d = distanceToRoad(point, brief);
+    if (d !== null) distances.push(d);
+  }
+  return distances.length ? Math.min(...distances) : null;
 }

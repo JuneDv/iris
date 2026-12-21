@@ -1,0 +1,55 @@
+{
+  "levels": [
+    {
+      "id": "1F",
+      "name": "1F",
+      "floor_to_floor_mm": 3000,
+      "span_dir": "y",
+      "spaces": [
+        { "id": "master", "use": "침실", "name": "안방", "x": 1220, "y": 7320, "w": 3050, "h": 4270 },
+        { "id": "bed2", "use": "침실", "name": "침실2", "x": 4270, "y": 7320, "w": 3050, "h": 4270 },
+        { "id": "living", "use": "거실", "name": "거실·식당", "x": 7320, "y": 7320, "w": 5490, "h": 5490 },
+        { "id": "dress", "use": "드레스룸", "name": "안방 드레스룸", "x": 1220, "y": 11590, "w": 1830, "h": 2440 },
+        { "id": "mbath", "use": "욕실", "name": "안방 욕실", "x": 1220, "y": 14030, "w": 1830, "h": 2440 },
+        { "id": "hall", "use": "복도", "name": "복도", "x": 3050, "y": 11590, "w": 4270, "h": 1220 },
+        { "id": "study", "use": "서재", "name": "서재", "x": 3050, "y": 12810, "w": 2440, "h": 3660 },
+        { "id": "bath2", "use": "욕실", "name": "공용 욕실", "x": 5490, "y": 12810, "w": 1830, "h": 3660 },
+        { "id": "kitchen", "use": "주방", "name": "주방", "x": 7320, "y": 12810, "w": 3050, "h": 3660 },
+        { "id": "utility", "use": "다용도실", "name": "다용도실", "x": 10370, "y": 14640, "w": 2440, "h": 1830 },
+        { "id": "entry", "use": "현관", "name": "현관", "x": 10370, "y": 12810, "w": 2440, "h": 1830 }
+      ],
+      "bearing_walls": [],
+      "openings": [
+        { "space": "master", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1500 },
+        { "space": "master", "side": "W", "kind": "window", "width_mm": 1220, "height_mm": 1200 },
+        { "space": "bed2", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1500 },
+        { "space": "living", "side": "S", "kind": "window", "width_mm": 2440, "height_mm": 2200 },
+        { "space": "living", "side": "S", "kind": "window", "width_mm": 1220, "height_mm": 1500 },
+        { "space": "living", "side": "E", "kind": "window", "width_mm": 2440, "height_mm": 2200 },
+        { "space": "mbath", "side": "N", "kind": "window", "width_mm": 610, "height_mm": 600 },
+        { "space": "study", "side": "N", "kind": "window", "width_mm": 1220, "height_mm": 1200 },
+        { "space": "bath2", "side": "N", "kind": "window", "width_mm": 610, "height_mm": 600 },
+        { "space": "kitchen", "side": "N", "kind": "window", "width_mm": 1830, "height_mm": 1000 },
+        { "space": "utility", "side": "N", "kind": "window", "width_mm": 610, "height_mm": 900 },
+        { "space": "utility", "side": "N", "kind": "door", "width_mm": 900, "height_mm": 2100 },
+        { "space": "entry", "side": "E", "kind": "door", "width_mm": 1000, "height_mm": 2100 }
+      ],
+      "connections": [
+        { "a": "master", "b": "hall", "kind": "door" },
+        { "a": "master", "b": "dress", "kind": "door" },
+        { "a": "dress", "b": "mbath", "kind": "door" },
+        { "a": "bed2", "b": "hall", "kind": "door" },
+        { "a": "study", "b": "hall", "kind": "door" },
+        { "a": "bath2", "b": "hall", "kind": "door" },
+        { "a": "hall", "b": "living", "kind": "open" },
+        { "a": "kitchen", "b": "living", "kind": "open" },
+        { "a": "kitchen", "b": "utility", "kind": "door" },
+        { "a": "entry", "b": "living", "kind": "door" }
+      ]
+    }
+  ],
+  "parking": [
+    { "x": 9000, "y": 18000, "w": 5000, "h": 2500 },
+    { "x": 9000, "y": 20500, "w": 5000, "h": 2500 }
+  ]
+}

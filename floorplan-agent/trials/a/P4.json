@@ -1,0 +1,377 @@
+{
+ "levels": [
+  {
+   "id": "1F",
+   "floor_to_floor_mm": 2900,
+   "span_dir": "y",
+   "spaces": [
+    {
+     "id": "kitchen",
+     "use": "주방",
+     "name": "주방/식당",
+     "x": 1220,
+     "y": 11590,
+     "w": 3050,
+     "h": 4270
+    },
+    {
+     "id": "living",
+     "use": "거실",
+     "x": 4270,
+     "y": 11590,
+     "w": 4880,
+     "h": 4270
+    },
+    {
+     "id": "bed1",
+     "use": "침실",
+     "name": "부모님 침실",
+     "x": 9150,
+     "y": 11590,
+     "w": 3050,
+     "h": 4270
+    },
+    {
+     "id": "utility",
+     "use": "다용도실",
+     "x": 1220,
+     "y": 15860,
+     "w": 1830,
+     "h": 2440
+    },
+    {
+     "id": "bath1",
+     "use": "욕실",
+     "x": 3050,
+     "y": 15860,
+     "w": 1830,
+     "h": 2440
+    },
+    {
+     "id": "hall1",
+     "use": "복도",
+     "x": 4880,
+     "y": 15860,
+     "w": 5490,
+     "h": 1220
+    },
+    {
+     "id": "stair1",
+     "use": "계단",
+     "x": 4880,
+     "y": 17080,
+     "w": 4270,
+     "h": 1220
+    },
+    {
+     "id": "store1",
+     "use": "창고",
+     "name": "신발장",
+     "x": 9150,
+     "y": 17080,
+     "w": 1220,
+     "h": 1220
+    },
+    {
+     "id": "entry",
+     "use": "현관",
+     "x": 10370,
+     "y": 15860,
+     "w": 1830,
+     "h": 2440
+    }
+   ],
+   "bearing_walls": [
+    {
+     "x1": 1220,
+     "y1": 15860,
+     "x2": 12200,
+     "y2": 15860
+    }
+   ],
+   "openings": [
+    {
+     "space": "entry",
+     "side": "E",
+     "kind": "door",
+     "width_mm": 1220,
+     "height_mm": 2100
+    },
+    {
+     "space": "living",
+     "side": "S",
+     "kind": "window",
+     "width_mm": 2440,
+     "height_mm": 2100
+    },
+    {
+     "space": "kitchen",
+     "side": "S",
+     "kind": "window",
+     "width_mm": 1830,
+     "height_mm": 1500
+    },
+    {
+     "space": "kitchen",
+     "side": "W",
+     "kind": "window",
+     "width_mm": 1220,
+     "height_mm": 1200
+    },
+    {
+     "space": "bed1",
+     "side": "S",
+     "kind": "window",
+     "width_mm": 1830,
+     "height_mm": 1500
+    },
+    {
+     "space": "bath1",
+     "side": "N",
+     "kind": "window",
+     "width_mm": 610,
+     "height_mm": 610
+    },
+    {
+     "space": "stair1",
+     "side": "N",
+     "kind": "window",
+     "width_mm": 1220,
+     "height_mm": 1200
+    },
+    {
+     "space": "utility",
+     "side": "N",
+     "kind": "door",
+     "width_mm": 915,
+     "height_mm": 2100
+    }
+   ],
+   "connections": [
+    {
+     "a": "kitchen",
+     "b": "living",
+     "kind": "open"
+    },
+    {
+     "a": "kitchen",
+     "b": "utility",
+     "kind": "door"
+    },
+    {
+     "a": "living",
+     "b": "hall1",
+     "kind": "open"
+    },
+    {
+     "a": "bath1",
+     "b": "hall1",
+     "kind": "door"
+    },
+    {
+     "a": "bed1",
+     "b": "hall1",
+     "kind": "door"
+    },
+    {
+     "a": "entry",
+     "b": "hall1",
+     "kind": "door"
+    },
+    {
+     "a": "hall1",
+     "b": "stair1",
+     "kind": "open"
+    },
+    {
+     "a": "store1",
+     "b": "entry",
+     "kind": "door"
+    }
+   ]
+  },
+  {
+   "id": "2F",
+   "floor_to_floor_mm": 2900,
+   "span_dir": "y",
+   "spaces": [
+    {
+     "id": "bedA",
+     "use": "침실",
+     "name": "안방",
+     "x": 1220,
+     "y": 11590,
+     "w": 4880,
+     "h": 4270
+    },
+    {
+     "id": "bedB",
+     "use": "침실",
+     "x": 6100,
+     "y": 11590,
+     "w": 3050,
+     "h": 4270
+    },
+    {
+     "id": "bedC",
+     "use": "침실",
+     "x": 9150,
+     "y": 11590,
+     "w": 3050,
+     "h": 4270
+    },
+    {
+     "id": "dress",
+     "use": "드레스룸",
+     "x": 1220,
+     "y": 15860,
+     "w": 1830,
+     "h": 2440
+    },
+    {
+     "id": "bath2",
+     "use": "욕실",
+     "x": 3050,
+     "y": 15860,
+     "w": 1830,
+     "h": 2440
+    },
+    {
+     "id": "hall2",
+     "use": "복도",
+     "x": 4880,
+     "y": 15860,
+     "w": 4270,
+     "h": 1220
+    },
+    {
+     "id": "stair2",
+     "use": "계단",
+     "x": 4880,
+     "y": 17080,
+     "w": 4270,
+     "h": 1220
+    },
+    {
+     "id": "family",
+     "use": "가족실",
+     "x": 9150,
+     "y": 15860,
+     "w": 3050,
+     "h": 2440
+    }
+   ],
+   "bearing_walls": [],
+   "openings": [
+    {
+     "space": "bedA",
+     "side": "S",
+     "kind": "window",
+     "width_mm": 2440,
+     "height_mm": 1500
+    },
+    {
+     "space": "bedA",
+     "side": "W",
+     "kind": "window",
+     "width_mm": 1220,
+     "height_mm": 1200
+    },
+    {
+     "space": "bedB",
+     "side": "S",
+     "kind": "window",
+     "width_mm": 1830,
+     "height_mm": 1500
+    },
+    {
+     "space": "bedC",
+     "side": "S",
+     "kind": "window",
+     "width_mm": 1830,
+     "height_mm": 1500
+    },
+    {
+     "space": "bath2",
+     "side": "N",
+     "kind": "window",
+     "width_mm": 610,
+     "height_mm": 610
+    },
+    {
+     "space": "stair2",
+     "side": "N",
+     "kind": "window",
+     "width_mm": 1220,
+     "height_mm": 1200
+    },
+    {
+     "space": "family",
+     "side": "E",
+     "kind": "window",
+     "width_mm": 1220,
+     "height_mm": 1200
+    },
+    {
+     "space": "family",
+     "side": "N",
+     "kind": "window",
+     "width_mm": 1220,
+     "height_mm": 1200
+    },
+    {
+     "space": "bedC",
+     "side": "E",
+     "kind": "window",
+     "width_mm": 915,
+     "height_mm": 1200
+    }
+   ],
+   "connections": [
+    {
+     "a": "bedA",
+     "b": "hall2",
+     "kind": "door"
+    },
+    {
+     "a": "bedB",
+     "b": "hall2",
+     "kind": "door"
+    },
+    {
+     "a": "bedA",
+     "b": "dress",
+     "kind": "door"
+    },
+    {
+     "a": "bath2",
+     "b": "hall2",
+     "kind": "door"
+    },
+    {
+     "a": "hall2",
+     "b": "family",
+     "kind": "open"
+    },
+    {
+     "a": "stair2",
+     "b": "family",
+     "kind": "open"
+    },
+    {
+     "a": "bedC",
+     "b": "family",
+     "kind": "door"
+    }
+   ]
+  }
+ ],
+ "parking": [
+  {
+   "x": 12810,
+   "y": 0,
+   "w": 2500,
+   "h": 5000
+  }
+ ]
+}

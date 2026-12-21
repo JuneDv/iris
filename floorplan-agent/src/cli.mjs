@@ -49,6 +49,7 @@ export function formatReview(review) {
   lines.push(`남향 비율 ${m.south_exposure_pct}% · 격자 정합 ${m.grid_fit_pct}% · 외곽 꼭짓점 ${m.exterior_corners}개 · 동선 면적 ${m.circulation_pct}%`);
   lines.push(`물 쓰는 공간 집중 ${m.wet_cluster_pct ?? '-'}% · 상하 정렬 ${m.wet_stack_pct ?? '-'}% · 내력선 상하 정렬 ${m.stacked_bearing_pct ?? '-'}%`);
   lines.push(`최대 바닥 장선 스팬 ${m.max_floor_span_mm ?? '-'}mm · 최대 지붕 트러스 스팬 ${m.max_roof_span_mm ?? '-'}mm`);
+  lines.push(`대지 여유 북 ${m.yard_mm.N} · 동 ${m.yard_mm.E} · 남 ${m.yard_mm.S} · 서 ${m.yard_mm.W}mm · 출입문에서 도로 ${m.entry_to_road_mm ?? '-'}mm · 주차에서 도로 ${m.parking_to_road_mm ?? '-'}mm`);
   lines.push('');
   for (const r of m.rooms) lines.push(`  ${r.level} ${r.id} (${r.use}) ${r.area_m2}㎡ ${r.w}×${r.h}`);
   return lines.join('\n');

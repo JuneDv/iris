@@ -16,7 +16,8 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 export function renderSvg(plan, brief, { review } = {}) {
   const model = analyzePlan(plan);
   const site = siteRect(brief);
-  const panelW = site.w * SCALE + MARGIN * 2;
+  const sideRoad = ['E', 'W'].some((side) => brief.site.edges?.[side]?.kind === 'road');
+  const panelW = site.w * SCALE + MARGIN * 2 + (sideRoad ? 20 : 0);
   const panelH = site.h * SCALE + MARGIN * 2;
   const notes = review?.issues?.length ? review.issues.length * 16 + 30 : 0;
   const width = panelW * model.levels.length;
@@ -26,7 +27,7 @@ export function renderSvg(plan, brief, { review } = {}) {
   out.push(`<rect width="${width}" height="${height}" fill="#ffffff"/>`);
 
   model.levels.forEach((level, k) => {
-    const ox = panelW * k + MARGIN;
+    const ox = panelW * k + MARGIN + (brief.site.edges?.W?.kind === 'road' ? 20 : 0);
     const oy = MARGIN + 24;
     const X = (x) => ox + x * SCALE;
     const Y = (y) => oy + (site.h - y) * SCALE;
@@ -43,7 +44,10 @@ export function renderSvg(plan, brief, { review } = {}) {
         : side === 'W' ? { x: -band, y: 0, w: band, h: site.h } : { x: site.w, y: 0, w: band, h: site.h };
       out.push(rect(r, 'fill="#d0d0d0"'));
       const label = `도로${edge.road_width_mm ? ` ${edge.road_width_mm / 1000}m` : ''}`;
-      out.push(`<text x="${X(r.x + r.w / 2)}" y="${Y(r.y + r.h / 2) + 4}" text-anchor="middle" fill="#555">${label}</text>`);
+      const tx = X(r.x + r.w / 2);
+      const ty = Y(r.y + r.h / 2);
+      const turn = side === 'E' || side === 'W' ? ` transform="rotate(-90 ${tx} ${ty})"` : '';
+      out.push(`<text x="${tx}" y="${ty + 4}" text-anchor="middle" fill="#555"${turn}>${label}</text>`);
     }
 
     out.push(rect(site, 'fill="#f7faf4" stroke="#333" stroke-width="1.5"'));
