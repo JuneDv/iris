@@ -6,12 +6,14 @@ import { loadStandards } from './model.mjs';
 import { buildSystemPrompt } from './prompt.mjs';
 import { renderSvg } from './render.mjs';
 import { reviewPlan } from './review.mjs';
+import { buildViewer } from './viz.mjs';
 
 const HELP = `사용법
   plan check  <plan.json> --brief <brief.json> [--json]      평면을 검토한다
   plan render <plan.json> --brief <brief.json> [-o out.svg]  평면을 SVG 도면으로 그린다
   plan design --brief <brief.json> [--out <dir>]             에이전트가 평면을 설계한다
               [--model <id>] [--effort low|medium|high|xhigh|max] [--max-turns <n>]
+  plan viz    <실행 폴더> [<실행 폴더> ...] -o viewer.html      제출안을 넘겨 보는 HTML 뷰어를 만든다
   plan guide                                                 에이전트에게 주는 설계 지침을 출력한다
 
 공통 옵션
@@ -60,6 +62,7 @@ async function design(args, standards) {
   const brief = readJson(args.brief);
   const outDir = resolve(args.out || join('runs', new Date().toISOString().replace(/[:.]/g, '-')));
   mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, 'brief.json'), `${JSON.stringify(brief, null, 2)}\n`);
   const eventsFile = join(outDir, 'events.jsonl');
 
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
@@ -118,6 +121,12 @@ export async function main(argv) {
 
   if (command === 'guide') { console.log(buildSystemPrompt(standards)); return 0; }
   if (command === 'design') return design(args, standards);
+  if (command === 'viz') {
+    if (!args._.length || !args.o) throw new Error('plan viz <실행 폴더> [...] -o <viewer.html> 형식으로 실행하세요.');
+    writeFileSync(resolve(args.o), buildViewer(args._, standards));
+    console.log(`저장: ${resolve(args.o)}`);
+    return 0;
+  }
 
   if (command === 'check' || command === 'render') {
     if (!args._[0] || !args.brief) throw new Error(`plan ${command} <plan.json> --brief <brief.json> 형식으로 실행하세요.`);

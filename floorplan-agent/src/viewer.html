@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>평면 설계 에이전트 시험 결과</title>
+<meta name="claude:search" content="경량목구조 단독주택 평면 설계 에이전트의 시험 결과를 보는 뷰어. 시험별로 대지와 요구사항, 에이전트가 제출한 평면 도면, 검토 결과와 품질 지표를 제출안 단위로 넘겨 가며 비교한다. 대지 위에 실 배치를 그린 평면도와 표로 구성된 설계 검토 화면이다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* 레이아웃: 위에 시험 선택과 제출안 비교표, 가운데 도면, 옆에 요구사항과 검토 결과. 도면은 항상 밝은 도면지 위에 둔다. */
+:root {
+  --bg: #eef1f4;
+  --surface: #ffffff;
+  --ink: #17212b;
+  --muted: #5d6b79;
+  --line: #d3dae1;
+  --accent: #1d5fa6;
+  --accent-soft: #dfeaf6;
+  --good: #1e7a4c;
+  --good-soft: #dcf0e5;
+  --warn: #8a6100;
+  --warn-soft: #fbeecb;
+  --crit: #b3261e;
+  --crit-soft: #f9dedc;
+  --sheet: #ffffff;
+  --font-body: 'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --font-num: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #12181e; --surface: #1b232b; --ink: #e6ebf0; --muted: #9aa7b4; --line: #2f3a45;
+    --accent: #7db4ee; --accent-soft: #1f3349;
+    --good: #6fcf9a; --good-soft: #17352a; --warn: #e6c05c; --warn-soft: #3a2f12; --crit: #f2928b; --crit-soft: #40201e;
+    --sheet: #f4f6f8;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12181e; --surface: #1b232b; --ink: #e6ebf0; --muted: #9aa7b4; --line: #2f3a45;
+  --accent: #7db4ee; --accent-soft: #1f3349;
+  --good: #6fcf9a; --good-soft: #17352a; --warn: #e6c05c; --warn-soft: #3a2f12; --crit: #f2928b; --crit-soft: #40201e;
+  --sheet: #f4f6f8;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; }
+.page { max-width: 1280px; margin: 0 auto; padding: 24px 20px 56px; display: flex; flex-direction: column; gap: 20px; }
+header h1 { margin: 0 0 4px; font-size: 24px; font-weight: 700; text-wrap: balance; }
+header p { margin: 0; color: var(--muted); max-width: 68ch; }
+h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tab { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 200px; }
+.tab small { color: var(--muted); font-size: 12.5px; }
+.tab[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+button:focus-visible, .tab:focus-visible, tr[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+td.r, th.r { text-align: right; }
+td.wrap { white-space: normal; min-width: 220px; }
+tbody tr:last-child td { border-bottom: 0; }
+.attempts tbody tr { cursor: pointer; }
+.attempts tbody tr:hover { background: var(--accent-soft); }
+.attempts tbody tr[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.pill.good { background: var(--good-soft); color: var(--good); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.crit { background: var(--crit-soft); color: var(--crit); }
+.pill.final { background: var(--accent); color: var(--surface); }
+
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; align-items: start; }
+.trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; align-items: start; }
+.drawing-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.drawing-head h2 { margin: 0; flex: 1 1 auto; }
+.stepper { display: flex; gap: 6px; }
+.stepper button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+.stepper button:disabled { opacity: .4; cursor: default; }
+.concept { margin: 0 0 12px; color: var(--muted); }
+.sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow-x: auto; }
+.sheet svg { display: block; width: 100%; height: auto; min-width: 640px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--muted); font-size: 12.5px; }
+.legend span::before { content: ''; display: inline-block; width: 18px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 4px solid var(--k); }
+.legend .dash::before { border-top-style: dashed; border-top-width: 2px; }
+
+.issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.issues li { border-left: 3px solid var(--k); padding: 2px 0 2px 10px; font-size: 13.5px; }
+.issues code { font-family: var(--font-num); font-size: 12px; color: var(--muted); margin-right: 6px; }
+.empty { color: var(--muted); margin: 0; font-size: 13.5px; }
+dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 13.5px; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; text-align: right; }
+.prefs { margin: 0; padding-left: 18px; font-size: 13.5px; }
+.note { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
+
+.prose { max-width: 78ch; }
+.prose h3 { font-size: 15px; margin: 18px 0 6px; }
+.prose h3:first-child { margin-top: 0; }
+.prose ul, .prose ol { padding-left: 20px; margin: 6px 0; }
+.prose li { margin: 3px 0; }
+.prose code { font-family: var(--font-num); font-size: 12.5px; background: var(--bg); padding: 0 4px; border-radius: 3px; }
+.prose td, .prose th { white-space: normal; vertical-align: top; }
+
+@media (max-width: 900px) { .work { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .page { padding: 16px 16px 40px; } .tab { min-width: 0; flex: 1 1 100%; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>평면 설계 에이전트 시험 결과</h1>
+    <p>대지와 요구사항만 받은 에이전트가 제출한 평면입니다. 제출안을 고르면 도면과 검토 결과가 바뀝니다. 경량목구조 기준 수치는 임시 값입니다.</p>
+  </header>
+
+  <div class="tabs" id="tabs" role="tablist" aria-label="시험 선택"></div>
+
+  <section class="card">
+    <h2>제출안 비교</h2>
+    <div class="scroll"><table class="attempts" id="attempts"></table></div>
+  </section>
+
+  <section class="card">
+      <div class="drawing-head">
+        <h2 id="drawing-title"></h2>
+        <div class="stepper">
+          <button type="button" id="prev">이전 안</button>
+          <button type="button" id="next">다음 안</button>
+        </div>
+      </div>
+      <p class="concept" id="concept"></p>
+      <div id="drawing"></div>
+      <div class="legend">
+        <span style="--k:#3b8fd6">창</span>
+        <span style="--k:#8a5a2b">문</span>
+        <span style="--k:#111">외벽</span>
+        <span class="dash" style="--k:#111">내부 내력벽</span>
+        <span class="dash" style="--k:#c0392b">건축 가능 영역</span>
+      </div>
+  </section>
+
+  <div class="trio">
+      <section class="card">
+        <h2>검토 결과</h2>
+        <div id="issues"></div>
+      </section>
+      <section class="card">
+        <h2>요구사항 대조</h2>
+        <div class="scroll"><table id="program"></table></div>
+        <h2 style="margin-top:16px">건축주 선호</h2>
+        <ol class="prefs" id="prefs"></ol>
+        <p class="note">선호 문장은 코드가 확인하지 못합니다. 도면을 보고 판단해야 합니다.</p>
+      </section>
+      <section class="card">
+        <h2>대지와 외부 제약</h2>
+        <dl class="kv" id="site"></dl>
+      </section>
+    </div>
+
+  <div class="work">
+    <section class="card">
+      <h2>품질 지표</h2>
+      <dl class="kv" id="metrics"></dl>
+    </section>
+    <section class="card">
+      <h2>실 목록</h2>
+      <div class="scroll"><table id="rooms"></table></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>에이전트의 설계 설명</h2>
+    <div class="prose" id="summary"></div>
+  </section>
+</div>
+
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const num = (v, unit = '') => (v === null || v === undefined ? '없음' : `<span class="num">${Number(v).toLocaleString('ko-KR')}</span>${unit}`);
+const SIDE = { N: '북', E: '동', S: '남', W: '서' };
+
+const state = { run: 0, attempt: 0 };
+
+function bestAttempt(run) {
+  const final = run.attempts.findIndex((a) => a.final);
+  if (final >= 0) return final;
+  for (let i = run.attempts.length - 1; i >= 0; i--) if (run.attempts[i].pass) return i;
+  return Math.max(run.attempts.length - 1, 0);
+}
+
+function statusPill(a) {
+  if (!a.valid) return '<span class="pill crit">도면 오류</span>';
+  if (!a.pass) return '<span class="pill crit">미통과</span>';
+  return a.issues.length ? '<span class="pill warn">통과, 권고 있음</span>' : '<span class="pill good">통과</span>';
+}
+
+function renderTabs() {
+  $('tabs').innerHTML = DATA.runs.map((run, i) => {
+    const passed = run.attempts.some((a) => a.pass);
+    return `<button type="button" class="tab" role="tab" aria-selected="${i === state.run}" data-run="${i}">
+      <strong>${esc(run.title)}</strong>
+      <small>제출 ${run.attempts.length}회 · ${passed ? '통과안 있음' : '통과안 없음'}</small></button>`;
+  }).join('');
+}
+
+function renderAttempts(run) {
+  const rows = run.attempts.map((a, i) => {
+    const m = a.metrics;
+    const must = a.issues.filter((x) => x.level === 'must').length;
+    const advise = a.issues.filter((x) => x.level === 'advise').length;
+    return `<tr tabindex="0" data-attempt="${i}" aria-selected="${i === state.attempt}">
+      <td><strong>${esc(a.id)}</strong> ${a.final ? '<span class="pill final">최종</span>' : ''}</td>
+      <td>${statusPill(a)}</td>
+      <td class="r">${a.valid ? num(must) : num(a.errors.length)}</td>
+      <td class="r">${a.valid ? num(advise) : ''}</td>
+      <td class="r">${m ? num(m.gfa_m2) : ''}</td>
+      <td class="r">${m ? num(m.south_exposure_pct) : ''}</td>
+      <td class="r">${m ? num(m.circulation_pct) : ''}</td>
+      <td class="r">${m ? num(m.wet_cluster_pct) : ''}</td>
+      <td class="r">${m ? num(m.exterior_corners) : ''}</td>
+    </tr>`;
+  }).join('');
+  $('attempts').innerHTML = `<thead><tr><th>제출안</th><th>상태</th><th class="r">필수 또는 오류</th><th class="r">권고</th>
+    <th class="r">연면적 ㎡</th><th class="r">남향 %</th><th class="r">동선 %</th><th class="r">물 쓰는 공간 집중 %</th><th class="r">외곽 꼭짓점</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+function renderDrawing(a) {
+  $('drawing-title').innerHTML = `${esc(a.id)} ${esc(a.name)} ${a.final ? '<span class="pill final">최종</span>' : ''}`;
+  $('concept').textContent = a.concept || '';
+  $('drawing').innerHTML = a.svg
+    ? `<div class="sheet">${a.svg}</div>`
+    : '<p class="empty">이 제출안은 도면으로 성립하지 않아 그릴 수 없습니다. 오류는 검토 결과에 있습니다.</p>';
+}
+
+function renderIssues(a) {
+  if (!a.valid) {
+    $('issues').innerHTML = `<ul class="issues">${a.errors.map((e) => `<li style="--k:var(--crit)"><code>${esc(e.code)}</code>${esc(e.path ? `${e.path}: ` : '')}${esc(e.message)}</li>`).join('')}</ul>`;
+    return;
+  }
+  if (!a.issues.length) { $('issues').innerHTML = '<p class="empty">필수 항목과 권고 항목이 없습니다.</p>'; return; }
+  $('issues').innerHTML = `<ul class="issues">${a.issues.map((x) => {
+    const crit = x.level === 'must';
+    return `<li style="--k:var(${crit ? '--crit' : '--warn'})"><span class="pill ${crit ? 'crit' : 'warn'}">${crit ? '필수' : '권고'}</span> <code>${esc(x.code)}</code>${esc(x.message)}</li>`;
+  }).join('')}</ul>`;
+}
+
+function renderProgram(run, a) {
+  const target = run.brief.program?.target_gfa_m2;
+  const rows = (a.program || []).map((p) => {
+    const ok = p.have >= p.need;
+    const label = `${p.on_level ? `${p.on_level}층 ` : ''}${p.use}${p.min_area_m2 ? ` ${p.min_area_m2}㎡ 이상` : ''}`;
+    return `<tr><td>${esc(label)}</td><td class="r">${num(p.need)}</td><td class="r">${num(p.have)}</td><td><span class="pill ${ok ? 'good' : 'crit'}">${ok ? '충족' : '부족'}</span></td></tr>`;
+  });
+  if (target && a.metrics) {
+    const gfa = a.metrics.gfa_m2;
+    const ok = (target.min === undefined || gfa >= target.min) && (target.max === undefined || gfa <= target.max);
+    rows.push(`<tr><td>연면적 ${esc(target.min ?? '')}~${esc(target.max ?? '')}㎡</td><td class="r"></td><td class="r">${num(gfa)}</td><td><span class="pill ${ok ? 'good' : 'crit'}">${ok ? '충족' : '벗어남'}</span></td></tr>`);
+  }
+  $('program').innerHTML = rows.length
+    ? `<thead><tr><th>요구</th><th class="r">필요</th><th class="r">계획</th><th></th></tr></thead><tbody>${rows.join('')}</tbody>`
+    : '<tbody><tr><td class="empty">도면이 성립하지 않아 대조할 수 없습니다.</td></tr></tbody>';
+  $('prefs').innerHTML = (run.brief.preferences || []).map((p) => `<li>${esc(p)}</li>`).join('');
+}
+
+function renderSite(run) {
+  const { site, constraints: c = {} } = run.brief;
+  const roads = Object.entries(site.edges || {}).filter(([, e]) => e.kind === 'road').map(([side, e]) => `${SIDE[side]}측${e.road_width_mm ? ` ${e.road_width_mm / 1000}m` : ''}`);
+  const rows = [
+    ['대지', `${num(site.width_mm)} × ${num(site.depth_mm)} mm`],
+    ['대지 면적', num(Math.round(site.width_mm * site.depth_mm / 1e4) / 100, ' ㎡')],
+    ['도로', esc(roads.join(', ') || '없음')],
+    ['건축면적 상한', num(c.max_footprint_m2, ' ㎡')],
+    ['연면적 상한', num(c.max_gfa_m2, ' ㎡')],
+    ['층수 상한', num(c.max_storeys, '층')],
+    ['처마 높이 상한', num(c.max_eave_height_mm, ' mm')],
+    ['주차', num(c.parking_stalls, '대')],
+  ];
+  $('site').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+}
+
+function renderMetrics(a) {
+  const m = a.metrics;
+  if (!m) { $('metrics').innerHTML = '<dt class="empty">도면이 성립하지 않아 지표가 없습니다.</dt><dd></dd>'; $('rooms').innerHTML = ''; return; }
+  const rows = [
+    ['연면적', num(m.gfa_m2, ' ㎡')],
+    ['건축면적', `${num(m.footprint_m2, ' ㎡')} (대지의 ${num(m.coverage_pct, '%')})`],
+    ['층수와 처마 높이', `${num(m.storeys, '층')}, ${num(m.eave_height_mm, ' mm')}`],
+    ['남향 비율', num(m.south_exposure_pct, '%')],
+    ['격자 정합', num(m.grid_fit_pct, '%')],
+    ['외곽 꼭짓점', num(m.exterior_corners, '개')],
+    ['동선 면적 비율', num(m.circulation_pct, '%')],
+    ['물 쓰는 공간 집중', num(m.wet_cluster_pct, '%')],
+    ['물 쓰는 공간 상하 정렬', num(m.wet_stack_pct, '%')],
+    ['내력선 상하 정렬', num(m.stacked_bearing_pct, '%')],
+    ['최대 바닥 장선 스팬', num(m.max_floor_span_mm, ' mm')],
+    ['최대 지붕 트러스 스팬', num(m.max_roof_span_mm, ' mm')],
+    ['대지 여유', ['N', 'E', 'S', 'W'].map((s) => `${SIDE[s]} ${num(m.yard_mm[s])}`).join(' · ') + ' mm'],
+    ['출입문에서 도로', num(m.entry_to_road_mm, ' mm')],
+    ['주차에서 도로', num(m.parking_to_road_mm, ' mm')],
+  ];
+  $('metrics').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  $('rooms').innerHTML = `<thead><tr><th>층</th><th>실</th><th>용도</th><th class="r">면적 ㎡</th><th class="r">가로 × 세로 mm</th></tr></thead><tbody>${
+    m.rooms.map((r) => `<tr><td>${esc(r.level)}</td><td>${esc(r.name)}</td><td>${esc(r.use)}</td><td class="r">${num(r.area_m2)}</td><td class="r">${num(r.w)} × ${num(r.h)}</td></tr>`).join('')}</tbody>`;
+}
+
+/** 설계 설명에 쓰인 범위의 마크다운만 옮긴다: 제목, 목록, 표, 굵은 글씨, 코드. */
+function markdown(text) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  const out = [];
+  let list = null;
+  let table = null;
+  const close = () => {
+    if (list) { out.push(`</${list}>`); list = null; }
+    if (table) { out.push('</tbody></table></div>'); table = null; }
+  };
+  for (const raw of text.split('\n')) {
+    const line = raw.trimEnd();
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+    const ordered = line.match(/^\s*\d+\.\s+(.*)$/);
+    if (line.startsWith('|')) {
+      const cells = line.slice(1, line.endsWith('|') ? -1 : undefined).split('|').map((c) => c.trim());
+      if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+      if (!table) {
+        if (list) { out.push(`</${list}>`); list = null; }
+        out.push(`<div class="scroll"><table><thead><tr>${cells.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>`);
+        table = true;
+      } else out.push(`<tr>${cells.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`);
+    } else if (heading) { close(); out.push(`<h3>${inline(heading[1])}</h3>`); }
+    else if (bullet || ordered) {
+      const tag = bullet ? 'ul' : 'ol';
+      if (table) close();
+      if (list !== tag) { if (list) out.push(`</${list}>`); out.push(`<${tag}>`); list = tag; }
+      out.push(`<li>${inline((bullet || ordered)[1])}</li>`);
+    } else if (line.trim() === '') { if (table) close(); }
+    else { close(); out.push(`<p>${inline(line)}</p>`); }
+  }
+  close();
+  return out.join('\n');
+}
+
+function render() {
+  const run = DATA.runs[state.run];
+  const a = run.attempts[state.attempt];
+  renderTabs();
+  renderAttempts(run);
+  renderSite(run);
+  $('summary').innerHTML = run.summary ? markdown(run.summary) : '<p class="empty">설계 설명이 없습니다.</p>';
+  if (!a) return;
+  renderDrawing(a);
+  renderIssues(a);
+  renderProgram(run, a);
+  renderMetrics(a);
+  $('prev').disabled = state.attempt === 0;
+  $('next').disabled = state.attempt === run.attempts.length - 1;
+}
+
+function selectRun(i) { state.run = i; state.attempt = bestAttempt(DATA.runs[i]); render(); }
+function selectAttempt(i) { state.attempt = i; render(); }
+
+$('tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-run]'); if (b) selectRun(Number(b.dataset.run)); });
+$('attempts').addEventListener('click', (e) => { const r = e.target.closest('[data-attempt]'); if (r) selectAttempt(Number(r.dataset.attempt)); });
+$('attempts').addEventListener('keydown', (e) => {
+  const r = e.target.closest('[data-attempt]');
+  if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectAttempt(Number(r.dataset.attempt)); }
+});
+$('prev').addEventListener('click', () => selectAttempt(state.attempt - 1));
+$('next').addEventListener('click', () => selectAttempt(state.attempt + 1));
+
+selectRun(0);
+</script>
+</body>
+</html>
