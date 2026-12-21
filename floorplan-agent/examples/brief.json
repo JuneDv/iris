@@ -1,0 +1,41 @@
+{
+  "project": "예시 단독주택",
+  "site": {
+    "width_mm": 16000,
+    "depth_mm": 20000,
+    "note": "좌표 원점은 대지 남서쪽 모서리, +x는 동쪽, +y는 정북이다.",
+    "edges": {
+      "N": { "kind": "adjacent" },
+      "E": { "kind": "adjacent" },
+      "S": { "kind": "road", "road_width_mm": 6000 },
+      "W": { "kind": "adjacent" }
+    }
+  },
+  "constraints": {
+    "source": "외부 법규 검토 결과를 옮겨 적는 자리다. 아래는 예시 값이다.",
+    "buildable_area": { "x": 500, "y": 1000, "w": 15000, "h": 17500 },
+    "max_footprint_m2": 192,
+    "max_gfa_m2": 480,
+    "max_storeys": 2,
+    "max_eave_height_mm": 9000,
+    "parking_stalls": 1
+  },
+  "program": {
+    "max_storeys": 2,
+    "target_gfa_m2": { "min": 120, "max": 150 },
+    "rooms": [
+      { "use": "거실", "count": 1, "min_area_m2": 20 },
+      { "use": "주방", "count": 1, "min_area_m2": 12 },
+      { "use": "침실", "count": 3, "min_area_m2": 9 },
+      { "use": "침실", "count": 1, "min_area_m2": 9, "on_level": 1 },
+      { "use": "욕실", "count": 2, "min_area_m2": 3.5 },
+      { "use": "현관", "count": 1, "min_area_m2": 3 }
+    ]
+  },
+  "preferences": [
+    "거실과 주방은 남향으로 두고 서로 열린 구성으로 한다.",
+    "부모님이 쓸 침실 1개는 1층에 둔다.",
+    "남쪽 마당을 넓게 남긴다.",
+    "주차는 남쪽 도로에서 바로 들어온다."
+  ]
+}

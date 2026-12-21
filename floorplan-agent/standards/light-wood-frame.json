@@ -1,0 +1,16 @@
+{
+  "title": "경량목구조 설계 표준 (임시 값)",
+  "note": "모든 수치는 프로토타입용 임시 값이다. 회사 표준 상세와 구조 스팬표의 값으로 교체해야 한다.",
+  "grid_mm": 610,
+  "floor_joist_span_mm": { "standard": 4880, "engineered": 6100 },
+  "roof_truss_span_mm": { "standard": 9760, "engineered": 12200 },
+  "opening_width_mm": { "standard": 2440, "max": 4880 },
+  "min_solid_wall_ratio": 0.25,
+  "stack_tolerance_mm": 305,
+  "max_floor_to_floor_mm": 3100,
+  "min_room_width_mm": { "habitable": 2440, "bath": 1220, "corridor": 915 },
+  "stair": { "min_width_mm": 915, "min_area_m2": 3.3, "min_overlap_m2": 1.5 },
+  "min_connection_width_mm": 760,
+  "min_window_ratio": 0.1,
+  "parking_stall_mm": { "w": 2500, "h": 5000 }
+}

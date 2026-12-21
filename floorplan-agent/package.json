@@ -1,0 +1,21 @@
+{
+  "name": "floorplan-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "경량목구조 단독주택 평면 설계 의사결정 에이전트 프로토타입",
+  "type": "module",
+  "bin": {
+    "plan": "./bin/plan"
+  },
+  "engines": {
+    "node": ">=20.6.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "plan": "node ./bin/plan"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "name": "기준 평면 (사람이 작성한 예시)",
+  "concept": "남북 2열 구성의 2층 박스형. 중앙 내력벽 한 줄로 장선 스팬을 나눈다.",
+  "levels": [
+    {
+      "id": "1F",
+      "floor_to_floor_mm": 2900,
+      "span_dir": "y",
+      "spaces": [
+        { "id": "living", "use": "거실", "x": 3050, "y": 10980, "w": 4880, "h": 4270 },
+        { "id": "kitchen", "use": "주방", "x": 7930, "y": 10980, "w": 4880, "h": 4270 },
+        { "id": "bed1", "use": "침실", "x": 3050, "y": 15250, "w": 3660, "h": 3050 },
+        { "id": "bath1", "use": "욕실", "x": 6710, "y": 15250, "w": 1830, "h": 3050 },
+        { "id": "stair1", "use": "계단", "x": 8540, "y": 15250, "w": 1830, "h": 3050 },
+        { "id": "entry", "use": "현관", "x": 10370, "y": 15250, "w": 2440, "h": 3050 }
+      ],
+      "bearing_walls": [{ "x1": 3050, "y1": 15250, "x2": 12810, "y2": 15250 }],
+      "openings": [
+        { "space": "living", "side": "S", "kind": "window", "width_mm": 2440, "height_mm": 1800 },
+        { "space": "living", "side": "W", "kind": "window", "width_mm": 1220, "height_mm": 1200 },
+        { "space": "kitchen", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1200 },
+        { "space": "kitchen", "side": "E", "kind": "window", "width_mm": 1220, "height_mm": 1000 },
+        { "space": "bed1", "side": "N", "kind": "window", "width_mm": 1220, "height_mm": 1200 },
+        { "space": "bed1", "side": "W", "kind": "window", "width_mm": 1220, "height_mm": 1200 },
+        { "space": "bath1", "side": "N", "kind": "window", "width_mm": 610, "height_mm": 610 },
+        { "space": "entry", "side": "E", "kind": "door", "width_mm": 1000, "height_mm": 2100 }
+      ],
+      "connections": [
+        { "a": "living", "b": "kitchen", "kind": "open" },
+        { "a": "living", "b": "bed1", "kind": "door" },
+        { "a": "living", "b": "bath1", "kind": "door" },
+        { "a": "kitchen", "b": "stair1", "kind": "open" },
+        { "a": "kitchen", "b": "entry", "kind": "door" }
+      ]
+    },
+    {
+      "id": "2F",
+      "floor_to_floor_mm": 2900,
+      "span_dir": "y",
+      "spaces": [
+        { "id": "bed2", "use": "침실", "x": 3050, "y": 10980, "w": 4880, "h": 3050 },
+        { "id": "family", "use": "가족실", "x": 7930, "y": 10980, "w": 4880, "h": 3050 },
+        { "id": "hall2", "use": "복도", "x": 3050, "y": 14030, "w": 9760, "h": 1220 },
+        { "id": "bed3", "use": "침실", "x": 3050, "y": 15250, "w": 3660, "h": 3050 },
+        { "id": "bath2", "use": "욕실", "x": 6710, "y": 15250, "w": 1830, "h": 3050 },
+        { "id": "stair2", "use": "계단", "x": 8540, "y": 15250, "w": 1830, "h": 3050 },
+        { "id": "dress", "use": "드레스룸", "x": 10370, "y": 15250, "w": 2440, "h": 3050 }
+      ],
+      "openings": [
+        { "space": "bed2", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1200 },
+        { "space": "bed2", "side": "W", "kind": "window", "width_mm": 1220, "height_mm": 1200 },
+        { "space": "family", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1200 },
+        { "space": "hall2", "side": "W", "kind": "window", "width_mm": 610, "height_mm": 1200 },
+        { "space": "bed3", "side": "N", "kind": "window", "width_mm": 1220, "height_mm": 1200 },
+        { "space": "bath2", "side": "N", "kind": "window", "width_mm": 610, "height_mm": 610 }
+      ],
+      "connections": [
+        { "a": "stair2", "b": "hall2", "kind": "open" },
+        { "a": "hall2", "b": "bed2", "kind": "door" },
+        { "a": "hall2", "b": "family", "kind": "door" },
+        { "a": "hall2", "b": "bed3", "kind": "door" },
+        { "a": "hall2", "b": "bath2", "kind": "door" },
+        { "a": "hall2", "b": "dress", "kind": "door" }
+      ]
+    }
+  ],
+  "parking": [{ "x": 12500, "y": 1000, "w": 2500, "h": 5000 }]
+}
