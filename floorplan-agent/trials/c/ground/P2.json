@@ -1,0 +1,504 @@
+{
+  "name": "1층 생활 중심 - 남향 일자 배치 (P2)",
+  "concept": "대지 북쪽에 동서로 긴 얕은 일자 매스(14.64m x 7.32m)를 붙이고 남쪽 마당을 깊게 남긴다. 남쪽 정면을 서쪽부터 안방, 거실, 주방, 현관, 부모님 방 다섯 칸으로 나눠 1층의 주요 실이 모두 남쪽 창을 갖게 한다. 생활은 1층에서 끝나고, 2층은 현관 칸과 부모님 방 칸 위에만 자녀 방 두 개와 욕실을 올린다.",
+  "priorities": [
+    "south",
+    "circulation",
+    "south_yard",
+    "structure",
+    "simple_form",
+    "module",
+    "wet"
+  ],
+  "decisions": [
+    {
+      "item": "massing",
+      "choice": "box",
+      "reason": "1층 바닥이 큰 안이라 외곽을 꺾으면 골조와 지붕이 빠르게 복잡해진다. 얕은 일자형으로 남쪽 정면 길이를 최대로 쓰고 마당도 깊게 남긴다."
+    },
+    {
+      "item": "entry_side",
+      "choice": "S",
+      "reason": "도로와 주차가 남쪽이고 부모님이 계단이나 긴 우회 없이 드나들어야 하므로 현관을 남쪽 정면에 둔다."
+    },
+    {
+      "item": "ldk",
+      "choice": "open",
+      "reason": "건축주 지정. 거실과 주방을 벽 없이 나란히 붙인다."
+    },
+    {
+      "item": "master_level",
+      "choice": "1",
+      "reason": "건축주 지정. 안방을 1층 서쪽 끝에 두어 계단 없이 지낸다."
+    },
+    {
+      "item": "계단은 현관 홀 북쪽에 둔다",
+      "choice": "현관 칸 북쪽",
+      "reason": "자녀만 쓰는 계단이므로 1층 생활 동선을 가로지르지 않게 홀 끝에 붙인다."
+    },
+    {
+      "item": "2층은 자녀 방 두 개와 욕실만 둔다",
+      "choice": "현관 칸과 부모님 방 칸 위 5.49m x 7.32m",
+      "reason": "방향에 따라 2층은 자녀 영역으로만 쓰고, 1층 내력선 위에 그대로 올려 보를 피한다."
+    },
+    {
+      "item": "주차는 대지 남동쪽 도로변에 둔다",
+      "choice": "남동 모서리",
+      "reason": "도로에서 바로 들어오고 현관까지 짧게 걷는다. 마당 서쪽을 한 덩어리로 남긴다."
+    },
+    {
+      "item": "현관 칸 폭을 2.44m로 넓게 잡는다",
+      "choice": "2440",
+      "reason": "부모님의 보행 보조기와 휠체어 회전을 고려해 현관과 홀을 넓힌다. 동선 면적이 조금 늘어난다."
+    },
+    {
+      "item": "1층 욕실 두 개",
+      "choice": "안방 전용 1, 홀과 부모님 방 양쪽에서 쓰는 공용 1",
+      "reason": "부모님 방에서 바로 들어가는 욕실이 필요하고 손님도 홀에서 쓸 수 있어야 한다."
+    },
+    {
+      "item": "2층 홀은 계단 도착 지점 앞 2.44m x 1.22m만 둔다",
+      "choice": "최소 홀",
+      "reason": "동선 면적을 줄이려고 복도를 방 두 개와 욕실 문이 모이는 계단참 크기로 줄이고, 남는 자리는 자녀 방 수납으로 돌린다."
+    }
+  ],
+  "levels": [
+    {
+      "id": "1F",
+      "floor_to_floor_mm": 2900,
+      "span_dir": "y",
+      "spaces": [
+        {
+          "id": "master",
+          "use": "침실",
+          "name": "안방",
+          "x": 680,
+          "y": 11180,
+          "w": 3050,
+          "h": 4880
+        },
+        {
+          "id": "m_bath",
+          "use": "욕실",
+          "name": "안방 욕실",
+          "x": 680,
+          "y": 16060,
+          "w": 1830,
+          "h": 2440
+        },
+        {
+          "id": "m_dress",
+          "use": "드레스룸",
+          "name": "안방 드레스룸",
+          "x": 2510,
+          "y": 16060,
+          "w": 1220,
+          "h": 2440
+        },
+        {
+          "id": "living",
+          "use": "거실",
+          "name": "거실 겸 식당",
+          "x": 3730,
+          "y": 11180,
+          "w": 3660,
+          "h": 7320
+        },
+        {
+          "id": "kitchen",
+          "use": "주방",
+          "name": "주방",
+          "x": 7390,
+          "y": 11180,
+          "w": 2440,
+          "h": 5490
+        },
+        {
+          "id": "utility",
+          "use": "다용도실",
+          "name": "다용도실",
+          "x": 7390,
+          "y": 16670,
+          "w": 2440,
+          "h": 1830
+        },
+        {
+          "id": "entrance",
+          "use": "현관",
+          "name": "현관",
+          "x": 9830,
+          "y": 11180,
+          "w": 2440,
+          "h": 2440
+        },
+        {
+          "id": "hall1",
+          "use": "복도",
+          "name": "홀",
+          "x": 9830,
+          "y": 13620,
+          "w": 2440,
+          "h": 3050
+        },
+        {
+          "id": "stair1",
+          "use": "계단",
+          "name": "계단",
+          "x": 9830,
+          "y": 16670,
+          "w": 2440,
+          "h": 1830
+        },
+        {
+          "id": "parents",
+          "use": "침실",
+          "name": "부모님 방",
+          "x": 12270,
+          "y": 11180,
+          "w": 3050,
+          "h": 4270
+        },
+        {
+          "id": "bath1",
+          "use": "욕실",
+          "name": "공용 욕실",
+          "x": 12270,
+          "y": 15450,
+          "w": 1830,
+          "h": 3050
+        },
+        {
+          "id": "p_closet",
+          "use": "드레스룸",
+          "name": "부모님 방 수납",
+          "x": 14100,
+          "y": 15450,
+          "w": 1220,
+          "h": 3050
+        }
+      ],
+      "bearing_walls": [
+        {
+          "x1": 9830,
+          "y1": 11180,
+          "x2": 9830,
+          "y2": 18500
+        },
+        {
+          "x1": 9830,
+          "y1": 13620,
+          "x2": 12270,
+          "y2": 13620
+        },
+        {
+          "x1": 9830,
+          "y1": 16670,
+          "x2": 12270,
+          "y2": 16670
+        },
+        {
+          "x1": 12270,
+          "y1": 15450,
+          "x2": 15320,
+          "y2": 15450
+        }
+      ],
+      "openings": [
+        {
+          "space": "master",
+          "side": "S",
+          "kind": "window",
+          "width_mm": 1830,
+          "height_mm": 1500
+        },
+        {
+          "space": "master",
+          "side": "W",
+          "kind": "window",
+          "width_mm": 1220,
+          "height_mm": 1200
+        },
+        {
+          "space": "m_bath",
+          "side": "N",
+          "kind": "window",
+          "width_mm": 610,
+          "height_mm": 610
+        },
+        {
+          "space": "living",
+          "side": "S",
+          "kind": "window",
+          "width_mm": 2440,
+          "height_mm": 2100
+        },
+        {
+          "space": "living",
+          "side": "N",
+          "kind": "window",
+          "width_mm": 1220,
+          "height_mm": 1200
+        },
+        {
+          "space": "kitchen",
+          "side": "S",
+          "kind": "window",
+          "width_mm": 1830,
+          "height_mm": 1200
+        },
+        {
+          "space": "utility",
+          "side": "N",
+          "kind": "window",
+          "width_mm": 610,
+          "height_mm": 900
+        },
+        {
+          "space": "entrance",
+          "side": "S",
+          "kind": "door",
+          "width_mm": 1000,
+          "height_mm": 2100
+        },
+        {
+          "space": "stair1",
+          "side": "N",
+          "kind": "window",
+          "width_mm": 610,
+          "height_mm": 1200
+        },
+        {
+          "space": "parents",
+          "side": "S",
+          "kind": "window",
+          "width_mm": 1830,
+          "height_mm": 1500
+        },
+        {
+          "space": "parents",
+          "side": "E",
+          "kind": "window",
+          "width_mm": 915,
+          "height_mm": 1200
+        },
+        {
+          "space": "bath1",
+          "side": "N",
+          "kind": "window",
+          "width_mm": 610,
+          "height_mm": 610
+        }
+      ],
+      "connections": [
+        {
+          "a": "entrance",
+          "b": "hall1",
+          "kind": "door"
+        },
+        {
+          "a": "hall1",
+          "b": "kitchen",
+          "kind": "door"
+        },
+        {
+          "a": "kitchen",
+          "b": "living",
+          "kind": "open"
+        },
+        {
+          "a": "living",
+          "b": "master",
+          "kind": "door"
+        },
+        {
+          "a": "master",
+          "b": "m_bath",
+          "kind": "door"
+        },
+        {
+          "a": "master",
+          "b": "m_dress",
+          "kind": "door"
+        },
+        {
+          "a": "kitchen",
+          "b": "utility",
+          "kind": "door"
+        },
+        {
+          "a": "hall1",
+          "b": "stair1",
+          "kind": "open"
+        },
+        {
+          "a": "hall1",
+          "b": "parents",
+          "kind": "door"
+        },
+        {
+          "a": "hall1",
+          "b": "bath1",
+          "kind": "door"
+        },
+        {
+          "a": "parents",
+          "b": "bath1",
+          "kind": "door"
+        },
+        {
+          "a": "parents",
+          "b": "p_closet",
+          "kind": "door"
+        }
+      ]
+    },
+    {
+      "id": "2F",
+      "floor_to_floor_mm": 2900,
+      "span_dir": "y",
+      "spaces": [
+        {
+          "id": "kid_a",
+          "use": "침실",
+          "name": "자녀 방 1",
+          "x": 9830,
+          "y": 11180,
+          "w": 2440,
+          "h": 4270
+        },
+        {
+          "id": "kid_b",
+          "use": "침실",
+          "name": "자녀 방 2",
+          "x": 12270,
+          "y": 11180,
+          "w": 3050,
+          "h": 4270
+        },
+        {
+          "id": "closet_a",
+          "use": "드레스룸",
+          "name": "자녀 방 1 수납",
+          "x": 9830,
+          "y": 15450,
+          "w": 1220,
+          "h": 1220
+        },
+        {
+          "id": "hall2",
+          "use": "복도",
+          "name": "2층 홀",
+          "x": 11050,
+          "y": 15450,
+          "w": 2440,
+          "h": 1220
+        },
+        {
+          "id": "closet_b",
+          "use": "드레스룸",
+          "name": "자녀 방 2 수납",
+          "x": 13490,
+          "y": 15450,
+          "w": 1830,
+          "h": 1220
+        },
+        {
+          "id": "stair2",
+          "use": "계단",
+          "name": "계단",
+          "x": 9830,
+          "y": 16670,
+          "w": 2440,
+          "h": 1830
+        },
+        {
+          "id": "bath2",
+          "use": "욕실",
+          "name": "자녀 욕실",
+          "x": 12270,
+          "y": 16670,
+          "w": 3050,
+          "h": 1830
+        }
+      ],
+      "bearing_walls": [],
+      "openings": [
+        {
+          "space": "kid_a",
+          "side": "S",
+          "kind": "window",
+          "width_mm": 1220,
+          "height_mm": 1500
+        },
+        {
+          "space": "kid_b",
+          "side": "S",
+          "kind": "window",
+          "width_mm": 1830,
+          "height_mm": 1500
+        },
+        {
+          "space": "kid_b",
+          "side": "E",
+          "kind": "window",
+          "width_mm": 915,
+          "height_mm": 1200
+        },
+        {
+          "space": "stair2",
+          "side": "N",
+          "kind": "window",
+          "width_mm": 610,
+          "height_mm": 1200
+        },
+        {
+          "space": "bath2",
+          "side": "N",
+          "kind": "window",
+          "width_mm": 610,
+          "height_mm": 610
+        }
+      ],
+      "connections": [
+        {
+          "a": "stair2",
+          "b": "hall2",
+          "kind": "open"
+        },
+        {
+          "a": "hall2",
+          "b": "kid_a",
+          "kind": "door"
+        },
+        {
+          "a": "hall2",
+          "b": "kid_b",
+          "kind": "door"
+        },
+        {
+          "a": "hall2",
+          "b": "bath2",
+          "kind": "door"
+        },
+        {
+          "a": "kid_a",
+          "b": "closet_a",
+          "kind": "door"
+        },
+        {
+          "a": "kid_b",
+          "b": "closet_b",
+          "kind": "door"
+        }
+      ]
+    }
+  ],
+  "parking": [
+    {
+      "x": 13000,
+      "y": 0,
+      "w": 2500,
+      "h": 5000
+    }
+  ]
+}

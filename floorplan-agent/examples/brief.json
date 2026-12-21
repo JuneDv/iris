@@ -37,5 +37,14 @@
     "부모님이 쓸 침실 1개는 1층에 둔다.",
     "남쪽 마당을 넓게 남긴다.",
     "주차는 남쪽 도로에서 바로 들어온다."
-  ]
+  ],
+  "options": {
+    "note": "건축주마다 달라지는 선택사항이다. 비워 둔 항목은 에이전트가 정하고 이유를 평면에 적는다. 쓸 수 있는 키는 standards/design-options.json에 있다.",
+    "decisions": { "ldk": "open" },
+    "alternatives": [
+      { "id": "south", "type": "south_max" },
+      { "id": "compact", "type": "compact" },
+      { "id": "court", "type": "courtyard" }
+    ]
+  }
 }

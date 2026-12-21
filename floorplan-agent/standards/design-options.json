@@ -1,0 +1,37 @@
+{
+  "note": "건축주마다 달라지는 선택사항의 목록이다. 항목과 대안 유형은 회사 기준에 맞게 고쳐 쓴다.",
+  "criteria": {
+    "south": { "label": "주요 실 남향", "metric": "south_exposure_pct", "unit": "%", "better": "high", "guide": "거실, 주방, 식당, 침실에 남쪽 창을 둔다." },
+    "south_yard": { "label": "남쪽 마당 평균 깊이", "metric": "south_yard_mm", "unit": "mm", "better": "high", "guide": "건물을 북쪽으로 붙여 남쪽 마당을 깊게 남긴다." },
+    "circulation": { "label": "동선 면적 최소", "metric": "circulation_pct", "unit": "%", "better": "low", "guide": "현관, 복도, 계단 면적을 줄인다." },
+    "simple_form": { "label": "외곽 단순", "metric": "exterior_corners", "unit": "개", "better": "low", "guide": "외곽 꺾임을 줄여 골조와 지붕을 단순하게 한다." },
+    "module": { "label": "모듈 정합", "metric": "grid_fit_pct", "unit": "%", "better": "high", "guide": "벽선을 격자에 맞춰 자재 손실을 줄인다." },
+    "wet": { "label": "물 쓰는 공간 집중", "metric": "wet_cluster_pct", "unit": "%", "better": "high", "guide": "주방, 욕실, 다용도실을 맞붙여 배관을 짧게 한다." },
+    "structure": { "label": "구조 단순", "metric": "structure_extras", "unit": "건", "better": "low", "guide": "보나 공학목재가 필요한 곳을 줄인다. 구조 권고 항목 수로 센다." }
+  },
+  "decisions": {
+    "massing": { "label": "건물 형태", "values": { "box": "일자형", "L": "ㄱ자형", "other": "그 밖의 형태" }, "read": "1층 외곽 꼭짓점이 4개면 box, 6개면 L, 그 밖은 other" },
+    "entry_side": { "label": "현관 방향", "values": { "N": "북", "E": "동", "S": "남", "W": "서" }, "read": "현관 실에 달린 외부 문의 side. 현관에 문이 없으면 1층의 첫 외부 문" },
+    "ldk": { "label": "거실과 주방", "values": { "open": "트인 구성", "separate": "분리" }, "read": "거실과 주방이 open 연결로 이어져 있으면 open. 식당 같은 거실류 공간을 거쳐 이어져도 open" },
+    "master_level": { "label": "안방 층", "values": { "1": "1층", "2": "2층" }, "read": "면적이 가장 큰 침실이 있는 층. 면적이 같으면 아래층" }
+  },
+  "types": {
+    "south_max": {
+      "name": "남향 최대화",
+      "strategy": "주요 실을 모두 남쪽 한 줄에 세우고 남쪽 마당을 깊게 남긴다. 서비스 공간은 북쪽에 둔다.",
+      "priorities": ["south", "south_yard", "circulation"]
+    },
+    "compact": {
+      "name": "시공 단순화",
+      "strategy": "꺾임 없는 박스에 표준 스팬과 표준 개구부만 써서 골조를 가장 단순하게 만든다. 물 쓰는 공간은 한곳에 모은다.",
+      "priorities": ["structure", "simple_form", "module", "wet"],
+      "decisions": { "massing": "box" }
+    },
+    "courtyard": {
+      "name": "마당을 감싸는 ㄱ자",
+      "strategy": "건물을 ㄱ자로 꺾어 두 날개가 남쪽 마당을 감싸게 한다. 거실과 주방을 한 날개에, 침실을 다른 날개에 둔다.",
+      "priorities": ["south_yard", "south", "circulation"],
+      "decisions": { "massing": "L" }
+    }
+  }
+}

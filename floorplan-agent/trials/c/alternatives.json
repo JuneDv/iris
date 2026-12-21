@@ -1,0 +1,17 @@
+[
+  {
+    "id": "south",
+    "name": "남향 최대화",
+    "dir": "south"
+  },
+  {
+    "id": "court",
+    "name": "마당을 감싸는 ㄱ자",
+    "dir": "court"
+  },
+  {
+    "id": "ground",
+    "name": "1층 생활 중심",
+    "dir": "ground"
+  }
+]

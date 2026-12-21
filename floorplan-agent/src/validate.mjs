@@ -57,6 +57,15 @@ function checkShape(plan) {
     if (!isObj(r) || !['x', 'y', 'w', 'h'].every((key) => isInt(r[key])) || r.w <= 0 || r.h <= 0) err(`parking[${i}]`, 'x, y, w, h 정수(mm)가 필요하다.');
   });
   if (plan.parking !== undefined && !Array.isArray(plan.parking)) err('parking', '배열이어야 한다.');
+  if (plan.priorities !== undefined && (!Array.isArray(plan.priorities) || plan.priorities.some((key) => typeof key !== 'string'))) {
+    err('priorities', '품질 기준 키의 배열이어야 한다.');
+  }
+  if (plan.decisions !== undefined && !Array.isArray(plan.decisions)) err('decisions', '{item, choice, reason} 배열이어야 한다.');
+  else (plan.decisions || []).forEach((d, i) => {
+    if (!isObj(d) || typeof d.item !== 'string' || !d.item || d.choice === undefined || typeof d.reason !== 'string') {
+      err(`decisions[${i}]`, 'item(문자열), choice, reason(문자열)이 필요하다.');
+    }
+  });
   return errors;
 }
 

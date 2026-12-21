@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1504 942" width="1504" height="942" font-family="'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif" font-size="11">
+<rect width="1504" height="942" fill="#ffffff"/>
+<text x="56" y="50" font-size="15" font-weight="700">1F · 73.68㎡</text>
+<rect x="56" y="880" width="640" height="16" fill="#d0d0d0"/>
+<text x="376" y="892" text-anchor="middle" fill="#555">도로 6m</text>
+<rect x="56" y="80" width="640" height="800" fill="#f7faf4" stroke="#333" stroke-width="1.5"/>
+<rect x="76" y="140" width="600" height="700" fill="none" stroke="#c0392b" stroke-width="1" stroke-dasharray="6 4"/>
+<rect x="596" y="680" width="100" height="200" fill="#eeeeee" stroke="#777" stroke-dasharray="4 3"/>
+<text x="646" y="784" text-anchor="middle" fill="#555">주차</text>
+<rect x="76" y="213.2" width="170.8" height="146.4" fill="#fbd5a5" stroke="#555" stroke-width="1"/>
+<rect x="246.8" y="213.2" width="244" height="146.4" fill="#fde9b8" stroke="#555" stroke-width="1"/>
+<rect x="490.8" y="213.2" width="122" height="146.4" fill="#cfe3f7" stroke="#555" stroke-width="1"/>
+<rect x="76" y="140" width="73.2" height="73.2" fill="#e6dccb" stroke="#555" stroke-width="1"/>
+<rect x="149.2" y="140" width="122" height="73.2" fill="#e6dccb" stroke="#555" stroke-width="1"/>
+<rect x="271.20000000000005" y="140" width="97.60000000000001" height="73.2" fill="#bfe6e6" stroke="#555" stroke-width="1"/>
+<rect x="368.8" y="176.60000000000002" width="170.8" height="36.6" fill="#f1f1f1" stroke="#555" stroke-width="1"/>
+<rect x="368.8" y="140" width="170.8" height="36.6" fill="#d6d6d6" stroke="#555" stroke-width="1"/>
+<rect x="539.6" y="140" width="73.2" height="73.2" fill="#e3e3e3" stroke="#555" stroke-width="1"/>
+<line x1="76" y1="359.6" x2="612.8000000000001" y2="359.6" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="76" y1="359.6" x2="76" y2="140" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="612.8000000000001" y1="359.6" x2="612.8000000000001" y2="140" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="76" y1="140" x2="612.8000000000001" y2="140" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="76" y1="213.2" x2="612.8000000000001" y2="213.2" stroke="#111" stroke-width="3" stroke-dasharray="10 3"/>
+<line x1="246.8" y1="351.6" x2="246.8" y2="221.20000000000002" stroke="#ffffff" stroke-width="3"/>
+<line x1="539.6" y1="206.9" x2="539.6" y2="182.9" stroke="#ffffff" stroke-width="3"/>
+<line x1="539.6" y1="170.3" x2="539.6" y2="146.3" stroke="#ffffff" stroke-width="3"/>
+<line x1="413.8" y1="213.2" x2="445.8" y2="213.2" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="499.2" y1="213.2" x2="531.2" y2="213.2" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="368.8" y1="210.9" x2="368.8" y2="178.9" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="182" y1="213.2" x2="214" y2="213.2" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="149.2" y1="192.60000000000002" x2="149.2" y2="160.60000000000002" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="612.8000000000001" y1="196.60000000000002" x2="612.8000000000001" y2="156.60000000000002" stroke="#8a5a2b" stroke-width="6"/>
+<line x1="271.20000000000005" y1="359.6" x2="368.8" y2="359.6" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="393.2" y1="359.6" x2="466.40000000000003" y2="359.6" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="112.6" y1="359.6" x2="210.20000000000002" y2="359.6" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="76" y1="310.8" x2="76" y2="262" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="515.2" y1="359.6" x2="588.4" y2="359.6" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="307.8" y1="140" x2="332.2" y2="140" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="198" y1="140" x2="222.4" y2="140" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="435.90000000000003" y1="140" x2="472.5" y2="140" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="76" y1="188.8" x2="76" y2="164.4" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="564" y1="140" x2="588.4" y2="140" stroke="#3b8fd6" stroke-width="6"/>
+<text x="161.4" y="283.4" text-anchor="middle" font-size="11" font-weight="600">주방·식당</text>
+<text x="161.4" y="297.4" text-anchor="middle" font-size="10" fill="#444">15.63㎡</text>
+<text x="368.8" y="283.4" text-anchor="middle" font-size="11" font-weight="600">거실</text>
+<text x="368.8" y="297.4" text-anchor="middle" font-size="10" fill="#444">22.33㎡</text>
+<text x="551.8" y="283.4" text-anchor="middle" font-size="11" font-weight="600">부모님 침실</text>
+<text x="551.8" y="297.4" text-anchor="middle" font-size="10" fill="#444">11.16㎡</text>
+<text x="112.6" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">보일러실</text>
+<text x="112.6" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">3.35㎡</text>
+<text x="210.20000000000002" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">다용도실</text>
+<text x="210.20000000000002" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">5.58㎡</text>
+<text x="320" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">1층 욕실</text>
+<text x="320" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">4.47㎡</text>
+<text x="454.2" y="193.9" text-anchor="middle" font-size="9" font-weight="600">1층 복도</text>
+<text x="454.2" y="203.9" text-anchor="middle" font-size="8" fill="#444">3.91㎡</text>
+<text x="454.2" y="157.3" text-anchor="middle" font-size="9" font-weight="600">계단</text>
+<text x="454.2" y="167.3" text-anchor="middle" font-size="8" fill="#444">3.91㎡</text>
+<text x="576.2" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">현관</text>
+<text x="576.2" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">3.35㎡</text>
+<text x="56" y="914" fill="#444">장선·트러스 방향 ↕ · 굵은 점선은 내부 내력벽 · 붉은 점선은 건축 가능 영역</text>
+<text x="692" y="50" text-anchor="end" font-size="13">↑ 북</text>
+<text x="808" y="50" font-size="15" font-weight="700">2F · 73.68㎡</text>
+<rect x="808" y="880" width="640" height="16" fill="#d0d0d0"/>
+<text x="1128" y="892" text-anchor="middle" fill="#555">도로 6m</text>
+<rect x="808" y="80" width="640" height="800" fill="#f7faf4" stroke="#333" stroke-width="1.5"/>
+<rect x="828" y="140" width="600" height="700" fill="none" stroke="#c0392b" stroke-width="1" stroke-dasharray="6 4"/>
+<rect x="828" y="213.2" width="170.8" height="146.4" fill="#eeeeee" stroke="none"/>
+<rect x="998.8" y="213.2" width="244" height="146.4" fill="#eeeeee" stroke="none"/>
+<rect x="1242.8" y="213.2" width="122" height="146.4" fill="#eeeeee" stroke="none"/>
+<rect x="828" y="140" width="73.2" height="73.2" fill="#eeeeee" stroke="none"/>
+<rect x="901.2" y="140" width="122" height="73.2" fill="#eeeeee" stroke="none"/>
+<rect x="1023.2" y="140" width="97.60000000000001" height="73.2" fill="#eeeeee" stroke="none"/>
+<rect x="1120.8" y="176.60000000000002" width="170.8" height="36.6" fill="#eeeeee" stroke="none"/>
+<rect x="1120.8" y="140" width="170.8" height="36.6" fill="#eeeeee" stroke="none"/>
+<rect x="1291.6" y="140" width="73.2" height="73.2" fill="#eeeeee" stroke="none"/>
+<rect x="828" y="213.2" width="170.8" height="146.4" fill="#cfe3f7" stroke="#555" stroke-width="1"/>
+<rect x="998.8" y="213.2" width="219.6" height="146.4" fill="#d9efcf" stroke="#555" stroke-width="1"/>
+<rect x="1218.4" y="213.2" width="146.4" height="146.4" fill="#cfe3f7" stroke="#555" stroke-width="1"/>
+<rect x="828" y="140" width="97.60000000000001" height="73.2" fill="#eadcf0" stroke="#555" stroke-width="1"/>
+<rect x="925.6" y="140" width="97.60000000000001" height="73.2" fill="#bfe6e6" stroke="#555" stroke-width="1"/>
+<rect x="1023.2" y="140" width="97.60000000000001" height="73.2" fill="#bfe6e6" stroke="#555" stroke-width="1"/>
+<rect x="1120.8" y="176.60000000000002" width="97.60000000000001" height="36.6" fill="#f1f1f1" stroke="#555" stroke-width="1"/>
+<rect x="1120.8" y="140" width="170.8" height="36.6" fill="#d6d6d6" stroke="#555" stroke-width="1"/>
+<rect x="1291.6" y="140" width="73.2" height="73.2" fill="#eadcf0" stroke="#555" stroke-width="1"/>
+<rect x="1218.4" y="176.60000000000002" width="73.2" height="36.6" fill="#eadcf0" stroke="#555" stroke-width="1"/>
+<line x1="828" y1="359.6" x2="1364.8000000000002" y2="359.6" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="828" y1="359.6" x2="828" y2="140" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="1364.8000000000002" y1="359.6" x2="1364.8000000000002" y2="140" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="828" y1="140" x2="1364.8000000000002" y2="140" stroke="#111" stroke-width="4" stroke-linecap="square"/>
+<line x1="1128.8" y1="176.60000000000002" x2="1210.4" y2="176.60000000000002" stroke="#ffffff" stroke-width="3"/>
+<line x1="1128.8" y1="213.2" x2="1210.4" y2="213.2" stroke="#ffffff" stroke-width="3"/>
+<line x1="1120.8" y1="210.9" x2="1120.8" y2="178.9" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="998.8" y1="302.4" x2="998.8" y2="270.4" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="1218.4" y1="302.4" x2="1218.4" y2="270.4" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="860.8" y1="213.2" x2="892.8" y2="213.2" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="946.2" y1="213.2" x2="978.2" y2="213.2" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="1239" y1="213.2" x2="1271" y2="213.2" stroke="#8a5a2b" stroke-width="3"/>
+<line x1="1291.6" y1="206.9" x2="1291.6" y2="182.9" stroke="#ffffff" stroke-width="3"/>
+<line x1="864.6" y1="359.6" x2="962.2" y2="359.6" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="828" y1="310.8" x2="828" y2="262" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="1059.8" y1="359.6" x2="1157.4" y2="359.6" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="1255" y1="359.6" x2="1328.2" y2="359.6" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="1364.8000000000002" y1="310.8" x2="1364.8000000000002" y2="262" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="1059.8" y1="140" x2="1084.2" y2="140" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="962.2" y1="140" x2="986.6" y2="140" stroke="#3b8fd6" stroke-width="6"/>
+<line x1="1187.9" y1="140" x2="1224.5" y2="140" stroke="#3b8fd6" stroke-width="6"/>
+<text x="913.4" y="283.4" text-anchor="middle" font-size="11" font-weight="600">안방</text>
+<text x="913.4" y="297.4" text-anchor="middle" font-size="10" fill="#444">15.63㎡</text>
+<text x="1108.6" y="283.4" text-anchor="middle" font-size="11" font-weight="600">가족실</text>
+<text x="1108.6" y="297.4" text-anchor="middle" font-size="10" fill="#444">20.09㎡</text>
+<text x="1291.6" y="283.4" text-anchor="middle" font-size="11" font-weight="600">침실 2</text>
+<text x="1291.6" y="297.4" text-anchor="middle" font-size="10" fill="#444">13.4㎡</text>
+<text x="876.8" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">안방 드레스룸</text>
+<text x="876.8" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">4.47㎡</text>
+<text x="974.4" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">안방 욕실</text>
+<text x="974.4" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">4.47㎡</text>
+<text x="1072" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">2층 욕실</text>
+<text x="1072" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">4.47㎡</text>
+<text x="1169.6" y="193.9" text-anchor="middle" font-size="9" font-weight="600">2층 복도</text>
+<text x="1169.6" y="203.9" text-anchor="middle" font-size="8" fill="#444">2.23㎡</text>
+<text x="1206.2" y="157.3" text-anchor="middle" font-size="9" font-weight="600">계단</text>
+<text x="1206.2" y="167.3" text-anchor="middle" font-size="8" fill="#444">3.91㎡</text>
+<text x="1328.2" y="173.60000000000002" text-anchor="middle" font-size="11" font-weight="600">침실 2 드레스룸</text>
+<text x="1328.2" y="187.60000000000002" text-anchor="middle" font-size="10" fill="#444">3.35㎡</text>
+<text x="1255" y="193.9" text-anchor="middle" font-size="9" font-weight="600">침실 2 붙박이장</text>
+<text x="1255" y="203.9" text-anchor="middle" font-size="8" fill="#444">1.67㎡</text>
+<text x="808" y="914" fill="#444">장선·트러스 방향 ↕ · 굵은 점선은 내부 내력벽 · 붉은 점선은 건축 가능 영역</text>
+<text x="1444" y="50" text-anchor="end" font-size="13">↑ 북</text>
+</svg>

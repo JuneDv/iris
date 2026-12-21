@@ -1,21 +1,22 @@
 // 설계 에이전트 루프. 모델이 평면을 제출하면 코드가 검토해 돌려주고, 모델이 finish를 부를 때까지 반복한다.
 import { loadStandards } from './model.mjs';
+import { loadCatalog } from './options.mjs';
 import { TOOLS, buildSystemPrompt } from './prompt.mjs';
 import { reviewPlan } from './review.mjs';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 
 /** 제출된 평면과 검토 결과를 모아 두는 저장소. */
-export function createStore(brief, standards = loadStandards()) {
+export function createStore(brief, standards = loadStandards(), catalog = loadCatalog()) {
   const plans = new Map();
   return {
     plans,
     submit(plan) {
-      const review = reviewPlan(plan, brief, standards);
+      const review = reviewPlan(plan, brief, standards, catalog);
       if (!review.valid) return { ok: false, errors: review.errors };
       const id = `P${plans.size + 1}`;
       plans.set(id, { id, plan, review });
-      return { ok: true, plan_id: id, pass: review.pass, issues: review.issues, metrics: review.metrics };
+      return { ok: true, plan_id: id, pass: review.pass, issues: review.issues, metrics: review.metrics, options: review.options };
     },
     finish(planId) {
       const entry = plans.get(planId);
@@ -39,13 +40,14 @@ export async function runDesignAgent({
   client,
   brief,
   standards = loadStandards(),
+  catalog = loadCatalog(),
   model = DEFAULT_MODEL,
   effort = 'high',
   maxTurns = 24,
   onEvent = () => {},
 }) {
-  const store = createStore(brief, standards);
-  const system = buildSystemPrompt(standards);
+  const store = createStore(brief, standards, catalog);
+  const system = buildSystemPrompt(standards, catalog);
   const messages = [
     { role: 'user', content: `다음 대지와 요구사항으로 평면을 설계해 주세요.\n\n${JSON.stringify(brief, null, 2)}` },
   ];

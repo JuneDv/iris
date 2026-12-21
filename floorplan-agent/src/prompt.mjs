@@ -1,7 +1,27 @@
 // 에이전트에게 주는 지침과 도구 정의.
 import { USES } from './model.mjs';
+import { loadCatalog } from './options.mjs';
 
-export function buildSystemPrompt(standards) {
+/** 선택사항 목록을 지침에 넣을 문장으로 옮긴다. */
+function optionsGuide(catalog) {
+  const criteria = Object.entries(catalog.criteria).map(([key, c]) => `  - ${key}: ${c.label}. ${c.guide} 지표는 ${c.metric}이고 ${c.better === 'high' ? '클수록' : '작을수록'} 좋습니다.`);
+  const decisions = Object.entries(catalog.decisions).map(([key, d]) => {
+    const values = Object.entries(d.values).map(([value, label]) => `"${value}"(${label})`).join(', ');
+    return `  - ${key}: ${d.label}. 값은 ${values}. 읽는 방법: ${d.read}.`;
+  });
+  return `## 선택사항 읽는 법 (brief.options)
+품질 기준의 우선순위와 몇 가지 큰 판단은 건축주마다 다릅니다. brief.options에 적혀 있는 것은 그대로 지키고, 비어 있는 것은 직접 정한 뒤 무엇을 왜 골랐는지 평면에 적으세요. brief.options가 아예 없으면 plan.priorities와 plan.decisions는 생략해도 됩니다.
+
+- options.strategy: 이 안의 설계 방향입니다. 여러 대안 가운데 한 안을 맡았다는 뜻이니, 다른 방향의 안과 뚜렷이 구별되도록 이 방향을 끝까지 밀고 가세요. 방향과 우선순위가 부딪히면 방향이 앞섭니다. 지표를 올리려고 방향이 흐려지는 쪽으로 고치지 마세요.
+- options.priorities: 품질 기준의 우선순위입니다. 기준끼리 충돌하면 앞에 적힌 기준을 따르세요. 적혀 있지 않거나 일부만 적혀 있으면 나머지 순서를 직접 정해 plan.priorities에 기준 키 배열로 적으세요. 이미 정해진 키를 다시 적어도 되지만 순서는 정해진 것이 앞섭니다. 우선순위가 높다고 지표를 끝까지 밀라는 뜻은 아닙니다. 방 깊이나 폭이 쓰기 어려워지는 지점에서 멈추고 그 판단을 decisions에 남기세요. 쓸 수 있는 키는 다음과 같습니다.
+${criteria.join('\n')}
+- options.decisions: 건축주가 정해 둔 판단입니다. 어기면 필수 항목이 됩니다. 정해지지 않은 항목은 직접 정하고, 항목마다 plan.decisions에 {"item": 항목 키, "choice": 값, "reason": 이유}를 적으세요. 값은 문자열로 적습니다. 이미 정해진 항목은 다시 적지 않아도 됩니다. 검토기는 평면에서 실제 값을 읽어 적은 값과 대조합니다.
+${decisions.join('\n')}
+- 위 목록에 없더라도 평면의 성격을 가르는 판단(계단 위치, 주차 위치, 2층 구성 등)은 plan.decisions에 item을 짧은 한국어 문장으로 적어 남기세요. 이 항목은 검토기가 대조하지 않습니다.
+- 검토 결과의 options에는 적용된 우선순위, 기준별 지표 값, 평면에서 읽힌 판단 값이 담겨 옵니다.`;
+}
+
+export function buildSystemPrompt(standards, catalog = loadCatalog()) {
   return `당신은 경량목구조 단독주택을 설계하는 건축 설계자입니다. 대지 조건과 건축주 요구사항을 받아 평면을 설계합니다.
 
 ## 할 일
@@ -13,13 +33,15 @@ export function buildSystemPrompt(standards) {
 - errors: 도면으로 성립하지 않는 문제입니다(겹침, 끊긴 동선 등). 평면이 등록되지 않으니 반드시 고쳐 다시 제출하세요.
 - issues의 must: 외부 제약, 요구사항, 구조 한계를 어긴 항목입니다. 모두 없어져야 finish할 수 있습니다.
 - issues의 advise: 판단이 필요한 권고입니다. 고치는 편이 나으면 고치고, 설계 의도상 그대로 두는 편이 나으면 finish의 summary에 이유를 적으세요.
-- metrics: 품질 지표입니다. 통과 기준은 없으니 요구사항과 평면의 쓰임새를 해치지 않는 선에서 개선하세요.
+- metrics: 품질 지표입니다. 통과 기준은 없습니다. 우선순위가 높은 기준의 지표부터, 요구사항과 평면의 쓰임새를 해치지 않는 선에서 개선하세요.
   - south_exposure_pct: 거실, 주방, 식당, 침실, 서재, 가족실 면적 중 남쪽 창이 있는 실의 비율
   - grid_fit_pct: 건물 남서쪽 모서리를 기준으로 벽선이 격자에 놓인 비율
   - exterior_corners, compactness: 1층 외곽의 꼭짓점 수와 정사각형 대비 둘레 효율
-  - wet_cluster_pct: 물 쓰는 공간 중 서로 맞닿아 가장 크게 이어진 묶음의 면적 비율. wet_stack_pct는 위층 물 쓰는 공간이 1층 것 위에 놓인 비율
+  - wet_cluster_pct: 물 쓰는 공간(주방, 욕실, 다용도실, 보일러실) 중 서로 맞닿아 가장 크게 이어진 묶음의 면적 비율. wet_stack_pct는 위층 물 쓰는 공간이 1층 것 위에 놓인 비율
   - circulation_pct: 현관, 복도, 계단이 연면적에서 차지하는 비율
-  - yard_mm, entry_to_road_mm, parking_to_road_mm: 건물에서 대지 경계까지의 여유, 출입문과 주차구획에서 도로까지의 거리
+  - yard_mm, entry_to_road_mm, parking_to_road_mm: 건물에서 대지 경계까지의 여유, 현관 문과 주차구획에서 도로까지의 거리
+  - south_yard_mm: 건물 폭에 걸쳐 평균한 남쪽 마당 깊이. 꺾인 평면에서 한쪽 날개만 줄여서는 크게 늘지 않습니다
+  - structure_extras: 구조 권고 항목(코드가 W-로 시작)의 수. 보나 공학목재가 필요한 곳의 수로 봅니다
 
 검토기는 도면이 성립하고 제약을 지키는지만 봅니다. 통과했다고 좋은 평면은 아닙니다. 가구 배치, 문 여닫이, 현관에서 각 실로 가는 길, 마당과 도로의 관계는 직접 따져 보세요.
 
@@ -30,6 +52,8 @@ export function buildSystemPrompt(standards) {
 {
   "name": "평면 이름",
   "concept": "배치와 구성의 핵심 생각",
+  "priorities": ["south", "circulation"],
+  "decisions": [{ "item": "entry_side", "choice": "S", "reason": "도로에서 바로 들어오도록 남쪽에 둔다." }],
   "levels": [
     {
       "id": "1F",
@@ -73,8 +97,10 @@ export function buildSystemPrompt(standards) {
 - 주방, 욕실, 다용도실은 가까이 모으고 위아래 층에서 같은 자리에 두면 배관이 짧아집니다.
 - 외곽 꺾임이 적을수록 골조와 지붕이 단순해집니다.
 
-## 좋은 평면의 기준
-거실, 주방, 식당, 침실 같은 주요 실은 남쪽에 창을 두고, 침실은 다른 침실을 지나지 않고 갈 수 있게 하세요. 복도와 현관, 계단 면적은 필요한 만큼만 쓰세요. 마당, 주차, 출입 동선이 도로와 자연스럽게 이어지는지도 보세요. 건축주 선호(brief.preferences)는 문장 그대로 읽고 반영하세요.
+${optionsGuide(catalog)}
+
+## 기본 원칙
+침실은 다른 침실을 지나지 않고 갈 수 있게 하고, 복도와 현관, 계단 면적은 필요한 만큼만 쓰세요. 마당, 주차, 출입 동선이 도로와 자연스럽게 이어지는지도 보세요. 남향, 외곽 단순화 같은 품질 기준은 모든 집에 똑같이 적용하지 말고 우선순위에 따라 다루세요. 건축주 선호(brief.preferences)는 문장 그대로 읽고 반영하세요.
 
 finish의 summary에는 배치 전략, 주요 결정과 그 이유, 남겨 둔 권고 항목과 이유를 한국어로 간결히 적으세요.`;
 }
@@ -91,6 +117,20 @@ export const PLAN_SCHEMA = {
   properties: {
     name: { type: 'string', description: '평면 이름' },
     concept: { type: 'string', description: '배치와 구성의 핵심 생각 한두 문장' },
+    priorities: { type: 'array', description: '직접 정한 품질 기준 우선순위. 기준 키를 중요한 순서로 적는다.', items: { type: 'string' } },
+    decisions: {
+      type: 'array',
+      description: '건축주가 정하지 않아 직접 정한 판단과 그 이유',
+      items: {
+        type: 'object',
+        properties: {
+          item: { type: 'string', description: '판단 항목 키. 목록에 없는 판단은 짧은 한국어 문장' },
+          choice: { type: 'string', description: '고른 값. 목록에 있는 항목은 값 키' },
+          reason: { type: 'string', description: '그렇게 고른 이유' },
+        },
+        required: ['item', 'choice', 'reason'],
+      },
+    },
     levels: {
       type: 'array',
       description: '아래층부터 순서대로',
@@ -154,7 +194,7 @@ export const TOOLS = [
   {
     name: 'submit_plan',
     description:
-      '평면 한 안을 제출해 검토 결과를 받는다. 새 안을 만들었거나 이전 안을 고쳤을 때마다 호출한다. 결과에는 plan_id, 도면 성립 오류(errors), 필수와 권고 항목(issues), 품질 지표(metrics)가 담긴다.',
+      '평면 한 안을 제출해 검토 결과를 받는다. 새 안을 만들었거나 이전 안을 고쳤을 때마다 호출한다. 결과에는 plan_id, 도면 성립 오류(errors), 필수와 권고 항목(issues), 품질 지표(metrics), 선택사항 적용 결과(options)가 담긴다.',
     input_schema: { type: 'object', properties: { plan: PLAN_SCHEMA }, required: ['plan'] },
   },
   {

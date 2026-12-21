@@ -1,0 +1,84 @@
+{
+  "name": "마당을 감싸는 ㄱ자 P4 (마당 깊이를 더 밀어 본 비교안)",
+  "concept": "P3와 같은 구성에서 침실 날개를 610 넓히고 610 얕게 해 남쪽 마당을 11790으로 늘려 본 안. 날개가 남쪽으로 나오는 길이는 2440으로 줄고 거실·주방 날개 폭은 7930으로 준다.",
+  "priorities": ["south_yard", "south", "circulation", "structure", "module", "wet", "simple_form"],
+  "decisions": [
+    { "item": "massing", "choice": "L", "reason": "건축주 지정." },
+    { "item": "ldk", "choice": "open", "reason": "건축주 지정." },
+    { "item": "entry_side", "choice": "S", "reason": "남쪽 도로와 주차에서 바로 들어온다." },
+    { "item": "master_level", "choice": "2", "reason": "1층 침실은 부모님 방, 부부 안방은 2층에 가장 크게 둔다." },
+    { "item": "침실 날개가 거실 날개보다 남쪽으로 나오는 길이", "choice": "2440", "reason": "남쪽 마당 깊이(1순위)를 610 더 얻기 위해 날개 돌출을 줄여 본다. P3와 비교하기 위한 안이다." }
+  ],
+  "levels": [
+    {
+      "id": "1F",
+      "floor_to_floor_mm": 2900,
+      "span_dir": "x",
+      "spaces": [
+        { "id": "entry", "use": "현관", "name": "현관", "x": 5380, "y": 11790, "w": 1830, "h": 1830 },
+        { "id": "hall1", "use": "복도", "name": "1층 복도", "x": 5380, "y": 13620, "w": 1830, "h": 2440 },
+        { "id": "stair1", "use": "계단", "name": "계단", "x": 5380, "y": 16060, "w": 1830, "h": 2440 },
+        { "id": "bed1", "use": "침실", "name": "부모님 침실", "x": 500, "y": 11790, "w": 4880, "h": 3050 },
+        { "id": "bath1", "use": "욕실", "name": "1층 욕실", "x": 3550, "y": 14840, "w": 1830, "h": 3660 },
+        { "id": "dress1", "use": "드레스룸", "name": "부모님 드레스룸", "x": 500, "y": 14840, "w": 3050, "h": 1830 },
+        { "id": "util", "use": "다용도실", "name": "다용도실(세탁·보일러)", "x": 500, "y": 16670, "w": 3050, "h": 1830 },
+        { "id": "kitchen", "use": "주방", "name": "주방·식당", "x": 7210, "y": 14230, "w": 3050, "h": 4270 },
+        { "id": "living", "use": "거실", "name": "거실", "x": 10260, "y": 14230, "w": 4880, "h": 4270 }
+      ],
+      "bearing_walls": [
+        { "x1": 5380, "y1": 11790, "x2": 5380, "y2": 18500 },
+        { "x1": 7210, "y1": 14230, "x2": 7210, "y2": 18500 }
+      ],
+      "openings": [
+        { "space": "entry", "side": "S", "kind": "door", "width_mm": 1000, "height_mm": 2100 },
+        { "space": "bed1", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1500 },
+        { "space": "bed1", "side": "W", "kind": "window", "width_mm": 915, "height_mm": 1200 },
+        { "space": "bath1", "side": "N", "kind": "window", "width_mm": 610, "height_mm": 610 },
+        { "space": "util", "side": "N", "kind": "door", "width_mm": 900, "height_mm": 2100 },
+        { "space": "stair1", "side": "N", "kind": "window", "width_mm": 915, "height_mm": 1200 },
+        { "space": "kitchen", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 2200 },
+        { "space": "kitchen", "side": "N", "kind": "window", "width_mm": 1220, "height_mm": 1000 },
+        { "space": "living", "side": "S", "kind": "window", "width_mm": 2440, "height_mm": 2200 },
+        { "space": "living", "side": "E", "kind": "window", "width_mm": 1220, "height_mm": 1200 }
+      ],
+      "connections": [
+        { "a": "entry", "b": "hall1", "kind": "open" },
+        { "a": "hall1", "b": "stair1", "kind": "open" },
+        { "a": "hall1", "b": "bed1", "kind": "door" },
+        { "a": "hall1", "b": "bath1", "kind": "door" },
+        { "a": "bath1", "b": "util", "kind": "door" },
+        { "a": "bed1", "b": "dress1", "kind": "door" },
+        { "a": "hall1", "b": "kitchen", "kind": "open" },
+        { "a": "kitchen", "b": "living", "kind": "open" }
+      ]
+    },
+    {
+      "id": "2F",
+      "floor_to_floor_mm": 2900,
+      "span_dir": "x",
+      "spaces": [
+        { "id": "stair2", "use": "계단", "name": "계단", "x": 5380, "y": 16060, "w": 1830, "h": 2440 },
+        { "id": "hall2", "use": "복도", "name": "2층 계단참 복도", "x": 4160, "y": 16060, "w": 1220, "h": 915 },
+        { "id": "bed2", "use": "침실", "name": "안방", "x": 500, "y": 11790, "w": 3660, "h": 5185 },
+        { "id": "bed3", "use": "침실", "name": "자녀 침실", "x": 4160, "y": 11790, "w": 3050, "h": 4270 },
+        { "id": "bath2", "use": "욕실", "name": "2층 욕실", "x": 500, "y": 16975, "w": 4880, "h": 1525 }
+      ],
+      "bearing_walls": [],
+      "openings": [
+        { "space": "bed2", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1500 },
+        { "space": "bed2", "side": "W", "kind": "window", "width_mm": 915, "height_mm": 1200 },
+        { "space": "bed3", "side": "S", "kind": "window", "width_mm": 1830, "height_mm": 1500 },
+        { "space": "bed3", "side": "E", "kind": "window", "width_mm": 915, "height_mm": 1200 },
+        { "space": "bath2", "side": "N", "kind": "window", "width_mm": 610, "height_mm": 610 },
+        { "space": "stair2", "side": "N", "kind": "window", "width_mm": 915, "height_mm": 1200 }
+      ],
+      "connections": [
+        { "a": "hall2", "b": "stair2", "kind": "open" },
+        { "a": "hall2", "b": "bed2", "kind": "door" },
+        { "a": "hall2", "b": "bed3", "kind": "door" },
+        { "a": "hall2", "b": "bath2", "kind": "door" }
+      ]
+    }
+  ],
+  "parking": [{ "x": 500, "y": 0, "w": 2500, "h": 5000 }]
+}

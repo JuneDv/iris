@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>평면 설계 에이전트 시험 결과</title>
-<meta name="claude:search" content="경량목구조 단독주택 평면 설계 에이전트의 시험 결과를 보는 뷰어. 시험별로 대지와 요구사항, 에이전트가 제출한 평면 도면, 검토 결과와 품질 지표를 제출안 단위로 넘겨 가며 비교한다. 대지 위에 실 배치를 그린 평면도와 표로 구성된 설계 검토 화면이다.">
+<meta name="claude:search" content="경량목구조 단독주택 평면 설계 에이전트의 시험 결과를 보는 뷰어. 시험별로 대지와 요구사항, 대안 비교, 에이전트가 제출한 평면 도면, 선택사항과 판단, 검토 결과와 품질 지표를 제출안 단위로 넘겨 가며 비교한다. 대지 위에 실 배치를 그린 평면도와 표로 구성된 설계 검토 화면이다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* 레이아웃: 위에 시험 선택과 제출안 비교표, 가운데 도면, 옆에 요구사항과 검토 결과. 도면은 항상 밝은 도면지 위에 둔다. */
+/* 레이아웃: 위에 시험 선택, 대안 비교, 제출안 비교표, 그 아래 도면과 선택사항, 검토 결과. 도면은 항상 밝은 도면지 위에 둔다. */
 :root {
   --bg: #eef1f4;
   --surface: #ffffff;
@@ -71,6 +71,28 @@ tbody tr:last-child td { border-bottom: 0; }
 .attempts tbody tr:hover { background: var(--accent-soft); }
 .attempts tbody tr[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 
+.alts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.alt { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.alt[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.alt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.alt .alt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.alt .thumb { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: 4px; }
+.alt .thumb svg { display: block; width: 100%; height: auto; }
+.alt small { color: var(--muted); font-size: 12.5px; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
+.tag.fixed { color: var(--accent); border-color: var(--accent); }
+.compare td.best { font-weight: 700; }
+.compare tr.group th { padding-top: 14px; color: var(--ink); font-weight: 600; font-size: 13px; }
+.opts { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 20px; align-items: start; }
+#decisions td { white-space: normal; vertical-align: top; }
+#decisions td:nth-child(1), #decisions td:nth-child(2) { min-width: 96px; max-width: 220px; }
+#decisions td:nth-child(3) { white-space: nowrap; }
+#decisions td:nth-child(4) { min-width: 240px; }
+#decisions .tag { margin-left: 0; }
+.sub { font-size: 13px; color: var(--muted); font-weight: 500; margin: 0 0 6px; }
+.rank { margin: 0; padding-left: 22px; font-size: 13.5px; }
+.rank li { margin: 3px 0; }
+
 .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .pill.good { background: var(--good-soft); color: var(--good); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
@@ -109,7 +131,7 @@ dl.kv dd { margin: 0; text-align: right; }
 .prose code { font-family: var(--font-num); font-size: 12.5px; background: var(--bg); padding: 0 4px; border-radius: 3px; }
 .prose td, .prose th { white-space: normal; vertical-align: top; }
 
-@media (max-width: 900px) { .work { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .work, .opts { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) { .page { padding: 16px 16px 40px; } .tab { min-width: 0; flex: 1 1 100%; } }
 </style>
 </head>
@@ -117,13 +139,20 @@ dl.kv dd { margin: 0; text-align: right; }
 <div class="page">
   <header>
     <h1>평면 설계 에이전트 시험 결과</h1>
-    <p>대지와 요구사항만 받은 에이전트가 제출한 평면입니다. 제출안을 고르면 도면과 검토 결과가 바뀝니다. 경량목구조 기준 수치는 임시 값입니다.</p>
+    <p>대지와 요구사항만 받은 에이전트가 제출한 평면입니다. 대안이 여럿인 시험은 대안끼리 먼저 비교하고, 대안과 제출안을 고르면 도면과 검토 결과가 바뀝니다. 경량목구조 기준 수치는 임시 값입니다.</p>
   </header>
 
   <div class="tabs" id="tabs" role="tablist" aria-label="시험 선택"></div>
 
+  <section class="card" id="alts-card" hidden>
+    <h2>대안 비교</h2>
+    <div class="alts" id="alts" role="tablist" aria-label="대안 선택"></div>
+    <div class="scroll"><table class="compare" id="compare"></table></div>
+    <p class="note">각 대안의 최종안 기준입니다. 굵은 값은 그 기준에서 가장 나은 대안이고, 순위 표시는 그 대안에 적용된 우선순위입니다.</p>
+  </section>
+
   <section class="card">
-    <h2>제출안 비교</h2>
+    <h2 id="attempts-title">제출안 비교</h2>
     <div class="scroll"><table class="attempts" id="attempts"></table></div>
   </section>
 
@@ -144,6 +173,22 @@ dl.kv dd { margin: 0; text-align: right; }
         <span class="dash" style="--k:#111">내부 내력벽</span>
         <span class="dash" style="--k:#c0392b">건축 가능 영역</span>
       </div>
+  </section>
+
+  <section class="card">
+    <h2>선택사항과 판단</h2>
+    <p class="concept" id="strategy"></p>
+    <div class="opts">
+      <div>
+        <h3 class="sub">품질 기준 우선순위</h3>
+        <div id="priorities"></div>
+      </div>
+      <div>
+        <h3 class="sub">판단 항목</h3>
+        <div class="scroll"><table id="decisions"></table></div>
+      </div>
+    </div>
+    <p class="note">정해짐은 요구사항에 적혀 온 값이고, 에이전트는 비워 둔 항목을 에이전트가 정한 값입니다. 판단 값은 평면에서 코드가 읽은 것입니다.</p>
   </section>
 
   <div class="trio">
@@ -189,7 +234,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const num = (v, unit = '') => (v === null || v === undefined ? '없음' : `<span class="num">${Number(v).toLocaleString('ko-KR')}</span>${unit}`);
 const SIDE = { N: '북', E: '동', S: '남', W: '서' };
 
-const state = { run: 0, attempt: 0 };
+const state = { study: 0, run: 0, attempt: 0 };
 
 function bestAttempt(run) {
   const final = run.attempts.findIndex((a) => a.final);
@@ -199,18 +244,80 @@ function bestAttempt(run) {
 }
 
 function statusPill(a) {
+  if (!a) return '<span class="pill crit">제출 없음</span>';
   if (!a.valid) return '<span class="pill crit">도면 오류</span>';
   if (!a.pass) return '<span class="pill crit">미통과</span>';
   return a.issues.length ? '<span class="pill warn">통과, 권고 있음</span>' : '<span class="pill good">통과</span>';
 }
 
+const who = (by) => (by === 'brief' ? '<span class="tag fixed">정해짐</span>' : by === 'agent' ? '<span class="tag">에이전트</span>' : '<span class="tag">보고 없음</span>');
+const runName = (run) => (run.alt ? run.alt.name : run.title);
+
 function renderTabs() {
-  $('tabs').innerHTML = DATA.runs.map((run, i) => {
-    const passed = run.attempts.some((a) => a.pass);
-    return `<button type="button" class="tab" role="tab" aria-selected="${i === state.run}" data-run="${i}">
-      <strong>${esc(run.title)}</strong>
-      <small>제출 ${run.attempts.length}회 · ${passed ? '통과안 있음' : '통과안 없음'}</small></button>`;
+  $('tabs').innerHTML = DATA.studies.map((study, i) => {
+    const attempts = study.runs.flatMap((run) => run.attempts);
+    const passed = study.runs.filter((run) => run.attempts.some((a) => a.pass)).length;
+    const detail = study.runs.length > 1
+      ? `대안 ${study.runs.length}개 · 통과 ${passed}개`
+      : `제출 ${attempts.length}회 · ${passed ? '통과안 있음' : '통과안 없음'}`;
+    return `<button type="button" class="tab" role="tab" aria-selected="${i === state.study}" data-study="${i}">
+      <strong>${esc(study.title)}</strong>
+      <small>${detail}</small></button>`;
   }).join('');
+}
+
+/** 대안이 둘 이상일 때만 보이는 비교 영역. 대안마다 최종안을 대표로 쓴다. */
+function renderAlts(study) {
+  const card = $('alts-card');
+  card.hidden = study.runs.length < 2;
+  if (card.hidden) return;
+  const shown = study.runs.map((run) => run.attempts[bestAttempt(run)]);
+  $('alts').innerHTML = study.runs.map((run, i) => `<button type="button" class="alt" role="tab" aria-selected="${i === state.run}" data-alt="${i}">
+      <span class="alt-head"><strong>${esc(runName(run))}</strong>${statusPill(shown[i])}</span>
+      <span class="thumb">${shown[i]?.svg ?? ''}</span>
+      <small>${esc(run.strategy ?? '')}</small></button>`).join('');
+
+  const cell = (i, html, cls = '') => `<td class="${cls}">${shown[i]?.options ? html : ''}</td>`;
+  const rows = [];
+  rows.push(`<tr class="group"><th colspan="${study.runs.length + 1}">판단</th></tr>`);
+  for (const [item, def] of Object.entries(DATA.catalog.decisions)) {
+    rows.push(`<tr><td>${esc(def.label)}</td>${study.runs.map((_, i) => {
+      const d = shown[i]?.options?.decisions.find((x) => x.item === item);
+      return cell(i, d ? `${esc(d.value_label)}${who(d.by)}` : '');
+    }).join('')}</tr>`);
+  }
+  rows.push(`<tr class="group"><th colspan="${study.runs.length + 1}">품질 기준</th></tr>`);
+  for (const [key, def] of Object.entries(DATA.catalog.criteria)) {
+    const found = shown.map((a) => a?.options?.criteria.find((x) => x.key === key) ?? null);
+    const values = found.map((c) => c?.value).filter((v) => v !== null && v !== undefined);
+    const best = values.length > 1 && new Set(values).size > 1 ? (def.better === 'high' ? Math.max(...values) : Math.min(...values)) : null;
+    rows.push(`<tr><td>${esc(def.label)} <span class="tag">${def.better === 'high' ? '클수록 좋음' : '작을수록 좋음'}</span></td>${found.map((c, i) => {
+      if (!c) return cell(i, '');
+      const rank = c.rank ? `<span class="tag${c.by === 'brief' ? ' fixed' : ''}">${c.rank}순위</span>` : '';
+      return cell(i, `${num(c.value, c.unit === 'mm' ? ' mm' : esc(c.unit))}${rank}`, c.value === best ? 'best' : '');
+    }).join('')}</tr>`);
+  }
+  rows.push(`<tr class="group"><th colspan="${study.runs.length + 1}">규모와 과정</th></tr>`);
+  rows.push(`<tr><td>연면적</td>${shown.map((a, i) => cell(i, a?.metrics ? num(a.metrics.gfa_m2, ' ㎡') : '')).join('')}</tr>`);
+  rows.push(`<tr><td>권고 항목</td>${shown.map((a, i) => cell(i, a?.valid ? num(a.issues.filter((x) => x.level === 'advise').length, '건') : '')).join('')}</tr>`);
+  rows.push(`<tr><td>제출 횟수</td>${study.runs.map((run) => `<td>${num(run.attempts.length, '회')}</td>`).join('')}</tr>`);
+  $('compare').innerHTML = `<thead><tr><th>항목</th>${study.runs.map((run) => `<th>${esc(runName(run))}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`;
+}
+
+function renderOptions(run, a) {
+  $('strategy').textContent = run.strategy ? `설계 방향: ${run.strategy}` : '';
+  const o = a?.options;
+  if (!o) {
+    $('priorities').innerHTML = `<p class="empty">${a ? '도면이 성립하지 않아 읽을 수 없습니다.' : '제출된 안이 없습니다.'}</p>`;
+    $('decisions').innerHTML = '';
+    return;
+  }
+  $('priorities').innerHTML = o.priorities.length
+    ? `<ol class="rank">${o.priorities.map((p) => `<li>${esc(o.criteria.find((c) => c.key === p.key).label)}${who(p.by)}</li>`).join('')}</ol>`
+    : '<p class="empty">우선순위가 정해지지 않았습니다. 선택사항 없이 돌린 시험입니다.</p>';
+  const rows = o.decisions.map((d) => `<tr><td>${esc(d.label)}</td><td>${esc(d.value_label)}</td><td>${who(d.by)}</td><td>${esc(d.reason ?? '')}</td></tr>`);
+  for (const d of o.extra_decisions) rows.push(`<tr><td>${esc(d.item)}</td><td>${esc(d.choice)}</td><td><span class="tag">에이전트</span></td><td>${esc(d.reason)}</td></tr>`);
+  $('decisions').innerHTML = `<thead><tr><th>항목</th><th>값</th><th>정한 쪽</th><th>이유</th></tr></thead><tbody>${rows.join('')}</tbody>`;
 }
 
 function renderAttempts(run) {
@@ -304,9 +411,11 @@ function renderMetrics(a) {
     ['내력선 상하 정렬', num(m.stacked_bearing_pct, '%')],
     ['최대 바닥 장선 스팬', num(m.max_floor_span_mm, ' mm')],
     ['최대 지붕 트러스 스팬', num(m.max_roof_span_mm, ' mm')],
+    ['남쪽 마당 평균 깊이', num(m.south_yard_mm, ' mm')],
     ['대지 여유', ['N', 'E', 'S', 'W'].map((s) => `${SIDE[s]} ${num(m.yard_mm[s])}`).join(' · ') + ' mm'],
     ['출입문에서 도로', num(m.entry_to_road_mm, ' mm')],
     ['주차에서 도로', num(m.parking_to_road_mm, ' mm')],
+    ['구조 권고 항목', num(m.structure_extras, '건')],
   ];
   $('metrics').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   $('rooms').innerHTML = `<thead><tr><th>층</th><th>실</th><th>용도</th><th class="r">면적 ㎡</th><th class="r">가로 × 세로 mm</th></tr></thead><tbody>${
@@ -350,25 +459,40 @@ function markdown(text) {
 }
 
 function render() {
-  const run = DATA.runs[state.run];
+  const study = DATA.studies[state.study];
+  const run = study.runs[state.run];
   const a = run.attempts[state.attempt];
   renderTabs();
+  renderAlts(study);
+  $('attempts-title').textContent = run.alt ? `제출안 비교: ${run.alt.name}` : '제출안 비교';
   renderAttempts(run);
   renderSite(run);
+  renderOptions(run, a);
   $('summary').innerHTML = run.summary ? markdown(run.summary) : '<p class="empty">설계 설명이 없습니다.</p>';
-  if (!a) return;
+  $('prev').disabled = !a || state.attempt === 0;
+  $('next').disabled = !a || state.attempt === run.attempts.length - 1;
+  if (!a) {
+    $('drawing-title').textContent = runName(run);
+    $('concept').textContent = '';
+    $('drawing').innerHTML = '<p class="empty">제출된 안이 없습니다.</p>';
+    $('issues').innerHTML = '<p class="empty">제출된 안이 없습니다.</p>';
+    $('program').innerHTML = '';
+    $('metrics').innerHTML = '';
+    $('rooms').innerHTML = '';
+    return;
+  }
   renderDrawing(a);
   renderIssues(a);
   renderProgram(run, a);
   renderMetrics(a);
-  $('prev').disabled = state.attempt === 0;
-  $('next').disabled = state.attempt === run.attempts.length - 1;
 }
 
-function selectRun(i) { state.run = i; state.attempt = bestAttempt(DATA.runs[i]); render(); }
+function selectStudy(i) { state.study = i; selectRun(0); }
+function selectRun(i) { state.run = i; state.attempt = bestAttempt(DATA.studies[state.study].runs[i]); render(); }
 function selectAttempt(i) { state.attempt = i; render(); }
 
-$('tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-run]'); if (b) selectRun(Number(b.dataset.run)); });
+$('tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-study]'); if (b) selectStudy(Number(b.dataset.study)); });
+$('alts').addEventListener('click', (e) => { const b = e.target.closest('[data-alt]'); if (b) selectRun(Number(b.dataset.alt)); });
 $('attempts').addEventListener('click', (e) => { const r = e.target.closest('[data-attempt]'); if (r) selectAttempt(Number(r.dataset.attempt)); });
 $('attempts').addEventListener('keydown', (e) => {
   const r = e.target.closest('[data-attempt]');
@@ -377,7 +501,7 @@ $('attempts').addEventListener('keydown', (e) => {
 $('prev').addEventListener('click', () => selectAttempt(state.attempt - 1));
 $('next').addEventListener('click', () => selectAttempt(state.attempt + 1));
 
-selectRun(0);
+selectStudy(0);
 </script>
 </body>
 </html>

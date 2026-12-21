@@ -2,13 +2,14 @@
 // 법규 계산은 하지 않는다. brief.constraints에 담겨 온 외부 검토 결과만 대조한다.
 import { SIDES, areaOutside, bbox, cornerCount, coverLength, intersectionArea, m2, perimeter } from './geometry.mjs';
 import { CIRCULATION, HABITABLE, PRIVATE, WET, buildableRects, connectivity, entrySpaces, loadStandards, reachable, siteRect } from './model.mjs';
+import { loadCatalog, reviewOptions } from './options.mjs';
 import { maxSpan, spanGaps, unsupportedBearing } from './structure.mjs';
 import { validatePlan } from './validate.mjs';
 
 const pct = (v) => Math.round(v * 1000) / 10;
 const round2 = (v) => Math.round(v * 100) / 100;
 
-export function reviewPlan(plan, brief, standards = loadStandards()) {
+export function reviewPlan(plan, brief, standards = loadStandards(), catalog = loadCatalog()) {
   const validation = validatePlan(plan, brief, standards);
   if (!validation.ok) return { valid: false, pass: false, errors: validation.errors };
 
@@ -23,7 +24,10 @@ export function reviewPlan(plan, brief, standards = loadStandards()) {
   checkRooms({ plan, model, standards, must, advise });
 
   const metrics = computeMetrics({ plan, brief, model, standards, structure });
-  return { valid: true, pass: issues.every((i) => i.level !== 'must'), issues, metrics };
+  // 보나 공학목재가 필요해지는 곳의 수. 구조 권고 항목으로 센다.
+  metrics.structure_extras = issues.filter((i) => i.level === 'advise' && i.code.startsWith('W-')).length;
+  const options = reviewOptions({ plan, brief, model, metrics, catalog, must });
+  return { valid: true, pass: issues.every((i) => i.level !== 'must'), issues, metrics, options };
 }
 
 function checkConstraints({ plan, brief, model, standards, must, advise }) {
@@ -266,10 +270,25 @@ function computeMetrics({ plan, brief, model, standards, structure }) {
     max_roof_span_mm: structure.roof,
     stacked_bearing_pct: structure.bearing_mm ? pct(1 - structure.unsupported_mm / structure.bearing_mm) : null,
     yard_mm: { N: site.h - (model.bbox.y + model.bbox.h), E: site.w - (model.bbox.x + model.bbox.w), S: model.bbox.y, W: model.bbox.x },
+    south_yard_mm: southYardDepth(ground.rects),
     entry_to_road_mm: entryToRoad(plan, brief, model),
     parking_to_road_mm: parkingToRoad(plan, brief),
     rooms: all.map((s) => ({ id: s.id, use: s.use, level: s.levelId, area_m2: m2(s.w * s.h), w: s.w, h: s.h })),
   };
+}
+
+/** 건물 폭에 걸쳐 평균한 남쪽 마당 깊이. 꺾인 평면에서는 튀어나온 날개 앞과 물러난 부분 앞을 폭에 비례해 평균한다. */
+function southYardDepth(rects) {
+  const xs = [...new Set(rects.flatMap((r) => [r.x, r.x + r.w]))].sort((a, b) => a - b);
+  let area = 0;
+  let width = 0;
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const over = rects.filter((r) => r.x <= xs[i] && r.x + r.w >= xs[i + 1]);
+    if (!over.length) continue;
+    area += (xs[i + 1] - xs[i]) * Math.min(...over.map((r) => r.y));
+    width += xs[i + 1] - xs[i];
+  }
+  return width ? Math.round(area / width) : null;
 }
 
 const roadSides = (brief) => Object.entries(brief.site.edges || {}).filter(([, edge]) => edge.kind === 'road').map(([side]) => side);
